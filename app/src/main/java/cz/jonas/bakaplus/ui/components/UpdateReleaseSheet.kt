@@ -3,17 +3,22 @@ package cz.jonas.bakaplus.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,13 +35,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import cz.jonas.bakaplus.data.model.LatestReleaseInfo
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private sealed interface ChangelogEntry {
@@ -83,26 +89,47 @@ fun UpdateReleaseSheet(
     onInstall: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    if (!show || release == null) return
     val sem = LocalStudentColors.current
     val isUpdating = updateProgress != null
-    val versionLabel = release?.let {
-        it.version.ifBlank { it.tag }.trim().removePrefix("v").removePrefix("V")
-    }.orEmpty()
-    val rawNotes = release?.changelog?.ifBlank { release.notes }.orEmpty()
+    val versionLabel = release.version.ifBlank { release.tag }.trim().removePrefix("v").removePrefix("V")
+    val rawNotes = release.changelog.ifBlank { release.notes }
     val entries = remember(rawNotes) { parseChangelogEntries(rawNotes) }
     val cardBg = if (sem.isDark) Color.White.copy(alpha = 0.04f) else Color(0xFFF4F6FA)
     val cardBorder = if (sem.isDark) Color.White.copy(alpha = 0.10f) else Color(0xFFE2E8F0)
 
-    OverlayBottomSheet(
-        show = show && release != null,
-        backgroundColor = sem.sheetBackground,
-        onDismissRequest = { if (!isUpdating) onDismiss() }
+    Dialog(
+        onDismissRequest = { if (!isUpdating) onDismiss() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = !isUpdating,
+            dismissOnClickOutside = !isUpdating
+        )
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.55f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { if (!isUpdating) onDismiss() },
+            contentAlignment = Alignment.BottomCenter
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .widthIn(max = 480.dp)
+                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .background(sem.sheetBackground)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {}
+                .imePadding()
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(top = 6.dp, bottom = 26.dp),
+                .padding(top = 18.dp, bottom = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -264,6 +291,7 @@ fun UpdateReleaseSheet(
                     )
                 }
             }
+        }
         }
     }
 }
