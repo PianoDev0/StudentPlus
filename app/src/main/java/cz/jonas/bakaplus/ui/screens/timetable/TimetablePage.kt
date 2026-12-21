@@ -1043,7 +1043,7 @@ fun TimetablePage(
                 .clip(RoundedCornerShape(12.dp))
                 .clickable {
                     haptic("tick")
-                    if (uiState.privacyBlur) onTogglePrivacyBlur()
+                    if (uiState.isPrivacyBlurred) onTogglePrivacyBlur()
                     else onOpenMarksTab()
                 },
             shape = RoundedCornerShape(12.dp),
@@ -1064,7 +1064,7 @@ fun TimetablePage(
                     maxLines = 1
                 )
                 Text(
-                    text = if (uiState.privacyBlur) "•••" else uiState.overallAverage,
+                    text = if (uiState.isPrivacyBlurred) "•••" else uiState.overallAverage,
                     fontSize = if (compactStats && !windowLayout.isExpandedWidth) 15.sp else 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = MiuixTheme.colorScheme.onSurface,

@@ -425,7 +425,7 @@ fun MainScreen(
                                                 if (idx >= 0) mainPagerState.animateToPage(idx)
                                             },
                                             onOpenTransit = { openMenuSectionFromAnywhere(MenuSection.TRANSIT) },
-                                            onTogglePrivacyBlur = { viewModel.setPrivacyBlur(!uiState.privacyBlur) },
+                                            onTogglePrivacyBlur = viewModel::togglePrivacyBlurPeek,
                                             onToast = viewModel::notifyToast
                                         )
                                         NavSlot.MARKS -> MarksPage(
@@ -436,6 +436,7 @@ fun MainScreen(
                                             onRemoveSimulatedMark = viewModel::removeSimulatedMark,
                                             onResetSimulation = viewModel::resetSubjectSimulation,
                                             onSetCustomWeight = viewModel::setCustomMarkWeight,
+                                            onTogglePrivacyBlur = viewModel::togglePrivacyBlurPeek,
                                             onToast = viewModel::notifyToast,
                                             mainPageIndex = page
                                         )
@@ -785,18 +786,18 @@ private fun MainTopBar(
                                 modifier = Modifier.size(12.dp)
                             )
                         }
-                        Text(
-                            text = studentDisplayName.ifBlank { "Student" },
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MiuixTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(1f, fill = false)
-                                .then(if (blurName) Modifier.blur(6.dp) else Modifier)
-                        )
+                        if (!blurName) {
+                            Text(
+                                text = studentDisplayName.ifBlank { "Student" },
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MiuixTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                        }
                         if (isGuest) {
                             Box(
                                 modifier = Modifier

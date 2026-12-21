@@ -263,6 +263,7 @@ data class AppUiState(
     val enableBlur: Boolean = false,
     val biometricLock: Boolean = false,
     val privacyBlur: Boolean = false,
+    val isPrivacyBlurred: Boolean = false,
     val blurName: Boolean = false,
     val showRecordedHighlight: Boolean = true,
     val hideTips: Boolean = false,
@@ -468,6 +469,7 @@ class AppViewModel(
             enableBlur = settings.enableBlur,
             biometricLock = settings.biometricLock,
             privacyBlur = settings.privacyBlur,
+            isPrivacyBlurred = settings.privacyBlur,
             blurName = settings.blurName,
             showRecordedHighlight = settings.showRecordedHighlight,
             hideTips = settings.hideTips,
@@ -491,6 +493,7 @@ class AppViewModel(
                 enableBlur = settings.enableBlur,
                 biometricLock = settings.biometricLock,
                 privacyBlur = settings.privacyBlur,
+                isPrivacyBlurred = if (it.privacyBlur != settings.privacyBlur) settings.privacyBlur else it.isPrivacyBlurred,
                 blurName = settings.blurName,
                 showRecordedHighlight = settings.showRecordedHighlight,
                 hideTips = settings.hideTips,
@@ -1606,6 +1609,7 @@ class AppViewModel(
         if (next.enabled && next.fromStop != null && next.toStop != null) {
             loadTransitConnections()
         }
+        scheduleCloudSettingsSync()
     }
 
     fun toggleTransitMode(mode: String) {
@@ -2226,6 +2230,10 @@ class AppViewModel(
             put("showRecordedHighlight", settings.showRecordedHighlight)
             put("customWeights", activeWeightsObj)
             if (byAccountObj.length() > 0) put("customWeightsByAccount", byAccountObj)
+            runCatching {
+                val transitJson = jsonCodec.encodeToString(TransitConfig.serializer(), _uiState.value.transitConfig)
+                put("transitConfig", JSONObject(transitJson))
+            }
             put(
                 "dashboardWidgets",
                 JSONObject().apply {
@@ -2291,6 +2299,17 @@ class AppViewModel(
                 )
             }
         }
+        runCatching {
+            obj["transitConfig"]?.jsonObject?.let { tcObj ->
+                val parsed = jsonCodec.decodeFromJsonElement(TransitConfig.serializer(), tcObj)
+                val userId = _uiState.value.centralUser?.id ?: settings.activeUserId
+                settings.setTransitConfigJson(userId, jsonCodec.encodeToString(TransitConfig.serializer(), parsed))
+                _uiState.update { it.copy(transitConfig = parsed) }
+                if (parsed.enabled && parsed.fromStop != null && parsed.toStop != null) {
+                    loadTransitConnections()
+                }
+            }
+        }
         syncSettingsIntoState()
     }
 
@@ -2337,8 +2356,13 @@ class AppViewModel(
 
     fun setPrivacyBlur(enabled: Boolean) {
         settings.privacyBlur = enabled
+        _uiState.update { it.copy(privacyBlur = enabled, isPrivacyBlurred = enabled) }
         notifyToast(if (enabled) "Rozostření známek zapnuto" else "Rozostření známek vypnuto")
         scheduleCloudSettingsSync()
+    }
+
+    fun togglePrivacyBlurPeek() {
+        _uiState.update { it.copy(isPrivacyBlurred = !it.isPrivacyBlurred) }
     }
 
     fun setBlurName(enabled: Boolean) {
@@ -2564,8 +2588,20 @@ class AppViewModel(
                     showAverage = dw.optBoolean("average", cur.showAverage),
                     showHomeworks = dw.optBoolean("homeworks", cur.showHomeworks),
                     showPermanentBtn = dw.optBoolean("permanentTimetableBtn", cur.showPermanentBtn),
-                    showDownloadBtn = dw.optBoolean("downloadTimetableBtn", cur.showDownloadBtn)
+                    showDownloadBtn = dw.optBoolean("downloadTimetableBtn", cur.showDownloadBtn),
+                    showTransit = dw.optBoolean("transit", cur.showTransit)
                 )
+            }
+            s.optJSONObject("transitConfig")?.let { tcJson ->
+                runCatching {
+                    val parsed = jsonCodec.decodeFromString(TransitConfig.serializer(), tcJson.toString())
+                    val userId = _uiState.value.centralUser?.id ?: settings.activeUserId
+                    settings.setTransitConfigJson(userId, jsonCodec.encodeToString(TransitConfig.serializer(), parsed))
+                    _uiState.update { it.copy(transitConfig = parsed) }
+                    if (parsed.enabled && parsed.fromStop != null && parsed.toStop != null) {
+                        loadTransitConnections()
+                    }
+                }
             }
             val key = _uiState.value.activeAccountId.ifBlank { settings.activeUserId }
             val curNotif = NotificationPrefs.getForActiveAccount(settings.prefs)

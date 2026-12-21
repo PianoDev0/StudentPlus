@@ -2689,7 +2689,7 @@ fun SettingsScreen(
                     pos = SettingCardPos.TOP,
                     icon = Icons.Rounded.VisibilityOff,
                     title = "Skrýt jméno uživatele",
-                    summary = "Rozmaže jméno v hlavičce proti nechtěným pohledům",
+                    summary = "Skryje jméno uživatele v horní hlavičce",
                     checked = uiState.blurName,
                     onCheckedChange = viewModel::setBlurName
                 )
@@ -2699,7 +2699,7 @@ fun SettingsScreen(
                     pos = if (biometricAvailable) SettingCardPos.MIDDLE else SettingCardPos.BOTTOM,
                     icon = Icons.Rounded.VisibilityOff,
                     title = "Rozostření známek",
-                    summary = "Skryje hodnotu známek a průměrů na obrazovce",
+                    summary = "Skryje známky a průměry – klepnutím na ně je dočasně zobrazíš",
                     checked = uiState.privacyBlur,
                     onCheckedChange = viewModel::setPrivacyBlur
                 )

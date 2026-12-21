@@ -183,6 +183,7 @@ fun MarksPage(
     onRemoveSimulatedMark: (subjectName: String, simIndex: Int) -> Unit,
     onResetSimulation: (subjectName: String) -> Unit,
     onSetCustomWeight: (subjectName: String, mark: MarkItem, weight: Double?) -> Unit = { _, _, _ -> },
+    onTogglePrivacyBlur: () -> Unit = {},
     onToast: (String, Boolean) -> Unit = { _, _ -> },
     mainPageIndex: Int = 1
 ) {
@@ -190,6 +191,7 @@ fun MarksPage(
     val haptic = LocalHaptic.current
     val clipboard = LocalClipboardManager.current
     val windowLayout = LocalWindowLayout.current
+    val effectiveBlur = uiState.isPrivacyBlurred
     var contextMenuState by remember { mutableStateOf<ContextMenuState?>(null) }
     val initialSubTab = remember(uiState.defaultMarksView) {
         if (uiState.defaultMarksView == "recent") 1 else 0
@@ -287,9 +289,11 @@ fun MarksPage(
                                 SubjectMarksCard(
                                     subject = subject,
                                     expanded = isExp,
-                                    privacyBlur = uiState.privacyBlur,
+                                    privacyBlur = effectiveBlur,
+                                    privacyPeekAllowed = uiState.privacyBlur,
                                     colorMarks = uiState.colorMarks,
                                     defaultSimWeight = uiState.defaultSimWeight,
+                                    onTogglePrivacyBlur = onTogglePrivacyBlur,
                                     onToggleExpand = {
                                         haptic("tick")
                                         expandedSubject = if (isExp) null else subject.subjectName
@@ -468,15 +472,24 @@ fun MarksPage(
                                         Box(
                                             modifier = Modifier
                                                 .size(44.dp)
+                                                .clip(RoundedCornerShape(10.dp))
                                                 .background(
                                                     if (!uiState.colorMarks && sem.isDark) Color.White.copy(alpha = 0.08f)
                                                     else gColor.copy(alpha = 0.14f),
                                                     RoundedCornerShape(10.dp)
+                                                )
+                                                .then(
+                                                    if (uiState.privacyBlur) {
+                                                        Modifier.clickable {
+                                                            haptic("tick")
+                                                            onTogglePrivacyBlur()
+                                                        }
+                                                    } else Modifier
                                                 ),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
-                                                text = if (uiState.privacyBlur) "•"
+                                                text = if (effectiveBlur) "•"
                                                 else if (entry.raw.isPoints) "${entry.displayGrade}%"
                                                 else entry.displayGrade,
                                                 fontSize = if (entry.raw.isPoints) 13.sp else 18.sp,
@@ -530,7 +543,9 @@ fun MarksPage(
                         } else {
                             certificatesGroupedItems(
                                 certificates = uiState.certificates,
-                                privacyBlur = uiState.privacyBlur,
+                                privacyBlur = effectiveBlur,
+                                privacyPeekAllowed = uiState.privacyBlur,
+                                onTogglePrivacyBlur = onTogglePrivacyBlur,
                                 onSelect = { selectedCertificate = it }
                             )
                         }
@@ -554,7 +569,9 @@ fun MarksPage(
 
     MarkDetailBottomSheet(
         data = selectedMark,
-        privacyBlur = uiState.privacyBlur,
+        privacyBlur = effectiveBlur,
+        privacyPeekAllowed = uiState.privacyBlur,
+        onTogglePrivacyBlur = onTogglePrivacyBlur,
         colorMarks = uiState.colorMarks,
         customWeights = uiState.customWeights,
         onSetCustomWeight = onSetCustomWeight,
@@ -563,7 +580,9 @@ fun MarksPage(
 
     CertificateDetailBottomSheet(
         cert = selectedCertificate,
-        privacyBlur = uiState.privacyBlur,
+        privacyBlur = effectiveBlur,
+        privacyPeekAllowed = uiState.privacyBlur,
+        onTogglePrivacyBlur = onTogglePrivacyBlur,
         colorMarks = uiState.colorMarks,
         onDismiss = { selectedCertificate = null }
     )
@@ -580,8 +599,10 @@ private fun SubjectMarksCard(
     subject: UiMarkSubject,
     expanded: Boolean,
     privacyBlur: Boolean,
+    privacyPeekAllowed: Boolean = false,
     colorMarks: Boolean,
     defaultSimWeight: Int,
+    onTogglePrivacyBlur: () -> Unit = {},
     onToggleExpand: () -> Unit,
     onLongClickSubject: () -> Unit = {},
     onToggleExclude: (Int) -> Unit,
@@ -639,9 +660,13 @@ private fun SubjectMarksCard(
                 }
                 Box(
                     modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
                         .background(
                             if (hasEdits) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh,
                             RoundedCornerShape(10.dp)
+                        )
+                        .then(
+                            if (privacyPeekAllowed) Modifier.clickable(onClick = onTogglePrivacyBlur) else Modifier
                         )
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
@@ -995,6 +1020,8 @@ private fun SubjectMarksCard(
 internal fun androidx.compose.foundation.lazy.LazyListScope.certificatesGroupedItems(
     certificates: List<CertificateTerm>,
     privacyBlur: Boolean,
+    privacyPeekAllowed: Boolean = false,
+    onTogglePrivacyBlur: () -> Unit = {},
     onSelect: (CertificateTerm) -> Unit
 ) {
     val grouped = certificates
@@ -1030,6 +1057,8 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.certificatesGroupedI
             CertificateTermRowCard(
                 cert = cert,
                 privacyBlur = privacyBlur,
+                privacyPeekAllowed = privacyPeekAllowed,
+                onTogglePrivacyBlur = onTogglePrivacyBlur,
                 onClick = { onSelect(cert) }
             )
         }
@@ -1040,6 +1069,8 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.certificatesGroupedI
 internal fun CertificateTermRowCard(
     cert: CertificateTerm,
     privacyBlur: Boolean,
+    privacyPeekAllowed: Boolean = false,
+    onTogglePrivacyBlur: () -> Unit = {},
     onClick: () -> Unit
 ) {
     val sem = LocalStudentColors.current
@@ -1064,7 +1095,11 @@ internal fun CertificateTermRowCard(
             Column(
                 modifier = Modifier
                     .size(46.dp)
-                    .background(badgeBg, RoundedCornerShape(12.dp)),
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(badgeBg, RoundedCornerShape(12.dp))
+                    .then(
+                        if (privacyPeekAllowed) Modifier.clickable(onClick = onTogglePrivacyBlur) else Modifier
+                    ),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
@@ -1161,6 +1196,8 @@ internal fun CertificateTermRowCard(
 internal fun MarkDetailBottomSheet(
     data: Pair<String, UiMarkEntry>?,
     privacyBlur: Boolean,
+    privacyPeekAllowed: Boolean = false,
+    onTogglePrivacyBlur: () -> Unit = {},
     colorMarks: Boolean = false,
     customWeights: Map<String, Double> = emptyMap(),
     onSetCustomWeight: (subjectName: String, mark: MarkItem, weight: Double?) -> Unit = { _, _, _ -> },
@@ -1239,7 +1276,10 @@ internal fun MarkDetailBottomSheet(
                             .size(52.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(gradeBoxBg)
-                            .border(1.dp, gradeBoxBorder, RoundedCornerShape(14.dp)),
+                            .border(1.dp, gradeBoxBorder, RoundedCornerShape(14.dp))
+                            .then(
+                                if (privacyPeekAllowed) Modifier.clickable(onClick = onTogglePrivacyBlur) else Modifier
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -1385,6 +1425,8 @@ internal fun MarkDetailBottomSheet(
 internal fun CertificateDetailBottomSheet(
     cert: CertificateTerm?,
     privacyBlur: Boolean,
+    privacyPeekAllowed: Boolean = false,
+    onTogglePrivacyBlur: () -> Unit = {},
     colorMarks: Boolean = false,
     onDismiss: () -> Unit
 ) {
@@ -1451,7 +1493,9 @@ internal fun CertificateDetailBottomSheet(
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (honors) honorsAmber else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(top = 4.dp)
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .then(if (privacyPeekAllowed) Modifier.clickable(onClick = onTogglePrivacyBlur) else Modifier)
                     )
                 }
                 Surface(
