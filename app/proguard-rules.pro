@@ -47,6 +47,11 @@
 -keep class cz.jonas.bakaplus.notifications.** { *; }
 -keep class cz.jonas.bakaplus.widget.** { *; }
 
+# Keep WebView JavascriptInterface methods for Cloudflare Turnstile
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
 # Optional transitive classes referenced by OkHttp / KMP libraries
 -dontwarn okhttp3.**
 -dontwarn okio.**

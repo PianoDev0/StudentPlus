@@ -80,6 +80,7 @@ class QeroManager(
     private val refreshMutex = Mutex()
     private var tokenRefreshJob: Job? = null
     private var syncJob: Job? = null
+    private var autoReconnectJob: Job? = null
     private var pendingOnlineSync: Boolean = false
     private var studentUserId: String? = null
     private var studentSessionToken: String = ""
@@ -205,6 +206,7 @@ class QeroManager(
                     hasSavedSession = savedTok.isNotBlank() || canSyncWithStudentAccount()
                 )
             }
+            scheduleAutoReconnect()
             return
         }
 
@@ -244,6 +246,7 @@ class QeroManager(
                             authError = linkedErr.message ?: "Nepodařilo se načíst propojený účet Qero."
                         )
                     }
+                    scheduleAutoReconnect()
                     return@launch
                 }
                 val linked = linkedRes.getOrNull()
@@ -280,6 +283,57 @@ class QeroManager(
         }
     }
 
+    private fun scheduleAutoReconnect() {
+        if (autoReconnectJob?.isActive == true) return
+        autoReconnectJob = scope.launch {
+            val backoffs = longArrayOf(5_000L, 10_000L, 20_000L, 30_000L)
+            var attempt = 0
+            while (true) {
+                val delayMs = backoffs[attempt.coerceAtMost(backoffs.lastIndex)]
+                attempt++
+                delay(delayMs)
+
+                val s = _state.value
+                val needsUnauthReconnect = !s.isAuthenticated &&
+                    (pendingOnlineSync || s.connectionError || s.isOffline) &&
+                    (s.hasSavedSession || currentToken.isNotBlank() || canSyncWithStudentAccount())
+                val needsWsReconnect = s.isAuthenticated &&
+                    (s.isOffline || s.wsState == QeroWsState.DISCONNECTED)
+
+                if (!needsUnauthReconnect && !needsWsReconnect) {
+                    break
+                }
+
+                if (!networkMonitor.checkOnlineNow()) {
+                    continue
+                }
+
+                if (needsUnauthReconnect) {
+                    if (!s.initializing) {
+                        if (canSyncWithStudentAccount()) {
+                            pendingOnlineSync = false
+                            syncStudentContext(studentUserId, studentSessionToken, isGuestAccount, deferNetwork = false)
+                        } else if (currentToken.isNotBlank()) {
+                            _state.update { it.copy(initializing = true, isOffline = false, connectionError = false) }
+                            restoreSession()
+                        }
+                    }
+                } else if (needsWsReconnect) {
+                    _state.update { it.copy(isOffline = false) }
+                    stomp.resumeIfOnline()
+                    if (_state.value.wsState == QeroWsState.DISCONNECTED) {
+                        connectWs()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun cancelAutoReconnect() {
+        autoReconnectJob?.cancel()
+        autoReconnectJob = null
+    }
+
     fun retryIfPending() {
         if (!_state.value.isAuthenticated &&
             !_state.value.initializing &&
@@ -302,6 +356,9 @@ class QeroManager(
             tokenRefreshJob = null
             stomp.pauseForOffline()
             _state.update { it.copy(initializing = false, refreshing = false) }
+            if (_state.value.hasSavedSession || currentToken.isNotBlank() || canSyncWithStudentAccount()) {
+                scheduleAutoReconnect()
+            }
             return
         }
         if (_state.value.isAuthenticated) {
@@ -319,6 +376,7 @@ class QeroManager(
     }
 
     fun clearAllOnStudentLogout() {
+        cancelAutoReconnect()
         syncJob?.cancel()
         syncJob = null
         pendingOnlineSync = false
@@ -329,17 +387,6 @@ class QeroManager(
     }
 
     fun retryConnection() {
-        if (!networkMonitor.checkOnlineNow()) {
-            _state.update {
-                it.copy(
-                    isOffline = true,
-                    connectionError = false,
-                    initializing = false,
-                    authError = "Jsi offline — zkontroluj připojení k internetu."
-                )
-            }
-            return
-        }
         scope.launch {
             _state.update { it.copy(isOffline = false, connectionError = false, authError = null) }
             if (_state.value.isAuthenticated) {
@@ -351,6 +398,19 @@ class QeroManager(
             } else if (currentToken.isNotBlank()) {
                 _state.update { it.copy(initializing = true) }
                 restoreSession()
+            } else {
+                val online = networkMonitor.checkOnlineNow()
+                _state.update {
+                    it.copy(
+                        isOffline = !online,
+                        connectionError = false,
+                        initializing = false,
+                        authError = if (!online) "Jsi offline — zkontroluj připojení k internetu." else null
+                    )
+                }
+            }
+            if (!_state.value.isAuthenticated && (_state.value.isOffline || _state.value.connectionError)) {
+                scheduleAutoReconnect()
             }
         }
     }
@@ -412,13 +472,14 @@ class QeroManager(
                     authError = e.message ?: "Nepodařilo se připojit k chatu."
                 )
             }
+            scheduleAutoReconnect()
             false
         } finally {
             _state.update { it.copy(initializing = false) }
         }
     }
 
-    fun loginWithPassword(email: String, password: String, remember: Boolean = true) {
+    fun loginWithPassword(email: String, password: String, captchaToken: String = "", remember: Boolean = true) {
         val cleanEmail = email.trim().lowercase()
         if (cleanEmail.isBlank() || password.isBlank()) {
             _state.update { it.copy(authError = "Vyplň e-mail a heslo.") }
@@ -431,6 +492,9 @@ class QeroManager(
                     .put("email", cleanEmail)
                     .put("password", password)
                     .put("remember", remember)
+                    .apply {
+                        if (captchaToken.isNotBlank()) put("captchaToken", captchaToken.trim())
+                    }
                     .toString()
                 val res = request("/auth/login", QeroAuthResponse.serializer(), method = "POST", bodyJson = payload, auth = false)
                 val user = res.user ?: throw QeroApiError(500, "Chybí profil uživatele.")
@@ -446,7 +510,14 @@ class QeroManager(
         }
     }
 
-    fun register(name: String, email: String, password: String, agreeTerms: Boolean, ageConfirmed: Boolean) {
+    fun register(
+        name: String,
+        email: String,
+        password: String,
+        agreeTerms: Boolean,
+        ageConfirmed: Boolean,
+        captchaToken: String = ""
+    ) {
         val cleanName = name.trim()
         val cleanEmail = email.trim().lowercase()
         val pwErr = validateQeroPassword(password)
@@ -474,6 +545,9 @@ class QeroManager(
                     .put("agreeNews", false)
                     .put("remember", true)
                     .put("termsVersion", QERO_TERMS_VERSION)
+                    .apply {
+                        if (captchaToken.isNotBlank()) put("captchaToken", captchaToken.trim())
+                    }
                     .toString()
                 val res = request("/auth/register", QeroAuthResponse.serializer(), method = "POST", bodyJson = payload, auth = false)
                 val user = res.user ?: throw QeroApiError(500, "Chybí profil uživatele.")
@@ -510,7 +584,7 @@ class QeroManager(
         }
     }
 
-    fun forgotPassword(email: String, onDone: (Boolean, String) -> Unit) {
+    fun forgotPassword(email: String, captchaToken: String = "", onDone: (Boolean, String) -> Unit) {
         val clean = email.trim().lowercase()
         if (clean.isBlank()) {
             onDone(false, "Zadej e-mail.")
@@ -518,11 +592,14 @@ class QeroManager(
         }
         scope.launch {
             try {
+                val body = JSONObject().put("email", clean).apply {
+                    if (captchaToken.isNotBlank()) put("captchaToken", captchaToken.trim())
+                }.toString()
                 val res = request(
                     "/auth/forgot-password",
                     JsonObject.serializer(),
                     method = "POST",
-                    bodyJson = JSONObject().put("email", clean).toString(),
+                    bodyJson = body,
                     auth = false
                 )
                 val msg = res["message"]?.jsonPrimitive?.content ?: "Pokud účet existuje, e-mail s pokyny byl odeslán."
@@ -552,6 +629,7 @@ class QeroManager(
     }
 
     fun logout() {
+        cancelAutoReconnect()
         val tok = currentToken
         val wasLinked = _state.value.accountLinked && canSyncWithStudentAccount()
         clearSessionState(clearSavedToken = true)
@@ -1108,6 +1186,7 @@ class QeroManager(
     }
 
     private suspend fun completeAuthSession(token: String, user: QeroUser) {
+        cancelAutoReconnect()
         pendingOnlineSync = false
         saveToken(token)
         _state.update {
@@ -1602,6 +1681,7 @@ class QeroManager(
     }
 
     companion object {
+        const val QERO_TURNSTILE_SITE_KEY = "0x4AAAAAAGZ70riNbZbSsoDc"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         fun validateQeroPassword(password: String): String? {

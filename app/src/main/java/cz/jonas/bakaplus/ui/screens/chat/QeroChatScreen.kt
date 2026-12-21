@@ -1,5 +1,11 @@
 package cz.jonas.bakaplus.ui.screens.chat
 
+import android.annotation.SuppressLint
+import android.os.Handler
+import android.os.Looper
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -74,6 +80,7 @@ import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -114,6 +121,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -543,7 +551,7 @@ private fun QeroOfflineCard(
                 }
                 Text("Jsi offline", fontSize = 18.sp, fontWeight = FontWeight.Black)
                 Text(
-                    text = "Qero chat vyžaduje připojení k internetu. Jakmile budeš online, připojí se automaticky.",
+                    text = "Qero chat vyžaduje připojení k internetu. Aplikace se na pozadí automaticky pokouší znovu připojit, jakmile budeš online.",
                     fontSize = 13.sp,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -688,6 +696,20 @@ private fun QeroAuthView(
     var resetPw by remember { mutableStateOf("") }
     var infoMsg by remember { mutableStateOf<String?>(null) }
     var localErr by remember { mutableStateOf<String?>(null) }
+    var captchaToken by remember { mutableStateOf("") }
+    var captchaError by remember { mutableStateOf<String?>(null) }
+    var captchaResetNonce by remember { mutableIntStateOf(0) }
+    var lastObservedAuthErr by remember { mutableStateOf(qero.authError) }
+
+    val needsCaptcha = mode == 0 || mode == 1 || (mode == 2 && forgotStep == 0)
+
+    LaunchedEffect(qero.authError) {
+        if (qero.authError != null && qero.authError != lastObservedAuthErr) {
+            captchaToken = ""
+            captchaResetNonce++
+        }
+        lastObservedAuthErr = qero.authError
+    }
 
     val windowLayout = LocalWindowLayout.current
     Box(
@@ -774,6 +796,9 @@ private fun QeroAuthView(
                                             infoMsg = null
                                             localErr = null
                                             forgotStep = 0
+                                            captchaToken = ""
+                                            captchaError = null
+                                            captchaResetNonce++
                                         }
                                         .padding(vertical = 9.dp),
                                     contentAlignment = Alignment.Center
@@ -796,6 +821,9 @@ private fun QeroAuthView(
                                     forgotStep = 0
                                     infoMsg = null
                                     localErr = null
+                                    captchaToken = ""
+                                    captchaError = null
+                                    captchaResetNonce++
                                 }
                                 .padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -894,6 +922,57 @@ private fun QeroAuthView(
                         }
                     }
 
+                    if (needsCaptcha) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            QeroTurnstileWidget(
+                                siteKey = QeroManager.QERO_TURNSTILE_SITE_KEY,
+                                isDark = sem.isDark,
+                                resetNonce = captchaResetNonce,
+                                onToken = { tok ->
+                                    captchaToken = tok
+                                    if (tok.isNotBlank()) captchaError = null
+                                },
+                                onError = { code ->
+                                    captchaToken = ""
+                                    captchaError = when (code) {
+                                        "script" -> "Nepodařilo se načíst ověření proti robotům (zkontroluj síť nebo adblocker)."
+                                        "110200" -> "Doména není u tohoto Turnstile klíče povolená (chyba 110200)."
+                                        "110100", "400020" -> "Neplatný Turnstile site key (chyba $code)."
+                                        null -> null
+                                        else -> "Ověření proti robotům selhalo ($code)."
+                                    }
+                                }
+                            )
+                            if (!captchaError.isNullOrBlank()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = captchaError!!,
+                                        fontSize = 11.sp,
+                                        color = sem.danger,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = "Obnovit ověření",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = sem.accentBlue,
+                                        modifier = Modifier
+                                            .clickable {
+                                                captchaError = null
+                                                captchaToken = ""
+                                                captchaResetNonce++
+                                            }
+                                            .padding(start = 8.dp, top = 2.dp, bottom = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     val err = localErr ?: qero.authError
                     if (!err.isNullOrBlank()) Text(err, fontSize = 12.sp, color = sem.danger)
                     if (!infoMsg.isNullOrBlank()) Text(infoMsg!!, fontSize = 12.sp, color = sem.positive)
@@ -902,16 +981,20 @@ private fun QeroAuthView(
                         onClick = {
                             localErr = null
                             when (mode) {
-                                0 -> manager.loginWithPassword(email, password)
+                                0 -> manager.loginWithPassword(email, password, captchaToken = captchaToken)
                                 1 -> {
                                     if (password != confirmPw) localErr = "Hesla se neshodují."
-                                    else manager.register(name, email, password, agreeTerms, ageConfirmed)
+                                    else manager.register(name, email, password, agreeTerms, ageConfirmed, captchaToken = captchaToken)
                                 }
                                 else -> {
                                     if (forgotStep == 0) {
-                                        manager.forgotPassword(email) { ok, msg ->
+                                        manager.forgotPassword(email, captchaToken = captchaToken) { ok, msg ->
                                             infoMsg = msg
                                             if (ok) forgotStep = 1
+                                            else {
+                                                captchaToken = ""
+                                                captchaResetNonce++
+                                            }
                                         }
                                     } else {
                                         manager.resetPassword(resetToken, resetPw) { ok, msg ->
@@ -939,6 +1022,157 @@ private fun QeroAuthView(
                 }
             }
         }
+    }
+}
+
+private class QeroTurnstileBridge(
+    private val mainHandler: Handler,
+    private val onToken: (String) -> Unit,
+    private val onError: (String?) -> Unit
+) {
+    @JavascriptInterface
+    fun onVerified(token: String) {
+        mainHandler.post { onToken(token) }
+    }
+
+    @JavascriptInterface
+    fun onExpired() {
+        mainHandler.post { onToken("") }
+    }
+
+    @JavascriptInterface
+    fun onFailed(code: String) {
+        mainHandler.post { onError(code) }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun QeroTurnstileWidget(
+    siteKey: String,
+    isDark: Boolean,
+    resetNonce: Int,
+    onToken: (String) -> Unit,
+    onError: (String?) -> Unit
+) {
+    val context = LocalContext.current
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val theme = if (isDark) "dark" else "light"
+
+    val html = remember(siteKey, theme) {
+        """
+        <!doctype html>
+        <html>
+        <head>
+          <meta charset="utf-8" />
+          <meta name="viewport" content="width=device-width,initial-scale=1" />
+          <style>
+            html, body {
+              margin: 0; padding: 0;
+              background: transparent;
+              display: flex; align-items: center; justify-content: center;
+              min-height: 65px; overflow: hidden;
+            }
+          </style>
+          <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer onload="initTs()" onerror="if(window.TurnstileBridge){window.TurnstileBridge.onFailed('script');}"></script>
+        </head>
+        <body>
+          <div id="ts"></div>
+          <script>
+            var widgetId = null;
+            function initTs() {
+              if (!window.turnstile) return;
+              try {
+                widgetId = window.turnstile.render('#ts', {
+                  sitekey: '$siteKey',
+                  theme: '$theme',
+                  callback: function(tok) {
+                    if (window.TurnstileBridge) window.TurnstileBridge.onVerified(tok || '');
+                  },
+                  'expired-callback': function() {
+                    if (window.TurnstileBridge) window.TurnstileBridge.onExpired();
+                  },
+                  'error-callback': function(code) {
+                    if (window.TurnstileBridge) window.TurnstileBridge.onFailed(code ? String(code) : 'unknown');
+                    return true;
+                  }
+                });
+              } catch (e) {
+                if (window.TurnstileBridge) window.TurnstileBridge.onFailed('render');
+              }
+            }
+            window.resetTurnstile = function() {
+              if (window.turnstile && widgetId !== null) {
+                try { window.turnstile.reset(widgetId); } catch (e) {}
+              } else if (window.turnstile) {
+                initTs();
+              }
+            };
+          </script>
+        </body>
+        </html>
+        """.trimIndent()
+    }
+
+    val webView = remember(context) {
+        WebView(context).apply {
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.setSupportZoom(false)
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
+            webViewClient = WebViewClient()
+            addJavascriptInterface(
+                QeroTurnstileBridge(
+                    mainHandler = mainHandler,
+                    onToken = onToken,
+                    onError = onError
+                ),
+                "TurnstileBridge"
+            )
+            tag = Pair("", -1) // (loadedHtml, lastResetNonce)
+        }
+    }
+
+    DisposableEffect(webView) {
+        onDispose {
+            runCatching {
+                webView.removeJavascriptInterface("TurnstileBridge")
+                webView.stopLoading()
+                webView.destroy()
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(72.dp)
+            .clip(RoundedCornerShape(12.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        AndroidView(
+            factory = { webView },
+            update = { view ->
+                @Suppress("UNCHECKED_CAST")
+                val state = view.tag as? Pair<String, Int> ?: Pair("", -1)
+                if (state.first != html) {
+                    view.tag = Pair(html, resetNonce)
+                    view.loadDataWithBaseURL(
+                        "https://baka.hyperlandia.cz/",
+                        html,
+                        "text/html",
+                        "UTF-8",
+                        null
+                    )
+                } else if (state.second != resetNonce) {
+                    view.tag = Pair(html, resetNonce)
+                    view.evaluateJavascript("window.resetTurnstile && window.resetTurnstile();", null)
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }
 
