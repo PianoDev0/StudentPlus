@@ -31,7 +31,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.BeachAccess
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.Close
@@ -116,6 +115,14 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
+
+private data class HolidayRowItem(
+    val dayShort: String,
+    val dayNumLabel: String,
+    val isToday: Boolean,
+    val description: String,
+    val isReditelske: Boolean
+)
 
 internal data class PeriodColumn(
     val key: String,
@@ -602,52 +609,47 @@ fun TimetablePage(
                     if (uiState.isLoading || uiState.isTimetableLoading) {
                         TimetableGridSkeleton()
                     } else {
-                        val holidayDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(12f, 9f), 0f) }
                         val fallbackDayShorts = listOf("Po", "Út", "St", "Čt", "Pá")
+                        val fallbackDesc = if (uiState.isPermanentTimetable) "Žádný rozvrh" else "Prázdniny"
                         val mondayDate = remember(uiState.weekOffset) {
                             LocalDate.now()
                                 .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
                                 .plusWeeks(uiState.weekOffset.toLong())
                         }
-                        val holidayRows = remember(precomputedRows, mondayDate, todayIso, uiState.isPermanentTimetable) {
+                        val holidayRows = remember(precomputedRows, uiState.timetableDays, mondayDate, todayIso, uiState.isPermanentTimetable) {
                             if (precomputedRows.isNotEmpty()) {
-                                precomputedRows.map { Triple(it.dayShort, it.dayNumLabel, it.isToday) }
+                                precomputedRows.map { row ->
+                                    val desc = row.day.description.trim().ifEmpty { fallbackDesc }
+                                    HolidayRowItem(
+                                        dayShort = row.dayShort,
+                                        dayNumLabel = row.dayNumLabel,
+                                        isToday = row.isToday,
+                                        description = desc,
+                                        isReditelske = row.isReditelske
+                                    )
+                                }
                             } else {
+                                val firstDesc = uiState.timetableDays
+                                    .map { it.description.trim() }
+                                    .firstOrNull { it.isNotEmpty() }
+                                    ?: fallbackDesc
+                                val isRed = firstDesc.contains("ředitelské", ignoreCase = true)
                                 fallbackDayShorts.mapIndexed { idx, short ->
                                     val d = mondayDate.plusDays(idx.toLong())
                                     val iso = d.format(DateTimeFormatter.ISO_LOCAL_DATE)
                                     val numLabel = if (uiState.isPermanentTimetable) "" else d.dayOfMonth.toString()
-                                    Triple(short, numLabel, !uiState.isPermanentTimetable && iso == todayIso)
+                                    HolidayRowItem(
+                                        dayShort = short,
+                                        dayNumLabel = numLabel,
+                                        isToday = !uiState.isPermanentTimetable && iso == todayIso,
+                                        description = firstDesc,
+                                        isReditelske = isRed
+                                    )
                                 }
                             }
                         }
                         val holidayRowCount = holidayRows.size.coerceAtLeast(1)
                         val holidayCellSizeDp = (availForRows / holidayRowCount).coerceIn(48.dp, 128.dp)
-                        val holidayTotalHeight = (holidayCellSizeDp * holidayRowCount) + (gapDp * (holidayRowCount - 1).coerceAtLeast(0))
-                        val holidayTitle = remember(uiState.timetableDays, uiState.isPermanentTimetable) {
-                            val distinctDesc = uiState.timetableDays
-                                .map { it.description.trim() }
-                                .firstOrNull { it.isNotEmpty() }
-                            when {
-                                !distinctDesc.isNullOrBlank() -> distinctDesc
-                                uiState.isPermanentTimetable -> "Žádný rozvrh"
-                                else -> "Prázdniny"
-                            }
-                        }
-                        val isDirectorFree = holidayTitle.contains("ředitelské", ignoreCase = true)
-                        val holidayAccent = if (isDirectorFree) {
-                            if (sem.isDark) Color(0xFF4ADE80) else Color(0xFF059669)
-                        } else {
-                            sem.accentBlue
-                        }
-                        val holidayBg = holidayAccent.copy(alpha = if (sem.isDark) 0.08f else 0.06f)
-                        val holidayBorderColor = holidayAccent.copy(alpha = if (sem.isDark) 0.32f else 0.28f)
-                        val guideColor = if (sem.isDark) Color.White.copy(alpha = 0.05f) else Color(0xFFCBD5E1).copy(alpha = 0.45f)
-                        val holidaySubtitle = when {
-                            uiState.isPermanentTimetable -> "Pro tento účet není k dispozici stálý rozvrh"
-                            weekRangeLabel.isNotBlank() -> "$weekRangeLabel • Žádná výuka"
-                            else -> "V tomto týdnu není vypsaná žádná výuka"
-                        }
 
                         Row(
                             modifier = Modifier
@@ -680,22 +682,22 @@ fun TimetablePage(
                                     )
                                 }
 
-                                holidayRows.forEach { (dayShort, dayNumLabel, isToday) ->
+                                holidayRows.forEach { row ->
                                     val dayBg = when {
-                                        isToday && sem.isDark -> Color(0xFF3B82F6).copy(alpha = 0.18f)
-                                        isToday -> Color(0xFFEFF6FF)
+                                        row.isToday && sem.isDark -> Color(0xFF3B82F6).copy(alpha = 0.18f)
+                                        row.isToday -> Color(0xFFEFF6FF)
                                         sem.isDark -> Color.Black.copy(alpha = 0.25f)
                                         else -> Color(0xFFF1F5F9)
                                     }
-                                    val dayBorder = if (isToday) Color(0xFF3B82F6).copy(alpha = 0.45f) else cardBorder.copy(alpha = 0.8f)
+                                    val dayBorder = if (row.isToday) Color(0xFF3B82F6).copy(alpha = 0.45f) else cardBorder.copy(alpha = 0.8f)
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(holidayCellSizeDp)
                                             .background(dayBg, RoundedCornerShape(12.dp))
-                                            .border(if (isToday) 1.5.dp else 1.dp, dayBorder, RoundedCornerShape(12.dp))
+                                            .border(if (row.isToday) 1.5.dp else 1.dp, dayBorder, RoundedCornerShape(12.dp))
                                     ) {
-                                        if (isToday) {
+                                        if (row.isToday) {
                                             Box(
                                                 modifier = Modifier
                                                     .align(Alignment.TopEnd)
@@ -710,17 +712,17 @@ fun TimetablePage(
                                             verticalArrangement = Arrangement.Center
                                         ) {
                                             Text(
-                                                text = dayShort,
+                                                text = row.dayShort,
                                                 fontSize = 13.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = if (isToday) sem.accentBlue else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                                color = if (row.isToday) sem.accentBlue else MiuixTheme.colorScheme.onSurfaceVariantSummary
                                             )
-                                            if (dayNumLabel.isNotEmpty()) {
+                                            if (row.dayNumLabel.isNotEmpty()) {
                                                 Text(
-                                                    text = dayNumLabel,
+                                                    text = row.dayNumLabel,
                                                     fontSize = 10.5.sp,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = if (isToday) sem.accentBlue.copy(alpha = 0.85f) else MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f)
+                                                    color = if (row.isToday) sem.accentBlue.copy(alpha = 0.85f) else MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f)
                                                 )
                                             }
                                         }
@@ -728,7 +730,7 @@ fun TimetablePage(
                                 }
                             }
 
-                            // Pravá část mřížky s tlumenou hlavičkou hodin a velkým boxem Prázdniny
+                            // Pravá část mřížky: tlumená hlavička hodin a prázdné dny s popisem (jako u volného dne)
                             Column(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(gapDp)
@@ -758,86 +760,27 @@ fun TimetablePage(
                                     }
                                 }
 
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(holidayTotalHeight)
-                                        .drawBehind {
-                                            val cr = CornerRadius(14.dp.toPx())
-                                            drawRoundRect(color = holidayBg, cornerRadius = cr, size = size)
-                                            val step = size.height / holidayRowCount.toFloat()
-                                            for (i in 1 until holidayRowCount) {
-                                                val y = step * i
-                                                drawLine(
-                                                    color = guideColor,
-                                                    start = Offset(12.dp.toPx(), y),
-                                                    end = Offset(size.width - 12.dp.toPx(), y),
-                                                    strokeWidth = 1.dp.toPx()
-                                                )
-                                            }
-                                            drawRoundRect(
-                                                color = holidayBorderColor,
-                                                cornerRadius = cr,
-                                                style = Stroke(width = 1.2.dp.toPx(), pathEffect = holidayDashEffect)
-                                            )
-                                        }
-                                        .padding(horizontal = 20.dp, vertical = 16.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                holidayRows.forEach { row ->
+                                    val freeBg = if (row.isReditelske) Color(0xFF22C55E).copy(alpha = 0.14f)
+                                    else if (sem.isDark) MiuixTheme.colorScheme.surfaceContainerHigh else Color(0xFFF8FAFC)
+                                    val freeBorder = if (row.isReditelske) Color(0xFF22C55E).copy(alpha = 0.4f) else cardBorder
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(holidayCellSizeDp)
+                                            .background(freeBg, RoundedCornerShape(12.dp))
+                                            .border(1.dp, freeBorder, RoundedCornerShape(12.dp)),
+                                        contentAlignment = Alignment.CenterStart
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(56.dp)
-                                                .background(holidayAccent.copy(alpha = if (sem.isDark) 0.18f else 0.12f), RoundedCornerShape(16.dp))
-                                                .border(1.dp, holidayAccent.copy(alpha = 0.30f), RoundedCornerShape(16.dp)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.BeachAccess,
-                                                contentDescription = null,
-                                                tint = holidayAccent,
-                                                modifier = Modifier.size(28.dp)
-                                            )
-                                        }
                                         Text(
-                                            text = holidayTitle,
-                                            fontSize = 20.sp,
-                                            fontWeight = FontWeight.Black,
-                                            color = MiuixTheme.colorScheme.onSurface,
-                                            textAlign = TextAlign.Center
+                                            text = row.description,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (row.isReditelske) Color(0xFF34D399) else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 20.dp)
                                         )
-                                        Text(
-                                            text = holidaySubtitle,
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                            textAlign = TextAlign.Center
-                                        )
-                                        if (uiState.weekOffset != 0 && !uiState.isPermanentTimetable) {
-                                            Spacer(Modifier.height(2.dp))
-                                            Surface(
-                                                modifier = Modifier
-                                                    .clickable {
-                                                        haptic("tick")
-                                                        onLoadWeek(0, false)
-                                                    },
-                                                shape = RoundedCornerShape(10.dp),
-                                                color = holidayAccent.copy(alpha = if (sem.isDark) 0.22f else 0.14f)
-                                            ) {
-                                                Text(
-                                                    text = "Zpět na tento týden",
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = holidayAccent,
-                                                    modifier = Modifier
-                                                        .border(1.dp, holidayAccent.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                                                        .padding(horizontal = 14.dp, vertical = 7.dp)
-                                                )
-                                            }
-                                        }
                                     }
                                 }
                             }
@@ -1013,9 +956,11 @@ fun TimetablePage(
                                         ) {
                                             Text(
                                                 text = row.day.description.ifBlank { "Volno" },
-                                                fontSize = 12.sp,
+                                                fontSize = 15.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = if (row.isReditelske) Color(0xFF34D399) else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.padding(horizontal = 24.dp)
                                             )
                                         }
