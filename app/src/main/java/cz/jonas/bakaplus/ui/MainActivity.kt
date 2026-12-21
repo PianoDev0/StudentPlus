@@ -60,6 +60,7 @@ import cz.jonas.bakaplus.system.DeviceSupport
 import cz.jonas.bakaplus.system.LocalHaptic
 import cz.jonas.bakaplus.ui.components.LocalWindowLayout
 import cz.jonas.bakaplus.ui.components.StudentLoadingScreen
+import cz.jonas.bakaplus.ui.components.ResetPasswordLinkSheet
 import cz.jonas.bakaplus.ui.components.StudentToastHost
 import cz.jonas.bakaplus.ui.components.ToastTone
 import cz.jonas.bakaplus.ui.components.UpdateReleaseSheet
@@ -135,6 +136,20 @@ class MainActivity : AppCompatActivity() {
                                 }
                             )
                         }
+                    }
+                }
+            }
+
+            // Zpracování App Links (/reset-password, /verify-email) nezávisle na stavu přihlášení
+            LaunchedEffect(activeIntent, uiState.isBootstrapped) {
+                if (uiState.isBootstrapped && activeIntent != null) {
+                    val i = activeIntent!!
+                    val uri = i.data
+                    val path = uri?.path.orEmpty()
+                    if (uri != null && (path.startsWith("/reset-password") || path.startsWith("/verify-email"))) {
+                        viewModel.handleAppLinkUri(uri)
+                        i.data = null
+                        pendingIntentState.value = null
                     }
                 }
             }
@@ -332,6 +347,12 @@ class MainActivity : AppCompatActivity() {
                     ) {
                         StudentLoadingScreen()
                     }
+
+                    ResetPasswordLinkSheet(
+                        token = uiState.pendingResetPasswordToken,
+                        onSubmit = viewModel::confirmPasswordResetWithToken,
+                        onDismiss = viewModel::dismissResetPasswordLink
+                    )
 
                     UpdateReleaseSheet(
                         show = uiState.showUpdateModal && uiState.latestRelease != null,

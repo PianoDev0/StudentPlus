@@ -273,6 +273,7 @@ data class AppUiState(
     val latestRelease: LatestReleaseInfo? = null,
     val showUpdateModal: Boolean = false,
     val updateProgress: Int? = null,
+    val pendingResetPasswordToken: String? = null,
     val devVerificationCode: String? = null,
     val isOnline: Boolean = true
 )
@@ -1098,6 +1099,60 @@ class AppViewModel(
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(authLoading = false) }
+                    onDone(false, err.message ?: "Obnovení hesla se nezdařilo.")
+                }
+        }
+    }
+
+    fun handleAppLinkUri(uri: android.net.Uri) {
+        val path = uri.path.orEmpty()
+        val token = uri.getQueryParameter("token")?.trim().orEmpty()
+        when {
+            path.startsWith("/reset-password") -> {
+                if (token.isBlank()) {
+                    notifyToast("V odkazu chybí token pro obnovení hesla", true)
+                } else {
+                    _uiState.update { it.copy(pendingResetPasswordToken = token) }
+                }
+            }
+            path.startsWith("/verify-email") -> {
+                if (token.isBlank()) {
+                    notifyToast("V odkazu chybí ověřovací token", true)
+                } else {
+                    viewModelScope.launch {
+                        repo.verifyEmailWithLinkToken(token)
+                            .onSuccess {
+                                notifyToast("E-mail byl úspěšně ověřen")
+                                val sessionTok = settings.sessionToken
+                                if (sessionTok.isNotBlank() && !_uiState.value.isGuest) {
+                                    repo.getSessionMe(sessionTok).onSuccess { session ->
+                                        repo.cacheSession(session)
+                                        applySessionPayload(session, settings.activeAccountId, persistToken = false)
+                                    }
+                                }
+                            }
+                            .onFailure { err ->
+                                notifyToast(err.message ?: "Ověření e-mailu selhalo", true)
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    fun dismissResetPasswordLink() {
+        _uiState.update { it.copy(pendingResetPasswordToken = null) }
+    }
+
+    fun confirmPasswordResetWithToken(token: String, newPassword: String, onDone: (Boolean, String?) -> Unit) {
+        viewModelScope.launch {
+            repo.confirmPasswordResetWithToken(token, newPassword)
+                .onSuccess {
+                    _uiState.update { it.copy(pendingResetPasswordToken = null) }
+                    notifyToast("Heslo bylo úspěšně změněno. Přihlas se novým heslem.")
+                    onDone(true, null)
+                }
+                .onFailure { err ->
                     onDone(false, err.message ?: "Obnovení hesla se nezdařilo.")
                 }
         }

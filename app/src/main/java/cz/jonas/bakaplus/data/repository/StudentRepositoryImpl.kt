@@ -212,6 +212,23 @@ class StudentRepositoryImpl(
         Unit
     }
 
+    override suspend fun confirmPasswordResetWithToken(token: String, newPassword: String): Result<String?> = runCatching {
+        val body = JSONObject()
+            .put("token", token.trim())
+            .put("newPassword", newPassword)
+            .toString()
+        val raw = api.postJson("/api/auth/reset-password", body, kotlinx.serialization.json.JsonObject.serializer())
+        raw["email"]?.toString()?.trim('"')?.takeIf { it.isNotBlank() && it != "null" }
+    }
+
+    override suspend fun verifyEmailWithLinkToken(token: String): Result<String?> = runCatching {
+        val body = JSONObject()
+            .put("token", token.trim())
+            .toString()
+        val raw = api.postJson("/api/auth/verify-email-link", body, kotlinx.serialization.json.JsonObject.serializer())
+        raw["email"]?.toString()?.trim('"')?.takeIf { it.isNotBlank() && it != "null" }
+    }
+
     override suspend fun deleteCentralAccount(token: String, password: String): Result<Unit> = runCatching {
         val body = JSONObject().put("password", password).toString()
         api.delete("/api/auth/account", token = token, payloadJson = body)
