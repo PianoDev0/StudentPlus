@@ -62,6 +62,7 @@ import cz.jonas.bakaplus.ui.components.LocalWindowLayout
 import cz.jonas.bakaplus.ui.components.StudentLoadingScreen
 import cz.jonas.bakaplus.ui.components.StudentToastHost
 import cz.jonas.bakaplus.ui.components.ToastTone
+import cz.jonas.bakaplus.ui.components.UpdateReleaseSheet
 import cz.jonas.bakaplus.ui.components.WindowLayoutInfo
 import cz.jonas.bakaplus.ui.navigation.LocalNavigator
 import cz.jonas.bakaplus.ui.navigation.Route
@@ -120,7 +121,14 @@ class MainActivity : AppCompatActivity() {
                             DeviceSupport.downloadAndInstallApk(
                                 context = this@MainActivity,
                                 apkUrl = effect.apkUrl,
-                                onProgress = { viewModel.setUpdateProgress(if (it >= 100) null else it) },
+                                onProgress = {
+                                    if (it >= 100) {
+                                        viewModel.setUpdateProgress(null)
+                                        viewModel.dismissUpdateModal()
+                                    } else {
+                                        viewModel.setUpdateProgress(it)
+                                    }
+                                },
                                 onError = { msg ->
                                     viewModel.setUpdateProgress(null)
                                     viewModel.notifyToast(msg, isError = true)
@@ -323,6 +331,14 @@ class MainActivity : AppCompatActivity() {
                     ) {
                         StudentLoadingScreen()
                     }
+
+                    UpdateReleaseSheet(
+                        show = uiState.showUpdateModal && uiState.latestRelease != null,
+                        release = uiState.latestRelease,
+                        updateProgress = uiState.updateProgress,
+                        onInstall = viewModel::installLatestRelease,
+                        onDismiss = viewModel::dismissUpdateModal
+                    )
 
                     // Vlastní pilulkové toasty přes celou aplikaci (místo Android Toast)
                     StudentToastHost(

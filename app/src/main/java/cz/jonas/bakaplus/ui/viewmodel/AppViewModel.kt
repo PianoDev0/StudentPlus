@@ -270,6 +270,7 @@ data class AppUiState(
     val widgetsPrefs: DashboardWidgetsPrefs = DashboardWidgetsPrefs(),
     val notifConfig: AccountNotifConfig = AccountNotifConfig(),
     val latestRelease: LatestReleaseInfo? = null,
+    val showUpdateModal: Boolean = false,
     val updateProgress: Int? = null,
     val devVerificationCode: String? = null,
     val isOnline: Boolean = true
@@ -310,6 +311,7 @@ class AppViewModel(
     private var customWeightsMap = mutableMapOf<String, Double>()
     private var manualTransitAnchorIso: String? = null
     private var manualTransitAnchorMode: String? = null
+    private var dismissedUpdateVersion: String? = null
 
     private val _uiState = MutableStateFlow(readInitialSettingsState())
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
@@ -683,6 +685,9 @@ class AppViewModel(
             if (token.isBlank()) {
                 _uiState.update { it.copy(isBootstrapped = true, isAuthenticated = false) }
                 preloadSchools()
+                if (studentApp.networkMonitor.checkOnlineNow()) {
+                    checkForUpdates(silent = true)
+                }
                 return@launch
             }
 
@@ -718,6 +723,7 @@ class AppViewModel(
                     applySessionPayload(session, accId, persistToken = false)
                     upsertSavedCentralAccount(token, session)
                     qeroManager.syncStudentContext(session.user?.id, token, session.isGuest)
+                    checkForUpdates(silent = true)
                     if (accId.isNotBlank()) {
                         refreshAll(silent = false)
                         registerPushIfPossible(token, accId)
@@ -2542,9 +2548,11 @@ class AppViewModel(
         return false
     }
 
-    fun checkForUpdates() {
+    fun checkForUpdates(silent: Boolean = false) {
         if (!studentApp.networkMonitor.checkOnlineNow()) {
-            notifyToast("Jsi offline — nelze zkontrolovat aktualizace", true)
+            if (!silent) {
+                notifyToast("Jsi offline — nelze zkontrolovat aktualizace", true)
+            }
             return
         }
         viewModelScope.launch {
@@ -2553,22 +2561,42 @@ class AppViewModel(
                     val apk = rel.apkUrl ?: rel.downloadUrl
                     val remoteVer = rel.version.ifBlank { rel.tag }.trim().removePrefix("v").removePrefix("V")
                     val isNewer = rel.ok && !apk.isNullOrBlank() && isRemoteVersionNewer(remoteVer, BuildConfig.VERSION_NAME)
-                    _uiState.update { it.copy(latestRelease = if (isNewer) rel else null) }
                     if (isNewer) {
-                        notifyToast("Dostupná aktualizace $remoteVer")
+                        val shouldShowModal = !silent || dismissedUpdateVersion != remoteVer
+                        _uiState.update { it.copy(latestRelease = rel, showUpdateModal = shouldShowModal) }
+                        if (!silent && !shouldShowModal) {
+                            notifyToast("Dostupná aktualizace $remoteVer")
+                        }
                     } else {
-                        notifyToast("Používáš nejnovější verzi (${BuildConfig.VERSION_NAME})")
+                        _uiState.update { it.copy(latestRelease = null, showUpdateModal = false) }
+                        if (!silent) {
+                            notifyToast("Používáš nejnovější verzi (${BuildConfig.VERSION_NAME})")
+                        }
                     }
                 }
                 .onFailure {
-                    notifyToast("Nepodařilo se zkontrolovat aktualizace", true)
+                    if (!silent) {
+                        notifyToast("Nepodařilo se zkontrolovat aktualizace", true)
+                    }
                 }
         }
+    }
+
+    fun dismissUpdateModal() {
+        if (_uiState.value.updateProgress != null) return
+        val remoteVer = _uiState.value.latestRelease?.let {
+            it.version.ifBlank { it.tag }.trim().removePrefix("v").removePrefix("V")
+        }
+        if (!remoteVer.isNullOrBlank()) {
+            dismissedUpdateVersion = remoteVer
+        }
+        _uiState.update { it.copy(showUpdateModal = false) }
     }
 
     fun installLatestRelease() {
         val rel = _uiState.value.latestRelease ?: return
         val apk = rel.apkUrl ?: rel.downloadUrl ?: return
+        _uiState.update { it.copy(updateProgress = 0, showUpdateModal = true) }
         _effects.trySend(UiEffect.TriggerApkUpdate(apk))
     }
 

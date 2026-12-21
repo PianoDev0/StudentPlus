@@ -1,0 +1,269 @@
+package cz.jonas.bakaplus.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import cz.jonas.bakaplus.data.model.LatestReleaseInfo
+import cz.jonas.bakaplus.ui.theme.LocalStudentColors
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+private sealed interface ChangelogEntry {
+    data class Heading(val text: String) : ChangelogEntry
+    data class Bullet(val text: String) : ChangelogEntry
+    data class Plain(val text: String) : ChangelogEntry
+}
+
+private fun parseChangelogEntries(raw: String): List<ChangelogEntry> {
+    if (raw.isBlank()) return emptyList()
+    return raw.lines()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .map { line ->
+            when {
+                line.startsWith("###") -> {
+                    ChangelogEntry.Heading(line.trimStart('#').trim().trimEnd(':'))
+                }
+                line.startsWith("##") -> {
+                    ChangelogEntry.Heading(line.trimStart('#').trim().trimEnd(':'))
+                }
+                line.startsWith("**") && line.endsWith("**") && line.length > 4 -> {
+                    ChangelogEntry.Heading(line.removePrefix("**").removeSuffix("**").trim().trimEnd(':'))
+                }
+                line.startsWith("**") && line.endsWith(":**") && line.length > 5 -> {
+                    ChangelogEntry.Heading(line.removePrefix("**").removeSuffix(":**").trim())
+                }
+                line.startsWith("- ") || line.startsWith("* ") || line.startsWith("• ") -> {
+                    val cleaned = line.drop(2).replace("**", "").trim()
+                    ChangelogEntry.Bullet(cleaned)
+                }
+                else -> {
+                    ChangelogEntry.Plain(line.replace("**", "").trim())
+                }
+            }
+        }
+}
+
+@Composable
+fun UpdateReleaseSheet(
+    show: Boolean,
+    release: LatestReleaseInfo?,
+    updateProgress: Int?,
+    onInstall: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sem = LocalStudentColors.current
+    val isUpdating = updateProgress != null
+    val versionLabel = release?.let {
+        it.version.ifBlank { it.tag }.trim().removePrefix("v").removePrefix("V")
+    }.orEmpty()
+    val rawNotes = release?.changelog?.ifBlank { release.notes }.orEmpty()
+    val entries = remember(rawNotes) { parseChangelogEntries(rawNotes) }
+    val cardBg = if (sem.isDark) Color.White.copy(alpha = 0.04f) else Color(0xFFF4F6FA)
+    val cardBorder = if (sem.isDark) Color.White.copy(alpha = 0.10f) else Color(0xFFE2E8F0)
+
+    OverlayBottomSheet(
+        show = show && release != null,
+        backgroundColor = sem.sheetBackground,
+        onDismissRequest = { if (!isUpdating) onDismiss() }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(top = 6.dp, bottom = 26.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .background(sem.accentBlue.copy(alpha = 0.14f), RoundedCornerShape(16.dp))
+                    .border(1.dp, sem.accentBlue.copy(alpha = 0.28f), RoundedCornerShape(16.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SystemUpdate,
+                    contentDescription = null,
+                    tint = sem.accentBlue,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+
+            Text(
+                text = "Nová verze aplikace",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Black,
+                textAlign = TextAlign.Center
+            )
+
+            if (!isUpdating) {
+                Text(
+                    text = "Je k dispozici nová verze aplikace v$versionLabel. Doporučuji ji nainstalovat pro správné fungování.",
+                    fontSize = 13.5.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 19.sp
+                )
+
+                if (entries.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(cardBg)
+                            .border(1.dp, cardBorder, RoundedCornerShape(16.dp))
+                            .verticalScroll(rememberScrollState())
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        entries.forEach { entry ->
+                            when (entry) {
+                                is ChangelogEntry.Heading -> {
+                                    Text(
+                                        text = entry.text.uppercase(),
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = sem.accentBlue,
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    )
+                                }
+                                is ChangelogEntry.Bullet -> {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .padding(top = 6.dp)
+                                                .size(6.dp)
+                                                .background(sem.accentBlue, CircleShape)
+                                        )
+                                        Text(
+                                            text = entry.text,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            lineHeight = 17.sp,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                                is ChangelogEntry.Plain -> {
+                                    Text(
+                                        text = entry.text,
+                                        fontSize = 12.5.sp,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        lineHeight = 17.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = onInstall,
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Stáhnout a nainstalovat",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Text(
+                    text = "Později",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onDismiss)
+                        .padding(horizontal = 20.dp, vertical = 8.dp)
+                )
+            } else {
+                val pct = updateProgress.coerceIn(0, 100)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Stahování aktualizace…",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = sem.accentBlue
+                        )
+                        Text(
+                            text = "$pct %",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (sem.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth((pct / 100f).coerceIn(0.02f, 1f))
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(sem.accentBlue)
+                        )
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "Aplikace se během instalace restartuje",
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                }
+            }
+        }
+    }
+}

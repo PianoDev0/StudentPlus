@@ -3084,7 +3084,7 @@ fun SettingsScreen(
                     title = "Zkontrolovat aktualizace APK",
                     summary = uiState.updateProgress?.let { "Stahuji aktualizaci ($it %)…" }
                         ?: "Aktuální verze ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                    onClick = viewModel::checkForUpdates
+                    onClick = { viewModel.checkForUpdates(silent = false) }
                 )
             }
             if (hasApkUpdate) {

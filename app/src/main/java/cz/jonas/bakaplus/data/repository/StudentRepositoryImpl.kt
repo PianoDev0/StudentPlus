@@ -740,7 +740,7 @@ class StudentRepositoryImpl(
     }
 
     override suspend fun checkLatestRelease(): Result<LatestReleaseInfo> = runCatching {
-        api.get("/api/app/latest-version", LatestReleaseInfo.serializer())
+        api.get("/api/app/latest-version", LatestReleaseInfo.serializer(), callTimeoutSeconds = 8L)
     }
 
     override fun syncTimetableWidget(days: List<TimetableDay>) {
