@@ -1,5 +1,9 @@
 package cz.jonas.bakaplus.ui.components
 
+import android.graphics.LinearGradient
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Shader
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -25,32 +29,40 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * Shared RenderThread-only shimmer pulse state.
- * Reading alphaState.value exclusively inside graphicsLayer avoids per-frame
- * Compose recomposition and linear-gradient shader churn during cold launch.
+ * Shared Svelte 1:1 sweeping shimmer progress (1.2s ease-in-out).
+ * Read exclusively inside the draw phase (drawWithCache -> onDrawBehind) so
+ * zero Compose recompositions occur per frame on Snapdragon 732G.
  */
 @Composable
 fun rememberShimmerAlphaState(): State<Float> {
     val transition = rememberInfiniteTransition(label = "shimmer")
     return transition.animateFloat(
-        initialValue = 0.38f,
-        targetValue = 0.90f,
+        initialValue = 0f,
+        targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 850, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
+            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
         ),
-        label = "shimmerAlpha"
+        label = "shimmerSweep"
     )
 }
 
@@ -61,11 +73,48 @@ fun ShimmerBox(
     alphaState: State<Float> = rememberShimmerAlphaState()
 ) {
     val sem = LocalStudentColors.current
-    val fill = if (sem.isDark) Color.White.copy(alpha = 0.11f) else Color(0xFFE2E8F0)
+    val baseColor = if (sem.isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.055f)
+    val highlightArgb = (if (sem.isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.65f)).toArgb()
+    val baseArgb = baseColor.toArgb()
+    val density = LocalDensity.current
+    val screenWidthPx = with(density) { LocalConfiguration.current.screenWidthDp.dp.toPx() }.coerceAtLeast(360f)
+    val posX = remember { floatArrayOf(0f) }
+
     Box(
         modifier = modifier
-            .graphicsLayer { alpha = alphaState.value }
-            .background(fill, RoundedCornerShape(cornerRadius))
+            .onGloballyPositioned { coords ->
+                posX[0] = coords.positionInWindow().x
+            }
+            .drawWithCache {
+                val crPx = cornerRadius.toPx()
+                val bandWidth = (screenWidthPx * 0.75f).coerceAtLeast(240f)
+                val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = baseArgb
+                    style = Paint.Style.FILL
+                }
+                val shader = LinearGradient(
+                    0f, 0f, bandWidth, 0f,
+                    intArrayOf(0x00000000, highlightArgb, 0x00000000),
+                    floatArrayOf(0f, 0.5f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                val matrix = Matrix()
+                val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.shader = shader
+                    style = Paint.Style.FILL
+                }
+                onDrawBehind {
+                    val p = alphaState.value
+                    val sweepX = (-bandWidth) + p * (screenWidthPx + bandWidth) - posX[0]
+                    matrix.setTranslate(sweepX, 0f)
+                    shader.setLocalMatrix(matrix)
+                    drawIntoCanvas { canvas ->
+                        val nc = canvas.nativeCanvas
+                        nc.drawRoundRect(0f, 0f, size.width, size.height, crPx, crPx, basePaint)
+                        nc.drawRoundRect(0f, 0f, size.width, size.height, crPx, crPx, sheenPaint)
+                    }
+                }
+            }
     )
 }
 

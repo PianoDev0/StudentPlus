@@ -71,6 +71,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cz.jonas.bakaplus.system.LocalHaptic
 import cz.jonas.bakaplus.ui.components.LocalWindowLayout
 import cz.jonas.bakaplus.ui.navigation.LocalMainPagerState
+import cz.jonas.bakaplus.ui.navigation.LocalPagerSwipeLock
+import cz.jonas.bakaplus.ui.navigation.PagerSwipeLock
 import cz.jonas.bakaplus.ui.navigation.rememberMainPagerState
 import cz.jonas.bakaplus.ui.navigation.rememberStagedBeyondPageCount
 import cz.jonas.bakaplus.ui.screens.chat.QeroChatScreen
@@ -163,6 +165,7 @@ fun MainScreen(
             pageCount = { visibleSlots.size }
         )
         val mainPagerState = rememberMainPagerState(pagerState = pagerState)
+        val pagerSwipeLock = remember { PagerSwipeLock() }
         val scope = rememberCoroutineScope()
         var programmaticMenuTarget by remember { mutableStateOf(false) }
 
@@ -280,7 +283,8 @@ fun MainScreen(
         }
 
         CompositionLocalProvider(
-            LocalMainPagerState provides mainPagerState
+            LocalMainPagerState provides mainPagerState,
+            LocalPagerSwipeLock provides pagerSwipeLock
         ) {
             Scaffold(
                 topBar = {
@@ -423,7 +427,7 @@ fun MainScreen(
                         CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
                             HorizontalPager(
                                 state = pagerState,
-                                userScrollEnabled = !isInMenuSubview && !isFullscreenChatThread,
+                                userScrollEnabled = !isInMenuSubview && !isFullscreenChatThread && !pagerSwipeLock.isLocked,
                                 flingBehavior = deliberateFling,
                                 modifier = Modifier
                                     .fillMaxSize()

@@ -93,6 +93,8 @@ import cz.jonas.bakaplus.ui.components.ShimmerBox
 import cz.jonas.bakaplus.ui.components.StudentContextMenuSheet
 import cz.jonas.bakaplus.ui.components.TimetableGridSkeleton
 import cz.jonas.bakaplus.ui.components.TransitSkeleton
+import cz.jonas.bakaplus.ui.navigation.LocalPagerSwipeLock
+import cz.jonas.bakaplus.ui.navigation.lockPagerSwipeOnTouch
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
 import cz.jonas.bakaplus.ui.viewmodel.AppViewModel
@@ -181,6 +183,7 @@ fun TimetablePage(
     val haptic = LocalHaptic.current
     val clipboard = LocalClipboardManager.current
     val windowLayout = LocalWindowLayout.current
+    val pagerSwipeLock = LocalPagerSwipeLock.current
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -572,10 +575,26 @@ fun TimetablePage(
 
             val cardBg = if (!sem.isDark) Color.White else MiuixTheme.colorScheme.surfaceContainer
             val cardBorder = if (sem.isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFE2E8F0)
+            val blockPagerHorizontalSwipe = remember {
+                object : NestedScrollConnection {
+                    override fun onPostScroll(
+                        consumed: Offset,
+                        available: Offset,
+                        source: NestedScrollSource
+                    ): Offset = Offset(x = available.x, y = 0f)
+
+                    override suspend fun onPostFling(
+                        consumed: Velocity,
+                        available: Velocity
+                    ): Velocity = Velocity(x = available.x, y = 0f)
+                }
+            }
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .lockPagerSwipeOnTouch(pagerSwipeLock)
+                    .nestedScroll(blockPagerHorizontalSwipe)
                     .background(cardBg, RoundedCornerShape(14.dp))
                     .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
                     .padding(cardPad)
@@ -599,20 +618,6 @@ fun TimetablePage(
                 } else {
                     val emptyTileBorder = if (sem.isDark) Color.White.copy(alpha = 0.09f) else Color(0xFFCBD5E1)
                     val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f) }
-                    val blockPagerHorizontalSwipe = remember {
-                        object : NestedScrollConnection {
-                            override fun onPostScroll(
-                                consumed: Offset,
-                                available: Offset,
-                                source: NestedScrollSource
-                            ): Offset = Offset(x = available.x, y = 0f)
-
-                            override suspend fun onPostFling(
-                                consumed: Velocity,
-                                available: Velocity
-                            ): Velocity = Velocity(x = available.x, y = 0f)
-                        }
-                    }
                     val totalGridWidth = (cellSizeDp * grid.columns.size) + (gapDp * (grid.columns.size - 1).coerceAtLeast(0))
 
                     Row(

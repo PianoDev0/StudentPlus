@@ -23,9 +23,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -37,10 +41,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cz.jonas.bakaplus.system.LocalHaptic
+import cz.jonas.bakaplus.ui.navigation.LocalPagerSwipeLock
+import cz.jonas.bakaplus.ui.navigation.lockPagerSwipeOnTouch
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import kotlin.math.abs
 
 data class SubNavItem(
     val id: String,
@@ -49,7 +56,8 @@ data class SubNavItem(
 )
 
 /**
- * Plovoucí podnavigace s viditelným pozadím (bez rekurzivního blur samplingu) a GPU sliding pill indikátorem.
+ * Plovoucí podnavigace s viditelným pozadím, držením/posouváním prstu (scrubbing)
+ * přes záložky a zámkem swipu pro rodičovský HorizontalPager.
  */
 @Composable
 fun SubNavPillBar(
@@ -61,7 +69,10 @@ fun SubNavPillBar(
     if (items.isEmpty()) return
     val sem = LocalStudentColors.current
     val haptic = LocalHaptic.current
+    val pagerSwipeLock = LocalPagerSwipeLock.current
     val safeIdx = selectedIndex.coerceIn(0, items.lastIndex)
+    val latestOnSelect = rememberUpdatedState(onSelect)
+    val latestSafeIdx = rememberUpdatedState(safeIdx)
     val shape = RoundedCornerShape(24.dp)
 
     val containerColor = if (sem.isDark) Color(0xFF1D1D24).copy(alpha = 0.96f) else Color(0xFFE8EBEF).copy(alpha = 0.96f)
@@ -88,62 +99,118 @@ fun SubNavPillBar(
                 )
                 .background(containerColor, shape)
                 .border(1.dp, borderColor, shape)
+                .lockPagerSwipeOnTouch(pagerSwipeLock)
                 .padding(6.dp)
         ) {
             val pillWidth = maxWidth / items.size
-            val pillWidthPx = with(LocalDensity.current) { pillWidth.toPx() }
+            val pillWidthPx = with(LocalDensity.current) { pillWidth.toPx() }.coerceAtLeast(1f)
+            val maxOffsetPx = pillWidthPx * (items.size - 1).coerceAtLeast(0)
+
+            var isScrubbing by remember { mutableStateOf(false) }
+            var dragOffsetPx by remember { mutableFloatStateOf(safeIdx * pillWidthPx) }
+
             val animatedIdxState = animateFloatAsState(
-                targetValue = safeIdx.toFloat(),
-                animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
+                targetValue = if (isScrubbing) (dragOffsetPx / pillWidthPx).coerceIn(0f, items.lastIndex.toFloat()) else safeIdx.toFloat(),
+                animationSpec = spring(stiffness = if (isScrubbing) Spring.StiffnessHigh else Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
                 label = "subNavOffset"
+            )
+            val pillScaleState = animateFloatAsState(
+                targetValue = if (isScrubbing) 1.035f else 1f,
+                animationSpec = spring(stiffness = Spring.StiffnessMedium, dampingRatio = Spring.DampingRatioNoBouncy),
+                label = "subNavScale"
             )
 
             Box(
                 modifier = Modifier
-                    .graphicsLayer { translationX = animatedIdxState.value * pillWidthPx }
-                    .width(pillWidth)
-                    .fillMaxHeight()
-                    .background(activePillBg, RoundedCornerShape(18.dp))
-                    .border(1.dp, activePillBorder, RoundedCornerShape(18.dp))
-            )
+                    .fillMaxSize()
+                    .pointerInput(items.size, pillWidthPx) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val startX = down.position.x
+                            val startSlot = (startX / pillWidthPx).toInt().coerceIn(0, items.lastIndex)
+                            var currentSlot = startSlot
+                            var movedIntoScrub = false
 
-            Row(modifier = Modifier.fillMaxSize()) {
-                items.forEachIndexed { idx, item ->
-                    val isSelected = idx == safeIdx
-                    val contentColor = if (isSelected) {
-                        MiuixTheme.colorScheme.onSurface
-                    } else {
-                        MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    }
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(18.dp))
-                            .pointerInput(idx, safeIdx) {
-                                awaitEachGesture {
-                                    awaitFirstDown(requireUnconsumed = false)
-                                    if (idx != safeIdx) haptic("tick")
-                                    onSelect(idx)
+                            dragOffsetPx = startSlot * pillWidthPx
+                            isScrubbing = true
+                            if (startSlot != latestSafeIdx.value) {
+                                haptic("tick")
+                                latestOnSelect.value(startSlot)
+                            }
+                            down.consume()
+
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) {
+                                        change.consume()
+                                        break
+                                    }
+                                    change.consume()
+                                    if (!movedIntoScrub && abs(change.position.x - startX) > 4f) {
+                                        movedIntoScrub = true
+                                    }
+                                    if (movedIntoScrub) {
+                                        dragOffsetPx = (change.position.x - pillWidthPx / 2f).coerceIn(0f, maxOffsetPx)
+                                    }
+                                    val newSlot = (change.position.x / pillWidthPx).toInt().coerceIn(0, items.lastIndex)
+                                    if (newSlot != currentSlot) {
+                                        currentSlot = newSlot
+                                        haptic("tick")
+                                        latestOnSelect.value(newSlot)
+                                    }
                                 }
-                            },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
-                    ) {
-                        Icon(
-                            imageVector = item.icon,
-                            contentDescription = item.label,
-                            tint = contentColor,
-                            modifier = Modifier.size(19.dp)
-                        )
-                        Text(
-                            text = item.label,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = contentColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                            } finally {
+                                isScrubbing = false
+                            }
+                        }
+                    }
+            ) {
+                Box(
+                    modifier = Modifier
+                        .graphicsLayer {
+                            translationX = animatedIdxState.value * pillWidthPx
+                            val s = pillScaleState.value
+                            scaleX = s
+                            scaleY = s
+                        }
+                        .width(pillWidth)
+                        .fillMaxHeight()
+                        .background(activePillBg, RoundedCornerShape(18.dp))
+                        .border(1.dp, activePillBorder, RoundedCornerShape(18.dp))
+                )
+
+                Row(modifier = Modifier.fillMaxSize()) {
+                    items.forEachIndexed { idx, item ->
+                        val isSelected = idx == safeIdx
+                        val contentColor = if (isSelected) {
+                            MiuixTheme.colorScheme.onSurface
+                        } else {
+                            MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        }
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
+                        ) {
+                            Icon(
+                                imageVector = item.icon,
+                                contentDescription = item.label,
+                                tint = contentColor,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            Text(
+                                text = item.label,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = contentColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
