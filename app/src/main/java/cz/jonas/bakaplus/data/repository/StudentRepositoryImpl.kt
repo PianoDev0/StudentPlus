@@ -2,11 +2,13 @@ package cz.jonas.bakaplus.data.repository
 
 import android.content.Context
 import cz.jonas.bakaplus.data.cache.FileRegistryCache
+import cz.jonas.bakaplus.data.model.AbsenceDetailsResponse
 import cz.jonas.bakaplus.data.model.CentralProfileResponse
 import cz.jonas.bakaplus.data.model.DashboardDataResponse
 import cz.jonas.bakaplus.data.model.HistoryLessonEntry
 import cz.jonas.bakaplus.data.model.HistorySubjectGroup
 import cz.jonas.bakaplus.data.model.KomensMessage
+import cz.jonas.bakaplus.data.model.KomensMessageTypeRaw
 import cz.jonas.bakaplus.data.model.LatestReleaseInfo
 import cz.jonas.bakaplus.data.model.LinkAccountResponse
 import cz.jonas.bakaplus.data.model.SchoolInfo
@@ -17,6 +19,9 @@ import cz.jonas.bakaplus.data.model.StravaMealItem
 import cz.jonas.bakaplus.data.model.StravaParsedData
 import cz.jonas.bakaplus.data.model.StravaSummary
 import cz.jonas.bakaplus.data.model.TimetableDay
+import cz.jonas.bakaplus.data.model.TransitConnectionsResponse
+import cz.jonas.bakaplus.data.model.TransitStop
+import cz.jonas.bakaplus.data.model.TransitStopsResponse
 import cz.jonas.bakaplus.data.network.BffApiClient
 import cz.jonas.bakaplus.widget.TimetableWidgetProvider
 import kotlinx.coroutines.Dispatchers
@@ -284,7 +289,93 @@ class StudentRepositoryImpl(
     }
 
     override suspend fun fetchNoticeboard(token: String, accountId: String): Result<List<KomensMessage>> = runCatching {
-        api.get("/api/komens/noticeboard", ListSerializer(KomensMessage.serializer()), token = token, accountId = accountId)
+        val raw = api.getString("/api/komens/noticeboard", token = token, accountId = accountId).trim()
+        withContext(Dispatchers.Default) {
+            if (raw.startsWith("[")) {
+                json.decodeFromString(ListSerializer(KomensMessage.serializer()), raw)
+            } else {
+                val obj = JSONObject(raw)
+                val arr = obj.optJSONArray("messages")
+                    ?: obj.optJSONArray("noticeboard")
+                    ?: obj.optJSONArray("Messages")
+                    ?: JSONArray()
+                json.decodeFromString(ListSerializer(KomensMessage.serializer()), arr.toString())
+            }
+        }
+    }
+
+    override suspend fun fetchKomensMessageTypes(token: String, accountId: String): Result<List<KomensMessageTypeRaw>> = runCatching {
+        val raw = api.getString("/api/komens/message-types", token = token, accountId = accountId).trim()
+        withContext(Dispatchers.Default) {
+            if (raw.startsWith("[")) {
+                json.decodeFromString(ListSerializer(KomensMessageTypeRaw.serializer()), raw)
+            } else {
+                val obj = JSONObject(raw)
+                val arr = obj.optJSONArray("MessageTypes")
+                    ?: obj.optJSONArray("messageTypes")
+                    ?: JSONArray()
+                json.decodeFromString(ListSerializer(KomensMessageTypeRaw.serializer()), arr.toString())
+            }
+        }
+    }
+
+    override suspend fun sendKomensMessage(
+        token: String,
+        accountId: String,
+        messageType: String,
+        title: String,
+        text: String,
+        recipientType: String,
+        recipients: List<String>
+    ): Result<Unit> = runCatching {
+        val arr = JSONArray()
+        recipients.forEach { if (it.isNotBlank()) arr.put(it.trim()) }
+        val body = JSONObject()
+            .put("MessageType", messageType.ifBlank { "OBECNA" })
+            .put("Title", title)
+            .put("Text", text)
+            .put("RecipientType", recipientType.ifBlank { "U" })
+            .put("Recipients", arr)
+            .toString()
+        api.postJson("/api/komens/send", body, kotlinx.serialization.json.JsonObject.serializer(), token = token, accountId = accountId)
+        Unit
+    }
+
+    override suspend fun fetchAbsenceDetails(token: String, accountId: String): Result<AbsenceDetailsResponse> = runCatching {
+        api.get("/api/absence/details", AbsenceDetailsResponse.serializer(), token = token, accountId = accountId)
+    }
+
+    override suspend fun searchTransitStops(token: String?, query: String): Result<List<TransitStop>> = runCatching {
+        val q = URLEncoder.encode(query.trim(), "UTF-8")
+        val res = api.get("/api/transit/stops?q=$q", TransitStopsResponse.serializer(), token = token)
+        res.stops
+    }
+
+    override suspend fun fetchTransitConnections(
+        token: String?,
+        fromId: String,
+        toId: String,
+        fromName: String,
+        toName: String,
+        timeIso: String,
+        arriveBy: Boolean,
+        numItineraries: Int,
+        maxTransfers: Int,
+        transportModes: String
+    ): Result<TransitConnectionsResponse> = runCatching {
+        val path = buildString {
+            append("/api/transit/connections?")
+            append("from=").append(URLEncoder.encode(fromId, "UTF-8"))
+            append("&to=").append(URLEncoder.encode(toId, "UTF-8"))
+            append("&fromName=").append(URLEncoder.encode(fromName, "UTF-8"))
+            append("&toName=").append(URLEncoder.encode(toName, "UTF-8"))
+            append("&time=").append(URLEncoder.encode(timeIso, "UTF-8"))
+            append("&arriveBy=").append(if (arriveBy) "true" else "false")
+            append("&numItineraries=").append(numItineraries)
+            append("&maxTransfers=").append(maxTransfers)
+            append("&transportModes=").append(URLEncoder.encode(transportModes, "UTF-8"))
+        }
+        api.get(path, TransitConnectionsResponse.serializer(), token = token)
     }
 
     override suspend fun fetchStravaCanteens(): Result<List<StravaCanteen>> = runCatching {

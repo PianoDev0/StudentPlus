@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
@@ -45,20 +46,11 @@ import cz.jonas.bakaplus.ui.navigation.Route
 import cz.jonas.bakaplus.ui.navigation.rememberNavigator
 import cz.jonas.bakaplus.ui.screens.auth.LoginScreen
 import cz.jonas.bakaplus.ui.screens.main.MainScreen
-import cz.jonas.bakaplus.ui.screens.menu.AboutScreen
-import cz.jonas.bakaplus.ui.screens.menu.AbsenceScreen
-import cz.jonas.bakaplus.ui.screens.menu.AccountsScreen
-import cz.jonas.bakaplus.ui.screens.menu.CertificatesScreen
-import cz.jonas.bakaplus.ui.screens.menu.HistoryScreen
-import cz.jonas.bakaplus.ui.screens.menu.KomensScreen
-import cz.jonas.bakaplus.ui.screens.menu.MeasuresScreen
-import cz.jonas.bakaplus.ui.screens.menu.OmluvenkyScreen
-import cz.jonas.bakaplus.ui.screens.menu.SettingsScreen
-import cz.jonas.bakaplus.ui.screens.menu.StravaScreen
 import cz.jonas.bakaplus.ui.theme.LocalEnableBlur
 import cz.jonas.bakaplus.ui.theme.StudentNativeTheme
 import cz.jonas.bakaplus.ui.theme.isThemeDark
 import cz.jonas.bakaplus.ui.viewmodel.AppViewModel
+import cz.jonas.bakaplus.ui.viewmodel.MenuSection
 import cz.jonas.bakaplus.ui.viewmodel.UiEffect
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -154,69 +146,48 @@ class MainActivity : AppCompatActivity() {
                     }
 
                     LaunchedEffect(intent) {
-                        handleNotificationTarget(intent, viewModel, navigator)
+                        handleNotificationTarget(intent, viewModel)
                     }
 
                     CompositionLocalProvider(
                         LocalNavigator provides navigator,
                         LocalEnableBlur provides uiState.enableBlur
                     ) {
-                        NavDisplay(
-                            backStack = navigator.backStack,
-                            effects = NavDisplayEffects(cornerClipRadius = rememberNavSystemCornerRadius()),
-                            onBack = { navigator.pop() }
-                        ) {
-                            entry<Route.Login>(swipeDismiss = NavSwipeDirection.None) {
-                                LoginScreen(
-                                    uiState = uiState,
-                                    initialMode = loginInitialMode,
-                                    onLoadSchools = viewModel::preloadSchools,
-                                    onLoginCentral = viewModel::loginCentral,
-                                    onRegisterCentral = viewModel::registerCentral,
-                                    onLoginOneTime = viewModel::loginOneTime
-                                )
-                            }
-                            entry<Route.Main>(swipeDismiss = NavSwipeDirection.None) {
-                                val initialPage = remember { viewModel.initialMainPage() }
-                                MainScreen(
-                                    initialPage = initialPage,
-                                    uiState = uiState,
-                                    viewModel = viewModel
-                                )
-                            }
-                            entry<Route.Komens>(swipeDismiss = NavSwipeDirection.LeftToRight) {
-                                KomensScreen(uiState, viewModel)
-                            }
-                            entry<Route.Absence>(swipeDismiss = NavSwipeDirection.LeftToRight) {
-                                AbsenceScreen(uiState)
-                            }
-                            entry<Route.Measures>(swipeDismiss = NavSwipeDirection.LeftToRight) {
-                                MeasuresScreen(uiState)
-                            }
-                            entry<Route.Certificates>(swipeDismiss = NavSwipeDirection.LeftToRight) {
-                                CertificatesScreen(uiState)
-                            }
-                            entry<Route.Strava>(swipeDismiss = NavSwipeDirection.LeftToRight) {
-                                StravaScreen(uiState, viewModel)
-                            }
-                            entry<Route.History>(swipeDismiss = NavSwipeDirection.LeftToRight) {
-                                HistoryScreen(uiState, viewModel)
-                            }
-                            entry<Route.Omluvenky>(swipeDismiss = NavSwipeDirection.LeftToRight) {
-                                OmluvenkyScreen(uiState, viewModel)
-                            }
-                            entry<Route.Accounts>(swipeDismiss = NavSwipeDirection.LeftToRight) {
-                                AccountsScreen(uiState, viewModel)
-                            }
-                            entry<Route.Settings>(swipeDismiss = NavSwipeDirection.LeftToRight) {
-                                SettingsScreen(
-                                    uiState = uiState,
-                                    viewModel = viewModel,
-                                    onOpenRegister = { loginInitialMode = 1 }
-                                )
-                            }
-                            entry<Route.About>(swipeDismiss = NavSwipeDirection.LeftToRight) {
-                                AboutScreen()
+                        if (uiState.isAuthenticated && uiState.isAddingAccount) {
+                            BackHandler { viewModel.cancelAddAccount() }
+                            LoginScreen(
+                                uiState = uiState,
+                                initialMode = loginInitialMode,
+                                onLoadSchools = viewModel::preloadSchools,
+                                onLoginCentral = viewModel::loginCentral,
+                                onRegisterCentral = viewModel::registerCentral,
+                                onLoginOneTime = viewModel::loginOneTime,
+                                onCancel = viewModel::cancelAddAccount
+                            )
+                        } else {
+                            NavDisplay(
+                                backStack = navigator.backStack,
+                                effects = NavDisplayEffects(cornerClipRadius = rememberNavSystemCornerRadius()),
+                                onBack = { navigator.pop() }
+                            ) {
+                                entry<Route.Login>(swipeDismiss = NavSwipeDirection.None) {
+                                    LoginScreen(
+                                        uiState = uiState,
+                                        initialMode = loginInitialMode,
+                                        onLoadSchools = viewModel::preloadSchools,
+                                        onLoginCentral = viewModel::loginCentral,
+                                        onRegisterCentral = viewModel::registerCentral,
+                                        onLoginOneTime = viewModel::loginOneTime
+                                    )
+                                }
+                                entry<Route.Main>(swipeDismiss = NavSwipeDirection.None) {
+                                    val initialPage = remember { viewModel.initialMainPage() }
+                                    MainScreen(
+                                        initialPage = initialPage,
+                                        uiState = uiState,
+                                        viewModel = viewModel
+                                    )
+                                }
                             }
                         }
                     }
@@ -231,12 +202,28 @@ class MainActivity : AppCompatActivity() {
         setIntent(intent)
     }
 
-    private fun handleNotificationTarget(intent: Intent?, viewModel: AppViewModel, navigator: cz.jonas.bakaplus.ui.navigation.Navigator) {
+    private fun handleNotificationTarget(intent: Intent?, viewModel: AppViewModel) {
         val targetTab = intent?.getStringExtra("targetTab") ?: return
         intent.removeExtra("targetTab")
         when (targetTab) {
-            "komens" -> navigator.push(Route.Komens)
-            "absence" -> navigator.push(Route.Absence)
+            "komens" -> {
+                viewModel.openMenuSection(MenuSection.KOMENS)
+                viewModel.selectMainTabById("menu")
+            }
+            "absence" -> {
+                viewModel.openMenuSection(MenuSection.ABSENCE)
+                viewModel.selectMainTabById("menu")
+            }
+            "transit" -> {
+                viewModel.openMenuSection(MenuSection.TRANSIT)
+                viewModel.selectMainTabById("menu")
+            }
+            "chat" -> {
+                if (viewModel.uiState.value.chatPlacement == "menu") {
+                    viewModel.openMenuSection(MenuSection.CHAT)
+                    viewModel.selectMainTabById("menu")
+                }
+            }
             "marks", "homeworks", "dashboard", "menu" -> viewModel.selectMainTabById(targetTab)
         }
     }

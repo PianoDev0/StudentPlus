@@ -97,8 +97,9 @@ import cz.jonas.bakaplus.ui.components.CardListSkeleton
 import cz.jonas.bakaplus.ui.components.FastCard
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
-import cz.jonas.bakaplus.ui.navigation.LocalNavigator
-import cz.jonas.bakaplus.ui.navigation.Route
+import androidx.compose.material.icons.automirrored.rounded.Chat
+import androidx.compose.material.icons.rounded.DirectionsBus
+import cz.jonas.bakaplus.ui.viewmodel.MenuSection
 import cz.jonas.bakaplus.ui.screens.marks.CertificateDetailBottomSheet
 import cz.jonas.bakaplus.ui.screens.marks.certificatesGroupedItems
 import cz.jonas.bakaplus.ui.theme.LocalEnableBlur
@@ -136,408 +137,35 @@ import java.time.LocalDate
 import kotlin.math.roundToInt
 
 @Composable
-private fun DetailScaffold(
-    title: String,
-    actions: @Composable RowScope.() -> Unit = {},
-    content: @Composable (PaddingValues) -> Unit
-) {
-    val navigator = LocalNavigator.current
-    val backdrop = rememberBlurBackdrop(LocalEnableBlur.current)
-    Scaffold(
-        topBar = {
-            GlassTopAppBar(
-                title = title,
-                expandable = false,
-                backdrop = backdrop,
-                progressiveBlur = backdrop != null,
-                navigationIcon = {
-                    IconButton(onClick = { navigator.pop() }) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Zpět")
-                    }
-                },
-                actions = actions
-            )
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
-        ) {
-            CompositionLocalProvider(LocalPageBackdrop provides backdrop) {
-                content(innerPadding)
-            }
-        }
-    }
-}
-
-@Composable
-fun KomensScreen(uiState: AppUiState, viewModel: AppViewModel) {
-    val sem = LocalStudentColors.current
-    val listBackdrop = rememberBlurBackdrop(LocalEnableBlur.current)
-    var tab by remember { mutableIntStateOf(0) } // 0 = Přijaté, 1 = Odeslané, 2 = Nástěnka
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
-    val scope = rememberCoroutineScope()
-    var selectedMessage by remember { mutableStateOf<UiKomensMessage?>(null) }
-
-    val subItems = remember {
-        listOf(
-            SubNavItem("received", "Přijaté", Icons.Rounded.MoveToInbox),
-            SubNavItem("sent", "Odeslané", Icons.AutoMirrored.Rounded.Send),
-            SubNavItem("noticeboard", "Nástěnka", Icons.Rounded.Notifications)
-        )
-    }
-
-    LaunchedEffect(tab) {
-        if (tab == 2 && uiState.noticeboardMessages.isEmpty()) viewModel.loadNoticeboard()
-    }
-
-    DetailScaffold(title = "Komens") { innerPadding ->
-        Box(modifier = Modifier.fillMaxSize()) {
-            HorizontalPager(
-                state = pagerState,
-                userScrollEnabled = false,
-                beyondViewportPageCount = 2,
-                modifier = Modifier.fillMaxSize()
-            ) { activeTab ->
-                val list = when (activeTab) {
-                    0 -> uiState.receivedMessages
-                    1 -> uiState.sentMessages
-                    else -> uiState.noticeboardMessages
-                }
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(if (listBackdrop != null) Modifier.layerBackdrop(listBackdrop) else Modifier)
-                        .overScrollVertical(),
-                    overscrollEffect = null,
-                    contentPadding = PaddingValues(
-                        start = 12.dp,
-                        end = 12.dp,
-                        top = innerPadding.calculateTopPadding() + 8.dp,
-                        bottom = innerPadding.calculateBottomPadding() + 86.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (list.isEmpty()) {
-                        item {
-                            if (uiState.isLoading) {
-                                CardListSkeleton(count = 5, cardHeight = 92.dp, bottomPadding = PaddingValues())
-                            } else {
-                                FastCard(Modifier.fillMaxWidth()) {
-                                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                                        Text("Žádné zprávy", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        items(list, key = { it.raw.id + activeTab }, contentType = { "komens_msg" }) { msg ->
-                            FastCard(
-                                modifier = Modifier.fillMaxWidth(),
-                                onClick = {
-                                    selectedMessage = msg
-                                    viewModel.markMessageRead(msg)
-                                }
-                            ) {
-                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text(
-                                            text = msg.raw.sender.ifBlank { msg.raw.receiver.ifBlank { "Komens" } },
-                                            fontWeight = if (msg.raw.unread) FontWeight.ExtraBold else FontWeight.Bold,
-                                            fontSize = 14.sp,
-                                            color = if (msg.raw.unread) sem.accentBlue else MiuixTheme.colorScheme.onSurface
-                                        )
-                                        Text(msg.formattedDate, fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                                    }
-                                    if (msg.raw.subject.isNotBlank()) {
-                                        Text(msg.raw.subject, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                    Text(
-                                        text = msg.plainPreview,
-                                        fontSize = 12.5.sp,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                        maxLines = 2
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            CompositionLocalProvider(LocalPageBackdrop provides listBackdrop) {
-                SubNavPillBar(
-                    items = subItems,
-                    selectedIndex = tab,
-                    onSelect = { target ->
-                        if (target != tab) {
-                            tab = target
-                            scope.launch { pagerState.springAnimateToPage(target) }
-                        }
-                    },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = innerPadding.calculateBottomPadding() + 10.dp)
-                )
-            }
-        }
-    }
-
-    val openMsg = selectedMessage
-    var cachedMsg by remember { mutableStateOf<UiKomensMessage?>(null) }
-    if (openMsg != null) cachedMsg = openMsg
-    val displayMsg = openMsg ?: cachedMsg
-    OverlayBottomSheet(
-        show = openMsg != null,
-        onDismissRequest = { selectedMessage = null },
-        onDismissFinished = { if (selectedMessage == null) cachedMsg = null }
+fun MeasuresScreen(uiState: AppUiState, bottomPadding: PaddingValues) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .overScrollVertical(),
+        overscrollEffect = null,
+        contentPadding = PaddingValues(
+            start = 12.dp,
+            end = 12.dp,
+            top = 8.dp,
+            bottom = bottomPadding.calculateBottomPadding() + 20.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        val m = displayMsg ?: return@OverlayBottomSheet
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                    Text(
-                        text = m.raw.subject.ifBlank { "Zpráva" },
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Black
-                    )
-                    Text(
-                        text = "${m.raw.sender.ifBlank { m.raw.receiver }} • ${m.formattedDate}",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(top = 3.dp)
-                    )
-                }
-                Surface(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { selectedMessage = null },
-                    shape = RoundedCornerShape(10.dp),
-                    color = MiuixTheme.colorScheme.surfaceContainerHigh
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Zavřít", modifier = Modifier.size(18.dp))
+        if (uiState.measures.isEmpty()) {
+            item {
+                FastCard(Modifier.fillMaxWidth()) {
+                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                        Text("Žádná opatření ani pochvaly", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     }
                 }
             }
-            Text(m.plainFull, fontSize = 13.5.sp, color = MiuixTheme.colorScheme.onSurface)
-            if (m.raw.canConfirm && !m.raw.confirmed) {
-                Button(
-                    onClick = {
-                        viewModel.confirmMessage(m)
-                        selectedMessage = null
-                    },
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Potvrdit přečtení", color = Color.White, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun AbsenceScreen(uiState: AppUiState) {
-    val sem = LocalStudentColors.current
-    val listBackdrop = rememberBlurBackdrop(LocalEnableBlur.current)
-    val absence = uiState.absence
-    var tab by remember { mutableIntStateOf(0) } // 0 = Záznamy, 1 = Předměty
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
-    val scope = rememberCoroutineScope()
-    val subItems = remember {
-        listOf(
-            SubNavItem("records", "Záznamy", Icons.Rounded.Schedule),
-            SubNavItem("subjects", "Předměty", Icons.Rounded.GridView)
-        )
-    }
-
-    DetailScaffold(title = "Absence") { innerPadding ->
-        Box(modifier = Modifier.fillMaxSize()) {
-            HorizontalPager(
-                state = pagerState,
-                userScrollEnabled = false,
-                beyondViewportPageCount = 1,
-                modifier = Modifier.fillMaxSize()
-            ) { activeTab ->
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(if (listBackdrop != null) Modifier.layerBackdrop(listBackdrop) else Modifier)
-                        .overScrollVertical(),
-                    overscrollEffect = null,
-                    contentPadding = PaddingValues(
-                        start = 12.dp,
-                        end = 12.dp,
-                        top = innerPadding.calculateTopPadding() + 8.dp,
-                        bottom = innerPadding.calculateBottomPadding() + 86.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (absence == null) {
-                        item {
-                            if (uiState.isLoading) {
-                                CardListSkeleton(count = 5, cardHeight = 82.dp, bottomPadding = PaddingValues())
-                            } else {
-                                FastCard(Modifier.fillMaxWidth()) {
-                                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                                        Text("Žádné záznamy absence", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                                    }
-                                }
-                            }
-                        }
-                    } else if (activeTab == 0) {
-                        val days = absence.absences.sortedByDescending { it.date.orEmpty() }
-                        if (days.isEmpty()) {
-                            item {
-                                FastCard(Modifier.fillMaxWidth()) {
-                                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                                        Text("Žádné denní záznamy absence", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                                    }
-                                }
-                            }
-                        } else {
-                            items(days) { day ->
-                                FastCard(Modifier.fillMaxWidth()) {
-                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(
-                                            text = day.date?.take(10) ?: "Neznámé datum",
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 14.5.sp
-                                        )
-                                        val stats = buildList {
-                                            if (day.ok > 0) add("Omluveno ${day.ok}" to sem.positive)
-                                            if (day.unsolved > 0) add("Neomluveno ${day.unsolved}" to sem.danger)
-                                            if (day.missed > 0) add("Zameškáno ${day.missed}" to sem.warning)
-                                            if (day.late > 0) add("Pozdě ${day.late}" to sem.warning)
-                                            if (day.soon > 0) add("Dříve ${day.soon}" to MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                                            if (day.school > 0) add("Školní akce ${day.school}" to sem.accentBlue)
-                                        }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            stats.forEach { (label, col) ->
-                                                Surface(
-                                                    shape = RoundedCornerShape(8.dp),
-                                                    color = col.copy(alpha = 0.14f)
-                                                ) {
-                                                    Text(
-                                                        text = label,
-                                                        fontSize = 11.5.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = col,
-                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        if (absence.absencesPerSubject.isEmpty()) {
-                            item {
-                                FastCard(Modifier.fillMaxWidth()) {
-                                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                                        Text("Žádné předměty v absenci", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                                    }
-                                }
-                            }
-                        } else {
-                            val thresholdPct = (absence.percentageThreshold * 100.0).roundToInt()
-                            items(absence.absencesPerSubject) { sub ->
-                                val pct = if (sub.lessonsCount > 0) (sub.base * 100.0 / sub.lessonsCount) else 0.0
-                                val overLimit = pct >= thresholdPct
-                                FastCard(Modifier.fillMaxWidth()) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(14.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text(sub.subjectName, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                            Text(
-                                                "Zameškáno ${sub.base} z ${sub.lessonsCount} hodin • Pozdě ${sub.late}",
-                                                fontSize = 12.sp,
-                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                            )
-                                        }
-                                        Text(
-                                            text = "${pct.roundToInt()} %",
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = if (overLimit) sem.danger else sem.positive
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            CompositionLocalProvider(LocalPageBackdrop provides listBackdrop) {
-                SubNavPillBar(
-                    items = subItems,
-                    selectedIndex = tab,
-                    onSelect = { target ->
-                        if (target != tab) {
-                            tab = target
-                            scope.launch { pagerState.springAnimateToPage(target) }
-                        }
-                    },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = innerPadding.calculateBottomPadding() + 10.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun MeasuresScreen(uiState: AppUiState) {
-    DetailScaffold(title = "Opatření") { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .overScrollVertical(),
-            overscrollEffect = null,
-            contentPadding = PaddingValues(
-                start = 12.dp,
-                end = 12.dp,
-                top = innerPadding.calculateTopPadding() + 8.dp,
-                bottom = innerPadding.calculateBottomPadding() + 20.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            if (uiState.measures.isEmpty()) {
-                item {
-                    FastCard(Modifier.fillMaxWidth()) {
-                        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                            Text("Žádná opatření ani pochvaly", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                        }
-                    }
-                }
-            } else {
-                items(uiState.measures) { m ->
-                    FastCard(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(m.typeLabel.ifBlank { m.title }, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            if (m.text.isNotBlank()) Text(m.text, fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                            if (!m.date.isNullOrBlank()) Text(m.date.take(10), fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                        }
+        } else {
+            items(uiState.measures) { m ->
+                FastCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(m.typeLabel.ifBlank { m.title }, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        if (m.text.isNotBlank()) Text(m.text, fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        if (!m.date.isNullOrBlank()) Text(m.date.take(10), fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     }
                 }
             }
@@ -546,49 +174,7 @@ fun MeasuresScreen(uiState: AppUiState) {
 }
 
 @Composable
-fun CertificatesScreen(uiState: AppUiState) {
-    var selectedCert by remember { mutableStateOf<CertificateTerm?>(null) }
-    DetailScaffold(title = "Vysvědčení") { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .overScrollVertical(),
-            overscrollEffect = null,
-            contentPadding = PaddingValues(
-                start = 12.dp,
-                end = 12.dp,
-                top = innerPadding.calculateTopPadding() + 8.dp,
-                bottom = innerPadding.calculateBottomPadding() + 20.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            if (uiState.certificates.isEmpty()) {
-                item {
-                    FastCard(Modifier.fillMaxWidth()) {
-                        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                            Text("Zatím žádná vysvědčení", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                        }
-                    }
-                }
-            } else {
-                certificatesGroupedItems(
-                    certificates = uiState.certificates,
-                    privacyBlur = uiState.privacyBlur,
-                    onSelect = { selectedCert = it }
-                )
-            }
-        }
-    }
-
-    CertificateDetailBottomSheet(
-        cert = selectedCert,
-        privacyBlur = uiState.privacyBlur,
-        onDismiss = { selectedCert = null }
-    )
-}
-
-@Composable
-fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel) {
+fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: PaddingValues) {
     val sem = LocalStudentColors.current
     var canteenQuery by remember { mutableStateOf("") }
     var cislo by remember(uiState.stravaSummary.cislo) { mutableStateOf(uiState.stravaSummary.cislo) }
@@ -612,14 +198,8 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel) {
         }.take(6)
     }
 
-    DetailScaffold(
-        title = "Jídelna",
-        actions = {
-            IconButton(onClick = { viewModel.loadStravaMenu() }, enabled = !uiState.stravaLoading) {
-                Icon(Icons.Rounded.Refresh, contentDescription = "Obnovit")
-            }
-        }
-    ) { innerPadding ->
+    val innerPadding = bottomPadding
+    run {
         Box(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
                 modifier = Modifier
@@ -629,7 +209,7 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel) {
                 contentPadding = PaddingValues(
                     start = 12.dp,
                     end = 12.dp,
-                    top = innerPadding.calculateTopPadding() + 8.dp,
+                    top = 8.dp,
                     bottom = innerPadding.calculateBottomPadding() + if (uiState.stravaChanges.isNotEmpty()) 80.dp else 20.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -931,7 +511,7 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel) {
 }
 
 @Composable
-fun HistoryScreen(uiState: AppUiState, viewModel: AppViewModel) {
+fun HistoryScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: PaddingValues) {
     val sem = LocalStudentColors.current
     var query by remember { mutableStateOf("") }
     var expandedSubject by remember { mutableStateOf<String?>(null) }
@@ -948,14 +528,8 @@ fun HistoryScreen(uiState: AppUiState, viewModel: AppViewModel) {
         }
     }
 
-    DetailScaffold(
-        title = "Učivo",
-        actions = {
-            IconButton(onClick = { viewModel.loadHistory() }, enabled = !uiState.historyLoading) {
-                Icon(Icons.Rounded.Refresh, contentDescription = "Obnovit")
-            }
-        }
-    ) { innerPadding ->
+    val innerPadding = bottomPadding
+    run {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -964,7 +538,7 @@ fun HistoryScreen(uiState: AppUiState, viewModel: AppViewModel) {
             contentPadding = PaddingValues(
                 start = 12.dp,
                 end = 12.dp,
-                top = innerPadding.calculateTopPadding() + 8.dp,
+                top = 8.dp,
                 bottom = innerPadding.calculateBottomPadding() + 20.dp
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1052,7 +626,7 @@ fun HistoryScreen(uiState: AppUiState, viewModel: AppViewModel) {
 }
 
 @Composable
-fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel) {
+fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: PaddingValues) {
     val sem = LocalStudentColors.current
     val listBackdrop = rememberBlurBackdrop(LocalEnableBlur.current)
     var tab by remember { mutableIntStateOf(0) } // 0 = Nová, 1 = Archiv
@@ -1074,7 +648,8 @@ fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel) {
         uiState.absence?.absences.orEmpty().filter { it.unsolved > 0 }
     }
 
-    DetailScaffold(title = "Omluvenky") { innerPadding ->
+    val innerPadding = bottomPadding
+    run {
         Box(modifier = Modifier.fillMaxSize()) {
             HorizontalPager(
                 state = pagerState,
@@ -1091,12 +666,25 @@ fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel) {
                     contentPadding = PaddingValues(
                         start = 12.dp,
                         end = 12.dp,
-                        top = innerPadding.calculateTopPadding() + 8.dp,
+                        top = 8.dp,
                         bottom = innerPadding.calculateBottomPadding() + 86.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (activeTab == 0) {
+                    if (activeTab == 0 && !uiState.canExcuse) {
+                        item {
+                            FastCard(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("Omluvenky nejsou pro tento účet povolené", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                    Text(
+                                        "Školní server nepovoluje odesílání elektronických omluvenek z tohoto účtu. Zameškané hodiny lze omluvit přes účet rodiče.",
+                                        fontSize = 12.5.sp,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
+                                }
+                            }
+                        }
+                    } else if (activeTab == 0) {
                         if (unsolvedDays.isNotEmpty()) {
                             item {
                                 FastCard(Modifier.fillMaxWidth()) {
@@ -1230,140 +818,6 @@ fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel) {
                         .align(Alignment.BottomCenter)
                         .padding(bottom = innerPadding.calculateBottomPadding() + 10.dp)
                 )
-            }
-        }
-    }
-}
-
-@Composable
-fun AccountsScreen(uiState: AppUiState, viewModel: AppViewModel) {
-    val sem = LocalStudentColors.current
-    var showAddDialog by remember { mutableStateOf(false) }
-    var baseUrl by remember { mutableStateOf("") }
-    var username by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var provider by remember { mutableStateOf("bakalari") }
-
-    LaunchedEffect(Unit) { viewModel.preloadSchools() }
-
-    DetailScaffold(title = "Školní účty") { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .overScrollVertical(),
-            overscrollEffect = null,
-            contentPadding = PaddingValues(
-                start = 12.dp,
-                end = 12.dp,
-                top = innerPadding.calculateTopPadding() + 8.dp,
-                bottom = innerPadding.calculateBottomPadding() + 20.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            items(uiState.linkedAccounts, key = { it.id }) { acc ->
-                val isActive = acc.id == uiState.activeAccountId
-                val isPrimary = acc.id == uiState.centralUser?.primaryAccountId
-                FastCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(acc.name.ifBlank { acc.username }, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                Text(
-                                    "${acc.provider.uppercase()} • ${acc.username}",
-                                    fontSize = 12.sp,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                )
-                            }
-                            if (isPrimary) {
-                                Text("Primární", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = sem.accentBlue)
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { viewModel.switchAccount(acc.id) },
-                                colors = if (isActive) ButtonDefaults.buttonColorsPrimary() else ButtonDefaults.buttonColors(),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(if (isActive) "Aktivní" else "Přepnout", color = if (isActive) Color.White else MiuixTheme.colorScheme.onSurface, fontSize = 12.sp)
-                            }
-                            if (!uiState.isGuest) {
-                                Button(
-                                    onClick = { viewModel.setPrimaryAccount(acc.id) },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text(if (isPrimary) "Primární ✓" else "Nastavit primární", fontSize = 12.sp)
-                                }
-                                Button(
-                                    onClick = { viewModel.removeSchoolAccount(acc.id) }
-                                ) {
-                                    Text("Odebrat", color = sem.danger, fontSize = 12.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (!uiState.isGuest) {
-                item {
-                    Button(
-                        onClick = { showAddDialog = true },
-                        colors = ButtonDefaults.buttonColorsPrimary(),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("+ Přidat školní účet", color = Color.White, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-    }
-
-    OverlayDialog(
-        show = showAddDialog,
-        title = "Připojit školní účet",
-        onDismissRequest = {
-            showAddDialog = false
-            viewModel.clearLinkChoices()
-        }
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("bakalari" to "Bakaláři", "edupage" to "EduPage").forEach { (p, label) ->
-                    val sel = provider == p
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { provider = p },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (sel) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.surfaceContainerHigh
-                    ) {
-                        Text(label, modifier = Modifier.padding(8.dp), color = if (sel) Color.White else MiuixTheme.colorScheme.onSurface)
-                    }
-                }
-            }
-            if (provider == "bakalari") {
-                TextField(value = baseUrl, onValueChange = { baseUrl = it }, label = "URL Bakalářů", modifier = Modifier.fillMaxWidth())
-            }
-            TextField(value = username, onValueChange = { username = it }, label = "Uživatelské jméno", modifier = Modifier.fillMaxWidth())
-            TextField(
-                value = password,
-                onValueChange = { password = it },
-                label = "Heslo",
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth()
-            )
-            Button(
-                onClick = {
-                    viewModel.linkSchoolAccount(baseUrl, username, password, provider) {
-                        showAddDialog = false
-                    }
-                },
-                enabled = !uiState.authLoading,
-                colors = ButtonDefaults.buttonColorsPrimary(),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(if (uiState.authLoading) "Připojuji…" else "Připojit", color = Color.White)
             }
         }
     }
@@ -1510,10 +964,10 @@ private fun SettingsStepperRow(
 fun SettingsScreen(
     uiState: AppUiState,
     viewModel: AppViewModel,
+    bottomPadding: PaddingValues,
     onOpenRegister: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val navigator = LocalNavigator.current
     val sem = LocalStudentColors.current
     val themeModes = AppThemeMode.entries
     val tabs = MainTab.entries
@@ -1586,7 +1040,8 @@ fun SettingsScreen(
         }
     }
 
-    DetailScaffold(title = "Nastavení") { innerPadding ->
+    val innerPadding = bottomPadding
+    run {
         val pageBackdrop = LocalPageBackdrop.current
         val popupVisuals = GlassPopupDefaults.visuals(
             containerColor = MiuixTheme.colorScheme.surfaceContainerHigh
@@ -1600,7 +1055,7 @@ fun SettingsScreen(
             contentPadding = PaddingValues(
                 start = 12.dp,
                 end = 12.dp,
-                top = innerPadding.calculateTopPadding() + 8.dp,
+                top = 8.dp,
                 bottom = innerPadding.calculateBottomPadding() + 28.dp
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -1660,7 +1115,6 @@ fun SettingsScreen(
                                     onClick = {
                                         viewModel.logout {
                                             onOpenRegister()
-                                            navigator.replaceAll(Route.Login)
                                         }
                                     },
                                     colors = ButtonDefaults.buttonColorsPrimary(),
@@ -1748,9 +1202,7 @@ fun SettingsScreen(
                                     }
                                     Button(
                                         onClick = {
-                                            viewModel.logout {
-                                                navigator.replaceAll(Route.Login)
-                                            }
+                                            viewModel.logout()
                                         },
                                         modifier = Modifier.weight(1f)
                                     ) {
@@ -1933,10 +1385,19 @@ fun SettingsScreen(
                                 )
 
                                 ArrowPreference(
-                                    title = "Účty na tomto zařízení (${uiState.linkedAccounts.size})",
-                                    summary = "Přepínání a připojování školních účtů",
+                                    title = "Účty na tomto zařízení (${uiState.savedCentralAccounts.size.coerceAtLeast(1)})",
+                                    summary = "Přepínání účtů Student+ a školních profilů",
                                     startAction = { SettingSquircleIcon(Icons.Rounded.School, Color(0xFF06B6D4)) },
-                                    onClick = { navigator.push(Route.Accounts) }
+                                    onClick = { viewModel.openAccountSwitcher() }
+                                )
+                                SwitchPreference(
+                                    startAction = { SettingSquircleIcon(Icons.Rounded.Lock, sem.accentBlue) },
+                                    title = "Automatické přihlášení",
+                                    summary = if (uiState.savedCentralAccounts.size > 1 && uiState.primaryCentralUserId.isBlank())
+                                        "Nejdřív zvol primární účet v přepínači účtů"
+                                    else "Přihlásit automaticky po spuštění aplikace",
+                                    checked = uiState.autoLoginEnabled,
+                                    onCheckedChange = viewModel::setAutoLoginEnabled
                                 )
                             }
                         }
@@ -1960,6 +1421,21 @@ fun SettingsScreen(
                             selectedIndex = themeModes.indexOf(uiState.themeMode).coerceAtLeast(0),
                             onSelectedIndexChange = { idx -> viewModel.updateTheme(themeModes[idx]) }
                         )
+                        if (!uiState.isGuest) {
+                            val chatItems = listOf("V dolní liště", "V menu", "Skrytý")
+                            val chatKeys = listOf("navbar", "menu", "hidden")
+                            GlassDropdownPreference(
+                                backdrop = pageBackdrop,
+                                renderInRootScaffold = false,
+                                visuals = popupVisuals,
+                                startAction = { SettingSquircleIcon(Icons.AutoMirrored.Rounded.Chat, Color(0xFF8B5CF6)) },
+                                title = "Qero Chat",
+                                summary = "Kde zobrazit chat v aplikaci",
+                                items = chatItems,
+                                selectedIndex = chatKeys.indexOf(uiState.chatPlacement).coerceAtLeast(1),
+                                onSelectedIndexChange = { idx -> viewModel.setChatPlacement(chatKeys[idx]) }
+                            )
+                        }
                         GlassDropdownPreference(
                             backdrop = pageBackdrop,
                             renderInRootScaffold = false,
@@ -2067,6 +1543,18 @@ fun SettingsScreen(
                                 viewModel.setWidgetsPrefs(
                                     uiState.widgetsPrefs.copy(showDownloadBtn = next),
                                     if (next) "Tlačítko Stáhnout rozvrh zobrazeno" else "Tlačítko Stáhnout rozvrh skryto"
+                                )
+                            }
+                        )
+                        SwitchPreference(
+                            startAction = { SettingSquircleIcon(Icons.Rounded.DirectionsBus, Color(0xFF06B6D4)) },
+                            title = "Widget „Spoje“",
+                            summary = "Rychlý odkaz na odjezdy pod rozvrhem",
+                            checked = uiState.widgetsPrefs.showTransit,
+                            onCheckedChange = { next ->
+                                viewModel.setWidgetsPrefs(
+                                    uiState.widgetsPrefs.copy(showTransit = next),
+                                    if (next) "Widget Spoje zobrazen" else "Widget Spoje skryt"
                                 )
                             }
                         )
@@ -2349,7 +1837,7 @@ fun SettingsScreen(
                                             )
                                         }
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Button(onClick = { navigator.push(Route.Accounts) }) {
+                                            Button(onClick = { viewModel.openAccountSwitcher() }) {
                                                 Text("Změnit", fontSize = 11.5.sp)
                                             }
                                             Button(onClick = { viewModel.removeSchoolAccount(activeSchool.id) }) {
@@ -2366,7 +1854,7 @@ fun SettingsScreen(
                                     )
                                 } else {
                                     Button(
-                                        onClick = { navigator.push(Route.Accounts) },
+                                        onClick = { viewModel.openAccountSwitcher() },
                                         colors = ButtonDefaults.buttonColorsPrimary(),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
@@ -2382,7 +1870,7 @@ fun SettingsScreen(
                                 } else {
                                     "Přihlášení a správa jídelny"
                                 },
-                                onClick = { navigator.push(Route.Strava) }
+                                onClick = { viewModel.openMenuSection(MenuSection.STRAVA) }
                             )
                         }
                     }
@@ -2428,7 +1916,7 @@ fun SettingsScreen(
                 }
             }
 
-            // Aplikace (APK update + O aplikaci)
+            // Aplikace (APK update)
             item(key = "sec_app") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SettingsSectionHeader("Aplikace")
@@ -2448,12 +1936,6 @@ fun SettingsScreen(
                                 onClick = viewModel::installLatestRelease
                             )
                         }
-                        ArrowPreference(
-                            startAction = { SettingSquircleIcon(Icons.Rounded.Info) },
-                            title = "O aplikaci",
-                            summary = "Verze ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                            onClick = { navigator.push(Route.About) }
-                        )
                     }
                 }
             }
@@ -2542,7 +2024,7 @@ fun SettingsScreen(
                                             viewModel.deleteCentralAccount(deletePassword) { ok, err ->
                                                 isDeletingAccount = false
                                                 if (ok) {
-                                                    navigator.replaceAll(Route.Login)
+                                                    showDeleteConfirm = false
                                                 } else {
                                                     deleteAccountError = err
                                                 }
@@ -2568,30 +2050,3 @@ fun SettingsScreen(
     }
 }
 
-@Composable
-fun AboutScreen() {
-    DetailScaffold(title = "O aplikaci") { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            FastCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Student+ Native", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-                    Text(
-                        "Verze ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Nativní Jetpack Compose aplikace s MIUIX UI, widgetem rozvrhu, exportem do PNG a push notifikacemi.",
-                        fontSize = 13.5.sp
-                    )
-                }
-            }
-        }
-    }
-}

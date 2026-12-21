@@ -54,7 +54,8 @@ fun LoginScreen(
     onLoadSchools: () -> Unit,
     onLoginCentral: (String, String) -> Unit,
     onRegisterCentral: (String, String, String, String) -> Unit,
-    onLoginOneTime: (baseUrl: String, username: String, password: String, provider: String) -> Unit
+    onLoginOneTime: (baseUrl: String, username: String, password: String, provider: String) -> Unit,
+    onCancel: (() -> Unit)? = null
 ) {
     LaunchedEffect(Unit) { onLoadSchools() }
 
@@ -88,6 +89,15 @@ fun LoginScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Spacer(Modifier.height(8.dp))
+            if (onCancel != null) {
+                Text(
+                    text = "← Zpět do aplikace",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF3B82F6),
+                    modifier = Modifier.clickable { onCancel() }.padding(vertical = 4.dp)
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "Student+",

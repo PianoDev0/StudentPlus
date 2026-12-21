@@ -16,12 +16,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.automirrored.rounded.Chat
+import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.EventBusy
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.School
@@ -34,16 +34,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cz.jonas.bakaplus.ui.components.FastCard
-import cz.jonas.bakaplus.ui.navigation.LocalNavigator
-import cz.jonas.bakaplus.ui.navigation.Route
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
+import cz.jonas.bakaplus.ui.viewmodel.MenuSection
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.preference.ArrowPreference
@@ -55,74 +54,110 @@ private data class MenuTile(
     val subtitle: String,
     val icon: ImageVector,
     val tint: Color,
-    val route: Route
+    val section: MenuSection
 )
 
 @Composable
 fun MenuPage(
     uiState: AppUiState,
-    bottomPadding: PaddingValues
+    bottomPadding: PaddingValues,
+    onOpenSection: (MenuSection) -> Unit,
+    onOpenAccountSwitcher: () -> Unit
 ) {
-    val navigator = LocalNavigator.current
-
-    val tiles = listOf(
-        MenuTile(
-            title = "Komens",
-            subtitle = if (uiState.unreadMessagesCount > 0) "${uiState.unreadMessagesCount} nepřečtených" else "Zprávy a nástěnka",
-            icon = Icons.Rounded.Email,
-            tint = Color(0xFF3B82F6),
-            route = Route.Komens
-        ),
-        MenuTile(
-            title = "Absence",
-            subtitle = "Přehled docházky",
-            icon = Icons.Rounded.EventBusy,
-            tint = Color(0xFFF59E0B),
-            route = Route.Absence
-        ),
-        MenuTile(
-            title = "Vysvědčení",
-            subtitle = "${uiState.certificates.size} období",
-            icon = Icons.Rounded.School,
-            tint = Color(0xFF8B5CF6),
-            route = Route.Certificates
-        ),
-        MenuTile(
-            title = "Opatření",
-            subtitle = "${uiState.measures.size} záznamů",
-            icon = Icons.Rounded.Star,
-            tint = Color(0xFF10B981),
-            route = Route.Measures
-        ),
-        MenuTile(
-            title = "Jídelna",
-            subtitle = if (uiState.stravaSummary.isLinked) "Strava #${uiState.stravaSummary.cislo}" else "Strava.cz / EduPage",
-            icon = Icons.Rounded.Restaurant,
-            tint = Color(0xFFF97316),
-            route = Route.Strava
-        ),
-        MenuTile(
-            title = "Učivo",
-            subtitle = "Probrané hodiny a témata",
-            icon = Icons.Rounded.History,
-            tint = Color(0xFF6366F1),
-            route = Route.History
-        ),
-        MenuTile(
-            title = "Omluvenky",
-            subtitle = "Odeslat a přehled absencí",
-            icon = Icons.Rounded.EditNote,
-            tint = Color(0xFFEC4899),
-            route = Route.Omluvenky
-        ),
-        MenuTile(
-            title = "Školní účty",
-            subtitle = "${uiState.linkedAccounts.size} připojených",
-            icon = Icons.Rounded.AccountCircle,
-            tint = Color(0xFF06B6D4),
-            route = Route.Accounts
-        )
-    )
+    val tiles = remember(
+        uiState.unreadMessagesCount,
+        uiState.measures.size,
+        uiState.stravaSummary.isLinked,
+        uiState.stravaSummary.cislo,
+        uiState.canExcuse,
+        uiState.isGuest,
+        uiState.chatPlacement,
+        uiState.transitConfig.enabled,
+        uiState.transitConfig.fromStop,
+        uiState.transitConfig.toStop
+    ) {
+        buildList {
+            add(
+                MenuTile(
+                    title = "Komens",
+                    subtitle = if (uiState.unreadMessagesCount > 0) "${uiState.unreadMessagesCount} nepřečtených" else "Zprávy a nástěnka",
+                    icon = Icons.Rounded.Email,
+                    tint = Color(0xFF3B82F6),
+                    section = MenuSection.KOMENS
+                )
+            )
+            add(
+                MenuTile(
+                    title = "Učivo",
+                    subtitle = "Probrané hodiny a témata",
+                    icon = Icons.Rounded.History,
+                    tint = Color(0xFF6366F1),
+                    section = MenuSection.HISTORY
+                )
+            )
+            add(
+                MenuTile(
+                    title = "Absence",
+                    subtitle = "Přehled docházky",
+                    icon = Icons.Rounded.EventBusy,
+                    tint = Color(0xFFF59E0B),
+                    section = MenuSection.ABSENCE
+                )
+            )
+            add(
+                MenuTile(
+                    title = "Opatření",
+                    subtitle = "${uiState.measures.size} záznamů",
+                    icon = Icons.Rounded.Star,
+                    tint = Color(0xFF10B981),
+                    section = MenuSection.MEASURES
+                )
+            )
+            if (uiState.canExcuse) {
+                add(
+                    MenuTile(
+                        title = "Omluvenky",
+                        subtitle = "Odeslat a přehled absencí",
+                        icon = Icons.Rounded.EditNote,
+                        tint = Color(0xFFEC4899),
+                        section = MenuSection.OMLUVENKY
+                    )
+                )
+            }
+            add(
+                MenuTile(
+                    title = "Jídelna",
+                    subtitle = if (uiState.stravaSummary.isLinked) "Strava #${uiState.stravaSummary.cislo}" else "Strava.cz / EduPage",
+                    icon = Icons.Rounded.Restaurant,
+                    tint = Color(0xFFF97316),
+                    section = MenuSection.STRAVA
+                )
+            )
+            if (!uiState.isGuest) {
+                val configured = uiState.transitConfig.fromStop != null && uiState.transitConfig.toStop != null
+                add(
+                    MenuTile(
+                        title = "Spoje",
+                        subtitle = if (configured) "Odjezdy a trasy" else "Nastavit zastávky",
+                        icon = Icons.Rounded.DirectionsBus,
+                        tint = Color(0xFF06B6D4),
+                        section = MenuSection.TRANSIT
+                    )
+                )
+            }
+            if (!uiState.isGuest && uiState.chatPlacement == "menu") {
+                add(
+                    MenuTile(
+                        title = "Chat",
+                        subtitle = "Qero Chat",
+                        icon = Icons.AutoMirrored.Rounded.Chat,
+                        tint = Color(0xFF8B5CF6),
+                        section = MenuSection.CHAT
+                    )
+                )
+            }
+        }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -137,8 +172,9 @@ fun MenuPage(
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        items(tiles.chunked(2).size) { rowIdx ->
-            val pair = tiles.chunked(2)[rowIdx]
+        val rows = tiles.chunked(2)
+        items(rows.size) { rowIdx ->
+            val pair = rows[rowIdx]
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -146,7 +182,7 @@ fun MenuPage(
                 pair.forEach { tile ->
                     FastCard(
                         modifier = Modifier.weight(1f),
-                        onClick = { navigator.push(tile.route) }
+                        onClick = { onOpenSection(tile.section) }
                     ) {
                         Column(
                             modifier = Modifier.padding(14.dp),
@@ -155,8 +191,7 @@ fun MenuPage(
                             Box(
                                 modifier = Modifier
                                     .size(38.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(tile.tint.copy(alpha = 0.18f)),
+                                    .background(tile.tint.copy(alpha = 0.18f), RoundedCornerShape(12.dp)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -167,11 +202,13 @@ fun MenuPage(
                                 )
                             }
                             Column {
-                                Text(tile.title, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                                Text(tile.title, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, maxLines = 1)
                                 Text(
                                     text = tile.subtitle,
                                     fontSize = 11.5.sp,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -192,37 +229,37 @@ fun MenuPage(
             )
             Spacer(Modifier.height(6.dp))
             FastCard(modifier = Modifier.fillMaxWidth()) {
+                if (!uiState.isGuest && uiState.linkedAccounts.isEmpty()) {
+                    ArrowPreference(
+                        title = "Připojit školní účet",
+                        summary = "Bakaláři nebo EduPage",
+                        startAction = {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .background(Color(0xFF3B82F6).copy(alpha = 0.16f), RoundedCornerShape(10.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.School, contentDescription = null, tint = Color(0xFF3B82F6), modifier = Modifier.size(18.dp))
+                            }
+                        },
+                        onClick = onOpenAccountSwitcher
+                    )
+                }
                 ArrowPreference(
                     title = "Nastavení",
-                    summary = "Vzhled AMOLED, notifikace, widgety, účty a aktualizace",
+                    summary = "Vzhled, chat, notifikace, widgety, účty a záloha",
                     startAction = {
                         Box(
                             modifier = Modifier
                                 .size(34.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MiuixTheme.colorScheme.surfaceContainerHigh),
+                                .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
                     },
-                    onClick = { navigator.push(Route.Settings) }
-                )
-                ArrowPreference(
-                    title = "O aplikaci",
-                    summary = "Student+ Native • MIUIX UI",
-                    startAction = {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MiuixTheme.colorScheme.surfaceContainerHigh),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(18.dp))
-                        }
-                    },
-                    onClick = { navigator.push(Route.About) }
+                    onClick = { onOpenSection(MenuSection.SETTINGS) }
                 )
             }
         }
@@ -232,10 +269,10 @@ fun MenuPage(
                 val tips = remember {
                     listOf(
                         "Rozvrh" to ("Rychlé přepnutí na stálý rozvrh" to "Na Přehledu můžeš kdykoli přepnout mezi aktuálním týdnem se suplováním a stálým rozvrhem."),
-                        "Ovládání" to ("Okna zavřeš tažením dolů" to "Když otevřeš detail hodiny, známky, zprávy nebo vysvědčení, stačí sheet stáhnout prstem dolů."),
+                        "Ovládání" to ("Okna zavřeš tažením dolů" to "Když otevřeš detail hodiny, známky, zprávy nebo účtů, stačí sheet stáhnout prstem dolů."),
                         "Komunikace" to ("Nástěnka v Komens" to "Školní oznámení z nástěnky najdeš v Menu → Komens na samostatné záložce Nástěnka."),
-                        "Známky" to ("Předvídač a vyškrtávání" to "Rozklikni předmět ve Známkách a vyzkoušej si, jak nová nebo vyškrtnutá známka změní průměr."),
-                        "Absence" to ("Zameškané hodiny podle předmětů" to "Sekce Absence v Menu ti kromě dnů ukáže i procenta absence rozpočítaná po předmětech.")
+                        "Známky" to ("Předvídač a vyškrtávání" to "Rozklikni předmět ve Známkách a vyzkoušej si, jak nová známka s libovolnou vahou změní průměr."),
+                        "Absence" to ("Zameškané hodiny podle předmětů" to "Sekce Absence v Menu ti kromě denních dlaždic ukáže i procenta absence rozpočítaná po předmětech.")
                     )
                 }
                 var tipIndex by remember { mutableIntStateOf(0) }

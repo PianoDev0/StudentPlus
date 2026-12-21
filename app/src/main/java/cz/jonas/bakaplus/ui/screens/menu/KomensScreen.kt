@@ -1,0 +1,853 @@
+package cz.jonas.bakaplus.ui.screens.menu
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.MarkEmailRead
+import androidx.compose.material.icons.rounded.MoveToInbox
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Outbox
+import androidx.compose.material.icons.rounded.PriorityHigh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import cz.jonas.bakaplus.ui.components.CardListSkeleton
+import cz.jonas.bakaplus.ui.components.FastCard
+import cz.jonas.bakaplus.ui.components.SubNavItem
+import cz.jonas.bakaplus.ui.components.SubNavPillBar
+import cz.jonas.bakaplus.ui.theme.LocalStudentColors
+import cz.jonas.bakaplus.ui.viewmodel.AppUiState
+import cz.jonas.bakaplus.ui.viewmodel.AppViewModel
+import cz.jonas.bakaplus.ui.viewmodel.UiKomensMessage
+import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.Surface
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.overScrollVertical
+import top.yukonga.miuix.kmp.utils.springAnimateToPage
+
+private val komensAvatarColors = listOf(
+    Color(0xFF3B82F6),
+    Color(0xFF8B5CF6),
+    Color(0xFF10B981),
+    Color(0xFFF59E0B),
+    Color(0xFFEC4899),
+    Color(0xFF06B6D4),
+    Color(0xFF6366F1),
+    Color(0xFF14B8A6)
+)
+
+private fun komensInitials(name: String): String {
+    val clean = name.replace(Regex("(Mgr\\.|Ing\\.|RNDr\\.|PaedDr\\.|PhDr\\.|Bc\\.|Ph\\.D\\.)"), "").trim()
+    val parts = clean.split(Regex("\\s+")).filter { it.isNotBlank() }
+    if (parts.isEmpty()) return "K"
+    if (parts.size == 1) return parts[0].take(2).uppercase()
+    return "${parts[0].first()}${parts.last().first()}".uppercase()
+}
+
+private fun komensAvatarTint(name: String): Color {
+    val h = name.hashCode().let { if (it < 0) -it else it }
+    return komensAvatarColors[h % komensAvatarColors.size]
+}
+
+@Composable
+fun KomensScreen(
+    uiState: AppUiState,
+    viewModel: AppViewModel,
+    bottomPadding: PaddingValues
+) {
+    val sem = LocalStudentColors.current
+    val clipboard = LocalClipboardManager.current
+    var tab by remember { mutableIntStateOf(0) } // 0 = Přijaté, 1 = Odeslané, 2 = Nástěnka
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
+    val scope = rememberCoroutineScope()
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedMessage by remember { mutableStateOf<UiKomensMessage?>(null) }
+    var showComposeSheet by remember { mutableStateOf(false) }
+
+    val subItems = remember {
+        listOf(
+            SubNavItem("received", "Přijaté", Icons.Rounded.MoveToInbox),
+            SubNavItem("sent", "Odeslané", Icons.AutoMirrored.Rounded.Send),
+            SubNavItem("noticeboard", "Nástěnka", Icons.Rounded.Notifications)
+        )
+    }
+
+    LaunchedEffect(Unit) {
+        if (uiState.receivedMessages.isEmpty() && !uiState.isLoading && !uiState.isRefreshing) {
+            viewModel.refreshAll(silent = true)
+        }
+        if (uiState.komensMessageTypes.isEmpty()) {
+            viewModel.loadKomensMessageTypes()
+        }
+    }
+
+    LaunchedEffect(tab) {
+        if (tab == 2 && uiState.noticeboardMessages.isEmpty()) {
+            viewModel.loadNoticeboard(force = true)
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Vyhledávací lišta + Nová zpráva
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val inputBg = if (sem.isDark) Color(0xFF101014) else Color.White
+                val inputBorder = if (sem.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(42.dp)
+                        .background(inputBg, RoundedCornerShape(12.dp))
+                        .border(1.dp, inputBorder, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (searchQuery.isEmpty()) {
+                            Text(
+                                text = "Hledat ve zprávách…",
+                                fontSize = 13.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.7f)
+                            )
+                        }
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            singleLine = true,
+                            textStyle = TextStyle(color = MiuixTheme.colorScheme.onSurface, fontSize = 13.sp),
+                            cursorBrush = SolidColor(sem.accentBlue),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (searchQuery.isNotEmpty()) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Vymazat",
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier
+                                .size(17.dp)
+                                .clickable { searchQuery = "" }
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .background(sem.accentBlue, RoundedCornerShape(12.dp))
+                        .clickable {
+                            if (uiState.komensMessageTypes.isEmpty()) viewModel.loadKomensMessageTypes()
+                            showComposeSheet = true
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.EditNote,
+                        contentDescription = "Nová zpráva",
+                        tint = Color.White,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+            }
+
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = false,
+                beyondViewportPageCount = 2,
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            ) { activeTab ->
+                val rawList = when (activeTab) {
+                    0 -> uiState.receivedMessages
+                    1 -> uiState.sentMessages
+                    else -> uiState.noticeboardMessages
+                }
+                val q = searchQuery.trim().lowercase()
+                val list = remember(rawList, q) {
+                    if (q.isEmpty()) rawList
+                    else rawList.filter {
+                        it.raw.subject.lowercase().contains(q) ||
+                            it.raw.sender.lowercase().contains(q) ||
+                            it.raw.receiver.lowercase().contains(q) ||
+                            it.plainPreview.lowercase().contains(q)
+                    }
+                }
+                val isLoadingThisTab = (activeTab == 2 && uiState.isNoticeboardLoading) ||
+                    (activeTab != 2 && (uiState.isLoading || (uiState.isRefreshing && list.isEmpty())))
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .overScrollVertical(),
+                    overscrollEffect = null,
+                    contentPadding = PaddingValues(
+                        start = 12.dp,
+                        end = 12.dp,
+                        top = 6.dp,
+                        bottom = bottomPadding.calculateBottomPadding() + 86.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    if (list.isEmpty()) {
+                        item(key = "komens_empty_$activeTab") {
+                            when {
+                                isLoadingThisTab -> {
+                                    CardListSkeleton(count = 5, cardHeight = 90.dp, bottomPadding = PaddingValues())
+                                }
+                                activeTab == 2 && !uiState.noticeboardError.isNullOrBlank() -> {
+                                    FastCard(Modifier.fillMaxWidth()) {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth().padding(24.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Campaign, contentDescription = null, tint = sem.warning, modifier = Modifier.size(32.dp))
+                                            Text(uiState.noticeboardError, fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                            Button(
+                                                onClick = { viewModel.loadNoticeboard(force = true) },
+                                                colors = ButtonDefaults.buttonColorsPrimary()
+                                            ) {
+                                                Text("Zkusit znovu", color = Color.White, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                }
+                                else -> {
+                                    FastCard(Modifier.fillMaxWidth()) {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth().padding(28.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            val emptyIcon = when (activeTab) {
+                                                0 -> Icons.Rounded.MarkEmailRead
+                                                1 -> Icons.Rounded.Outbox
+                                                else -> Icons.Rounded.Campaign
+                                            }
+                                            Icon(
+                                                imageVector = emptyIcon,
+                                                contentDescription = null,
+                                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.55f),
+                                                modifier = Modifier.size(32.dp)
+                                            )
+                                            Text(
+                                                text = if (q.isNotEmpty()) "Nic neodpovídá hledání" else when (activeTab) {
+                                                    0 -> "Žádné přijaté zprávy"
+                                                    1 -> "Žádné odeslané zprávy"
+                                                    else -> "Žádné příspěvky na nástěnce"
+                                                },
+                                                fontSize = 13.5.sp,
+                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        items(list, key = { "${activeTab}_${it.raw.id}_${it.raw.date}" }, contentType = { "komens_msg" }) { msg ->
+                            KomensMessageCard(
+                                msg = msg,
+                                activeTab = activeTab,
+                                onClick = {
+                                    selectedMessage = msg
+                                    if (activeTab == 0) viewModel.markMessageRead(msg)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        SubNavPillBar(
+            items = subItems,
+            selectedIndex = tab,
+            onSelect = { target ->
+                if (target != tab) {
+                    tab = target
+                    scope.launch { pagerState.springAnimateToPage(target) }
+                }
+            },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = bottomPadding.calculateBottomPadding() + 10.dp)
+        )
+    }
+
+    // Detail zprávy — uvnitř MainScreen Scaffoldu (vždy se spolehlivě otevře!)
+    val openMsg = selectedMessage
+    var cachedMsg by remember { mutableStateOf<UiKomensMessage?>(null) }
+    if (openMsg != null) cachedMsg = openMsg
+    val displayMsg = openMsg ?: cachedMsg
+    OverlayBottomSheet(
+        show = openMsg != null,
+        backgroundColor = sem.sheetBackground,
+        onDismissRequest = { selectedMessage = null },
+        onDismissFinished = { if (selectedMessage == null) cachedMsg = null }
+    ) {
+        val m = displayMsg ?: return@OverlayBottomSheet
+        val cardBg = if (sem.isDark) Color(0xFF121216) else Color(0xFFF4F6FA)
+        val borderCol = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 580.dp)
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = m.raw.subject.ifBlank { "Zpráva" },
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                    val party = if (m.raw.sender.isNotBlank()) "Od: ${m.raw.sender}"
+                    else if (m.raw.receiver.isNotBlank()) "Komu: ${m.raw.receiver}"
+                    else "Komens"
+                    Text(
+                        text = if (m.formattedDate.isNotBlank()) "$party • ${m.formattedDate}" else party,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(top = 3.dp)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .background(cardBg, RoundedCornerShape(10.dp))
+                            .clickable {
+                                val textToCopy = buildString {
+                                    if (m.raw.subject.isNotBlank()) appendLine(m.raw.subject)
+                                    val who = m.raw.sender.ifBlank { m.raw.receiver }
+                                    if (who.isNotBlank()) appendLine("$who • ${m.formattedDate}")
+                                    appendLine()
+                                    append(m.plainFull)
+                                }
+                                clipboard.setText(AnnotatedString(textToCopy))
+                                viewModel.notifyToast("Zpráva zkopírována")
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Kopírovat", modifier = Modifier.size(16.dp))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .background(cardBg, RoundedCornerShape(10.dp))
+                            .clickable { selectedMessage = null },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Zavřít", modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+
+            if (m.raw.canConfirm && !m.raw.confirmed) {
+                Button(
+                    onClick = {
+                        viewModel.confirmMessage(m)
+                        selectedMessage = null
+                    },
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Potvrdit přečtení", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (m.raw.attachments.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(m.raw.attachments, key = { it.id.ifBlank { it.name } }) { att ->
+                        Row(
+                            modifier = Modifier
+                                .background(cardBg, RoundedCornerShape(8.dp))
+                                .border(1.dp, borderCol, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 9.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.AttachFile, contentDescription = null, tint = sem.accentBlue, modifier = Modifier.size(14.dp))
+                            Text(
+                                text = att.name.ifBlank { "Příloha" },
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .background(cardBg, RoundedCornerShape(14.dp))
+                    .border(1.dp, borderCol, RoundedCornerShape(14.dp))
+                    .verticalScroll(rememberScrollState())
+                    .padding(14.dp)
+            ) {
+                Text(
+                    text = m.plainFull.ifBlank { "(Bez textu)" },
+                    fontSize = 13.5.sp,
+                    lineHeight = 20.sp,
+                    color = MiuixTheme.colorScheme.onSurface
+                )
+            }
+        }
+    }
+
+    // Nová zpráva sheet
+    KomensComposeSheet(
+        show = showComposeSheet,
+        uiState = uiState,
+        viewModel = viewModel,
+        onDismiss = { showComposeSheet = false }
+    )
+}
+
+@Composable
+private fun KomensMessageCard(
+    msg: UiKomensMessage,
+    activeTab: Int,
+    onClick: () -> Unit
+) {
+    val sem = LocalStudentColors.current
+    val partyName = when (activeTab) {
+        1 -> msg.raw.receiver.ifBlank { msg.raw.sender.ifBlank { "Odeslaná zpráva" } }
+        2 -> msg.raw.sender.ifBlank { "Nástěnka" }
+        else -> msg.raw.sender.ifBlank { "Komens" }
+    }
+    val avTint = if (activeTab == 2) Color(0xFFF59E0B) else komensAvatarTint(partyName)
+    val needsConfirm = activeTab == 0 && msg.raw.canConfirm && !msg.raw.confirmed
+    val isUnread = activeTab == 0 && msg.raw.unread
+
+    FastCard(
+        modifier = Modifier.fillMaxWidth(),
+        onClick = onClick
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(13.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            // Ikonka / avatar s rohovým odznakem (jako MenuKomens.svelte)
+            Box(modifier = Modifier.size(44.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .background(avTint.copy(alpha = 0.18f), RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (activeTab == 2) {
+                        Icon(
+                            imageVector = Icons.Rounded.Campaign,
+                            contentDescription = null,
+                            tint = avTint,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    } else {
+                        Text(
+                            text = komensInitials(partyName),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Black,
+                            color = avTint
+                        )
+                    }
+                }
+
+                // Rohový status odznak
+                when {
+                    needsConfirm -> {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(16.dp)
+                                .background(Color(0xFFF59E0B), CircleShape)
+                                .border(2.dp, MiuixTheme.colorScheme.surfaceContainer, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.PriorityHigh, contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
+                        }
+                    }
+                    isUnread -> {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(12.dp)
+                                .background(sem.accentBlue, CircleShape)
+                                .border(2.dp, MiuixTheme.colorScheme.surfaceContainer, CircleShape)
+                        )
+                    }
+                    activeTab == 1 -> {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(16.dp)
+                                .background(sem.positive, CircleShape)
+                                .border(2.dp, MiuixTheme.colorScheme.surfaceContainer, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.DoneAll, contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
+                        }
+                    }
+                    activeTab == 2 -> {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(15.dp)
+                                .background(Color(0xFFF59E0B), CircleShape)
+                                .border(2.dp, MiuixTheme.colorScheme.surfaceContainer, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Notifications, contentDescription = null, tint = Color.White, modifier = Modifier.size(9.dp))
+                        }
+                    }
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = partyName,
+                        fontWeight = if (isUnread) FontWeight.ExtraBold else FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = if (isUnread) sem.accentBlue else MiuixTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 6.dp)
+                    )
+                    Text(
+                        text = msg.formattedDate,
+                        fontSize = 11.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                }
+
+                if (msg.raw.subject.isNotBlank()) {
+                    Text(
+                        text = msg.raw.subject,
+                        fontSize = 13.sp,
+                        fontWeight = if (isUnread) FontWeight.Bold else FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Text(
+                    text = msg.plainPreview,
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                if (needsConfirm || msg.raw.attachments.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.padding(top = 3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (needsConfirm) {
+                            Box(
+                                modifier = Modifier
+                                    .background(Color(0xFFF59E0B).copy(alpha = 0.16f), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "Vyžaduje potvrzení",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFF59E0B)
+                                )
+                            }
+                        }
+                        if (msg.raw.attachments.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .background(
+                                        if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f),
+                                        RoundedCornerShape(6.dp)
+                                    )
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AttachFile,
+                                    contentDescription = null,
+                                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = "${msg.raw.attachments.size}",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KomensComposeSheet(
+    show: Boolean,
+    uiState: AppUiState,
+    viewModel: AppViewModel,
+    onDismiss: () -> Unit
+) {
+    val sem = LocalStudentColors.current
+    var selectedTypeIdx by remember { mutableIntStateOf(0) }
+    var selectedRecipientIds by remember { mutableStateOf(setOf<String>()) }
+    var title by remember { mutableStateOf("") }
+    var body by remember { mutableStateOf("") }
+
+    val types = uiState.komensMessageTypes
+    val activeType = types.getOrNull(selectedTypeIdx)
+    val recipients = activeType?.recipients.orEmpty()
+
+    OverlayBottomSheet(
+        show = show,
+        backgroundColor = sem.sheetBackground,
+        onDismissRequest = onDismiss
+    ) {
+        val cardBg = if (sem.isDark) Color(0xFF121216) else Color(0xFFF4F6FA)
+        val borderCol = if (sem.isDark) Color.White.copy(alpha = 0.1f) else Color.Black.copy(alpha = 0.08f)
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 560.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Nová zpráva", fontSize = 18.sp, fontWeight = FontWeight.Black)
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .background(cardBg, RoundedCornerShape(10.dp))
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Zavřít", modifier = Modifier.size(17.dp))
+                }
+            }
+
+            if (types.isNotEmpty()) {
+                Text("Typ zprávy", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(types.size) { idx ->
+                        val t = types[idx]
+                        val sel = idx == selectedTypeIdx
+                        Surface(
+                            modifier = Modifier.clickable {
+                                selectedTypeIdx = idx
+                                selectedRecipientIds = emptySet()
+                            },
+                            shape = RoundedCornerShape(9.dp),
+                            color = if (sel) sem.accentBlue else cardBg
+                        ) {
+                            Text(
+                                text = t.name.ifBlank { t.abbrev.ifBlank { "Zpráva" } },
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (sel) Color.White else MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (recipients.isNotEmpty()) {
+                Text(
+                    text = "Příjemci (${selectedRecipientIds.size})",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(recipients, key = { it.code.ifBlank { it.id.ifBlank { it.displayName } } }) { rec ->
+                        val rid = rec.code.ifBlank { rec.id }
+                        val sel = rid in selectedRecipientIds
+                        Surface(
+                            modifier = Modifier.clickable {
+                                selectedRecipientIds = if (sel) selectedRecipientIds - rid else selectedRecipientIds + rid
+                            },
+                            shape = RoundedCornerShape(9.dp),
+                            color = if (sel) sem.accentBlue else cardBg
+                        ) {
+                            Text(
+                                text = rec.displayName.ifBlank { rec.name.ifBlank { rec.abbrev } },
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (sel) Color.White else MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    text = "Seznam příjemců se nepodařilo načíst nebo účet nemá oprávnění odesílat zprávy.",
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(cardBg, RoundedCornerShape(10.dp))
+                    .border(1.dp, borderCol, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                if (title.isEmpty()) Text("Předmět", fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f))
+                BasicTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = MiuixTheme.colorScheme.onSurface, fontSize = 13.sp),
+                    cursorBrush = SolidColor(sem.accentBlue),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 120.dp)
+                    .background(cardBg, RoundedCornerShape(10.dp))
+                    .border(1.dp, borderCol, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                if (body.isEmpty()) Text("Text zprávy…", fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f))
+                BasicTextField(
+                    value = body,
+                    onValueChange = { body = it },
+                    textStyle = TextStyle(color = MiuixTheme.colorScheme.onSurface, fontSize = 13.5.sp, lineHeight = 19.sp),
+                    cursorBrush = SolidColor(sem.accentBlue),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp)
+                )
+            }
+
+            Spacer(Modifier.height(2.dp))
+            Button(
+                onClick = {
+                    val mType = activeType?.abbrev?.ifBlank { activeType.id }.orEmpty().ifBlank { "OBECNA" }
+                    viewModel.sendKomensMessage(
+                        messageType = mType,
+                        title = title,
+                        text = body,
+                        recipientType = "U",
+                        recipients = selectedRecipientIds.toList()
+                    ) {
+                        title = ""
+                        body = ""
+                        selectedRecipientIds = emptySet()
+                        onDismiss()
+                    }
+                },
+                enabled = !uiState.komensSending && selectedRecipientIds.isNotEmpty() && body.isNotBlank(),
+                colors = ButtonDefaults.buttonColorsPrimary(),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = if (uiState.komensSending) "Odesílám…" else "Odeslat zprávu",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}

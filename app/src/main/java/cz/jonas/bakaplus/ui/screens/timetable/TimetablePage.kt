@@ -3,6 +3,7 @@ package cz.jonas.bakaplus.ui.screens.timetable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -14,12 +15,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,10 +27,12 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -42,11 +42,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -54,7 +57,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,11 +65,9 @@ import cz.jonas.bakaplus.data.model.TimetableHour
 import cz.jonas.bakaplus.ui.components.TimetableGridSkeleton
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
-import cz.jonas.bakaplus.ui.viewmodel.UiHomework
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
@@ -85,6 +85,7 @@ internal data class PeriodColumn(
     val label: String,
     val beginTime: String,
     val endTime: String,
+    val timeRangeShort: String,
     val startMin: Int?,
     val endMin: Int?,
     val sortOrder: Int
@@ -95,6 +96,32 @@ internal data class TimetableGridData(
     val rows: List<Pair<TimetableDay, List<List<TimetableHour>?>>>
 )
 
+@Immutable
+private data class PrecomputedLessonTile(
+    val day: TimetableDay,
+    val hour: TimetableHour,
+    val displaySubject: String,
+    val group: String,
+    val roomLabel: String,
+    val hasNotice: Boolean,
+    val hasTask: Boolean,
+    val canceled: Boolean,
+    val bg: Color,
+    val borderColor: Color,
+    val textColor: Color
+)
+
+@Immutable
+private data class PrecomputedRow(
+    val day: TimetableDay,
+    val isToday: Boolean,
+    val dayShort: String,
+    val dayNumLabel: String,
+    val isFreeDay: Boolean,
+    val isReditelske: Boolean,
+    val cells: List<List<PrecomputedLessonTile>>
+)
+
 @Composable
 fun TimetablePage(
     uiState: AppUiState,
@@ -102,19 +129,20 @@ fun TimetablePage(
     onLoadWeek: (weekOffset: Int, permanent: Boolean) -> Unit,
     onOpenMarksTab: () -> Unit,
     onOpenHomeworksTab: () -> Unit,
+    onOpenTransit: () -> Unit = {},
     onTogglePrivacyBlur: () -> Unit = {},
     onToast: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     val sem = LocalStudentColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var nowMinutes by remember { mutableFloatStateOf(currentMinutesFloat()) }
+    val nowMinutesState = remember { mutableFloatStateOf(currentMinutesFloat()) }
     var selectedLesson by remember { mutableStateOf<Pair<TimetableDay, TimetableHour>?>(null) }
     var exporting by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         while (true) {
-            nowMinutes = currentMinutesFloat()
+            nowMinutesState.floatValue = currentMinutesFloat()
             delay(15_000L)
         }
     }
@@ -124,22 +152,116 @@ fun TimetablePage(
     val weekRangeLabel = remember(uiState.timetableDays, uiState.weekOffset) {
         computeWeekRangeLabel(uiState.timetableDays, uiState.weekOffset)
     }
-    val showAverage = uiState.widgetsPrefs.showAverage
-    val showHomeworks = uiState.widgetsPrefs.showHomeworks
-    val showPermanentBtn = uiState.widgetsPrefs.showPermanentBtn
-    val showDownloadBtn = uiState.widgetsPrefs.showDownloadBtn
-    val activeHomeworkKeys = remember(uiState.activeHomeworks) {
-        val keys = HashSet<String>()
+
+    val onSurface = MiuixTheme.colorScheme.onSurface
+    val precomputedRows = remember(
+        grid,
+        uiState.activeHomeworks,
+        uiState.showRecordedHighlight,
+        uiState.isPermanentTimetable,
+        sem.isDark,
+        onSurface,
+        todayIso
+    ) {
+        val hwByDate = HashMap<String, MutableList<String>>()
         for (hw in uiState.activeHomeworks) {
             if (hw.isDone) continue
             val d = hw.deadlineIso.take(10)
             val s = hw.subject.trim().lowercase()
             if (d.isNotEmpty() && s.isNotEmpty()) {
-                keys.add("${d}_$s")
+                hwByDate.getOrPut(d) { mutableListOf() }.add(s)
             }
         }
-        keys
+        grid.rows.map { (day, rawCells) ->
+            val dStr = day.date?.take(10).orEmpty()
+            val dayHwSubjects = if (dStr.isNotEmpty()) hwByDate[dStr] else null
+            val isToday = !uiState.isPermanentTimetable && day.date == todayIso
+            val dayNum = day.date?.split("-")?.getOrNull(2)?.toIntOrNull()?.toString().orEmpty()
+            val isFree = day.isHoliday || rawCells.isEmpty()
+            val isReditelske = day.description.contains("ředitelské", ignoreCase = true)
+
+            val mappedCells = if (isFree) emptyList() else {
+                rawCells.map { group ->
+                    if (group == null || (group.size == 1 && group[0].isEmpty && group[0].change == null)) {
+                        emptyList()
+                    } else {
+                        group.map { hour ->
+                            val canceled = isHourCanceled(hour)
+                            val changed = hour.change != null && !canceled
+                            val recorded = hour.recorded && uiState.showRecordedHighlight
+                            val hasNotice = hour.notice.isNotBlank() && hour.notice.trim() != hour.theme.trim()
+                            val hasTask = if (dayHwSubjects == null) false else {
+                                val sName = hour.subjectName.trim().lowercase()
+                                val sShort = hour.subject.trim().lowercase()
+                                dayHwSubjects.any { hwSub ->
+                                    (sName.isNotEmpty() && hwSub == sName) ||
+                                        (sShort.isNotEmpty() && hwSub.startsWith(sShort))
+                                }
+                            }
+                            val bg: Color
+                            val borderColor: Color
+                            val textColor: Color
+                            when {
+                                canceled -> {
+                                    bg = if (!sem.isDark) Color(0xFF10B981).copy(alpha = 0.12f) else Color(0xFF22C55E).copy(alpha = 0.20f)
+                                    borderColor = if (!sem.isDark) Color(0xFF10B981).copy(alpha = 0.35f) else Color(0xFF22C55E).copy(alpha = 0.45f)
+                                    textColor = if (!sem.isDark) Color(0xFF047857) else Color(0xFF4ADE80)
+                                }
+                                changed -> {
+                                    bg = if (!sem.isDark) Color(0xFFF43F5E).copy(alpha = 0.12f) else Color(0xFFEF4444).copy(alpha = 0.20f)
+                                    borderColor = if (recorded) Color(0xFF38BDF8).copy(alpha = 0.65f) else Color(0xFFEF4444).copy(alpha = 0.45f)
+                                    textColor = if (!sem.isDark) Color(0xFFBE123C) else Color(0xFFF87171)
+                                }
+                                recorded -> {
+                                    bg = if (!sem.isDark) Color(0xFF0EA5E9).copy(alpha = 0.12f) else Color(0xFF38BDF8).copy(alpha = 0.14f)
+                                    borderColor = if (!sem.isDark) Color(0xFF0EA5E9).copy(alpha = 0.35f) else Color(0xFF38BDF8).copy(alpha = 0.38f)
+                                    textColor = if (!sem.isDark) Color(0xFF075985) else Color(0xFF7DD3FC)
+                                }
+                                else -> {
+                                    bg = if (!sem.isDark) Color(0xFFF1F5F9) else Color.White.copy(alpha = 0.05f)
+                                    borderColor = if (!sem.isDark) Color(0xFFE2E8F0) else Color.White.copy(alpha = 0.10f)
+                                    textColor = onSurface
+                                }
+                            }
+                            PrecomputedLessonTile(
+                                day = day,
+                                hour = hour,
+                                displaySubject = getTileSubject(hour, canceled),
+                                group = hour.group,
+                                roomLabel = if (!canceled && hour.room.isNotBlank()) hour.room else " ",
+                                hasNotice = hasNotice,
+                                hasTask = hasTask,
+                                canceled = canceled,
+                                bg = bg,
+                                borderColor = borderColor,
+                                textColor = textColor
+                            )
+                        }
+                    }
+                }
+            }
+
+            PrecomputedRow(
+                day = day,
+                isToday = isToday,
+                dayShort = day.dayName.take(2),
+                dayNumLabel = if (!uiState.isPermanentTimetable && dayNum.isNotEmpty()) "$dayNum." else "",
+                isFreeDay = isFree,
+                isReditelske = isReditelske,
+                cells = mappedCells
+            )
+        }
     }
+
+    val hasTodayRow = remember(precomputedRows) { precomputedRows.any { it.isToday } }
+    val showAverage = uiState.widgetsPrefs.showAverage
+    val showHomeworks = uiState.widgetsPrefs.showHomeworks
+    val showPermanentBtn = uiState.widgetsPrefs.showPermanentBtn
+    val showDownloadBtn = uiState.widgetsPrefs.showDownloadBtn
+    val showTransitBanner = uiState.widgetsPrefs.showTransit &&
+        uiState.transitConfig.enabled &&
+        uiState.transitConfig.fromStop != null &&
+        uiState.transitConfig.toStop != null
 
     Column(
         modifier = Modifier
@@ -152,7 +274,7 @@ fun TimetablePage(
             ),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // 1. Horní přepínač týdne (přesně jako Dashboard.svelte)
+        // 1. Horní přepínač týdne
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -165,7 +287,6 @@ fun TimetablePage(
                     modifier = Modifier
                         .width(58.dp)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(12.dp))
                         .clickable { onLoadWeek(uiState.weekOffset - 1, false) },
                     shape = RoundedCornerShape(12.dp),
                     color = MiuixTheme.colorScheme.surfaceContainerHigh
@@ -184,7 +305,6 @@ fun TimetablePage(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(12.dp))
                         .clickable(enabled = !isCurrentWeek) { onLoadWeek(0, false) },
                     shape = RoundedCornerShape(12.dp),
                     color = if (isCurrentWeek) {
@@ -229,7 +349,6 @@ fun TimetablePage(
                     modifier = Modifier
                         .width(58.dp)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(12.dp))
                         .clickable { onLoadWeek(uiState.weekOffset + 1, false) },
                     shape = RoundedCornerShape(12.dp),
                     color = MiuixTheme.colorScheme.surfaceContainerHigh
@@ -244,9 +363,7 @@ fun TimetablePage(
                 }
             } else {
                 Surface(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(12.dp)),
+                    modifier = Modifier.fillMaxSize(),
                     shape = RoundedCornerShape(12.dp),
                     color = sem.accentBlue.copy(alpha = 0.14f)
                 ) {
@@ -275,13 +392,13 @@ fun TimetablePage(
             }
         }
 
-        // 2. Matice rozvrhu (dynamická výška podle displeje: Po-Pá vlevo, nahoře čísla hodin + časy, uprostřed čtvercové dlaždice)
+        // 2. Matice rozvrhu — GPU horizontalScroll (žádné LazyRow lagy, swipuje CELÝ rozvrh včetně prázdninových řádků!)
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
         ) {
-            val rowCount = grid.rows.size.coerceAtLeast(1)
+            val rowCount = precomputedRows.size.coerceAtLeast(1)
             val gapDp = 6.dp
             val headerHeight = 34.dp
             val cardPad = 6.dp
@@ -289,25 +406,20 @@ fun TimetablePage(
             val cellSizeDp = (availForRows / rowCount).coerceIn(48.dp, 128.dp)
             val needsVerticalScroll = availForRows < (48.dp * rowCount)
 
-            val hLazyState = rememberLazyListState()
+            val hScrollState = rememberScrollState()
             val vScrollState = rememberScrollState()
 
-            val cardBg = when {
-                !sem.isDark -> Color.White
-                sem.isAmoled -> Color(0xFF101014)
-                else -> Color(0xFF1C1C21)
-            }
-            val cardBorder = if (sem.isDark) Color.White.copy(alpha = 0.14f) else Color(0xFFE2E8F0)
+            val cardBg = if (!sem.isDark) Color.White else Color(0xFF0E0E12)
+            val cardBorder = if (sem.isDark) Color.White.copy(alpha = 0.13f) else Color(0xFFE2E8F0)
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(cardBg)
+                    .background(cardBg, RoundedCornerShape(14.dp))
                     .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
                     .padding(cardPad)
             ) {
-                if (grid.columns.isEmpty() || grid.rows.isEmpty()) {
+                if (grid.columns.isEmpty() || precomputedRows.isEmpty()) {
                     if (uiState.isLoading || uiState.isTimetableLoading) {
                         TimetableGridSkeleton()
                     } else {
@@ -324,15 +436,23 @@ fun TimetablePage(
                         }
                     }
                 } else {
-                    val hasTodayRow = !uiState.isPermanentTimetable &&
-                        grid.rows.any { it.first.date == todayIso }
-                    val activeColIdx = if (hasTodayRow) {
-                        grid.columns.indexOfFirst { col ->
-                            col.startMin != null && col.endMin != null && nowMinutes >= col.startMin && nowMinutes < col.endMin
-                        }
-                    } else -1
                     val emptyTileBorder = if (sem.isDark) Color.White.copy(alpha = 0.09f) else Color(0xFFCBD5E1)
                     val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f) }
+                    val blockPagerHorizontalSwipe = remember {
+                        object : NestedScrollConnection {
+                            override fun onPostScroll(
+                                consumed: Offset,
+                                available: Offset,
+                                source: NestedScrollSource
+                            ): Offset = Offset(x = available.x, y = 0f)
+
+                            override suspend fun onPostFling(
+                                consumed: Velocity,
+                                available: Velocity
+                            ): Velocity = Velocity(x = available.x, y = 0f)
+                        }
+                    }
+                    val totalGridWidth = (cellSizeDp * grid.columns.size) + (gapDp * (grid.columns.size - 1).coerceAtLeast(0))
 
                     Row(
                         modifier = Modifier
@@ -343,7 +463,7 @@ fun TimetablePage(
                             ),
                         horizontalArrangement = Arrangement.spacedBy(gapDp)
                     ) {
-                        // Levý sloupec dní (40.dp široký, pevně připnutý)
+                        // Levý sloupec dní (pevně připnutý)
                         Column(
                             modifier = Modifier.width(40.dp),
                             verticalArrangement = Arrangement.spacedBy(gapDp)
@@ -352,8 +472,7 @@ fun TimetablePage(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(headerHeight)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (sem.isDark) Color.White.copy(alpha = 0.04f) else Color(0xFFF1F5F9))
+                                    .background(if (sem.isDark) Color.White.copy(alpha = 0.04f) else Color(0xFFF1F5F9), RoundedCornerShape(8.dp))
                                     .border(1.dp, cardBorder.copy(alpha = 0.7f), RoundedCornerShape(8.dp)),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -365,35 +484,28 @@ fun TimetablePage(
                                 )
                             }
 
-                            grid.rows.forEach { (day, _) ->
-                                val isToday = !uiState.isPermanentTimetable && day.date == todayIso
-                                val dayNum = day.date?.split("-")?.getOrNull(2)?.toIntOrNull()?.toString().orEmpty()
+                            precomputedRows.forEach { row ->
                                 val dayBg = when {
-                                    isToday && sem.isDark -> Color(0xFF3B82F6).copy(alpha = 0.18f)
-                                    isToday -> Color(0xFFEFF6FF)
+                                    row.isToday && sem.isDark -> Color(0xFF3B82F6).copy(alpha = 0.18f)
+                                    row.isToday -> Color(0xFFEFF6FF)
                                     sem.isDark -> Color.Black.copy(alpha = 0.25f)
                                     else -> Color(0xFFF1F5F9)
                                 }
-                                val dayBorder = when {
-                                    isToday -> Color(0xFF3B82F6).copy(alpha = 0.45f)
-                                    else -> cardBorder.copy(alpha = 0.8f)
-                                }
+                                val dayBorder = if (row.isToday) Color(0xFF3B82F6).copy(alpha = 0.45f) else cardBorder.copy(alpha = 0.8f)
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(cellSizeDp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(dayBg)
-                                        .border(if (isToday) 1.5.dp else 1.dp, dayBorder, RoundedCornerShape(12.dp))
+                                        .background(dayBg, RoundedCornerShape(12.dp))
+                                        .border(if (row.isToday) 1.5.dp else 1.dp, dayBorder, RoundedCornerShape(12.dp))
                                 ) {
-                                    if (isToday) {
+                                    if (row.isToday) {
                                         Box(
                                             modifier = Modifier
                                                 .align(Alignment.TopEnd)
                                                 .padding(4.dp)
                                                 .size(5.dp)
-                                                .clip(CircleShape)
-                                                .background(Color(0xFF3B82F6))
+                                                .background(Color(0xFF3B82F6), CircleShape)
                                         )
                                     }
                                     Column(
@@ -402,17 +514,17 @@ fun TimetablePage(
                                         verticalArrangement = Arrangement.Center
                                     ) {
                                         Text(
-                                            text = day.dayName.take(2),
+                                            text = row.dayShort,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (isToday) sem.accentBlue else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                            color = if (row.isToday) sem.accentBlue else MiuixTheme.colorScheme.onSurfaceVariantSummary
                                         )
-                                        if (!uiState.isPermanentTimetable && dayNum.isNotEmpty()) {
+                                        if (row.dayNumLabel.isNotEmpty()) {
                                             Text(
-                                                text = "$dayNum.",
+                                                text = row.dayNumLabel,
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = if (isToday) sem.accentBlue.copy(alpha = 0.85f) else MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f)
+                                                color = if (row.isToday) sem.accentBlue.copy(alpha = 0.85f) else MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f)
                                             )
                                         }
                                     }
@@ -420,80 +532,52 @@ fun TimetablePage(
                             }
                         }
 
-                        // Pravá horizontálně posuvná mřížka hodin (pohlcuje horizontální přetažení, aby nepřepínalo taby)
-                        val blockPagerHorizontalSwipe = remember {
-                            object : NestedScrollConnection {
-                                override fun onPostScroll(
-                                    consumed: Offset,
-                                    available: Offset,
-                                    source: NestedScrollSource
-                                ): Offset = Offset(x = available.x, y = 0f)
-
-                                override suspend fun onPostFling(
-                                    consumed: Velocity,
-                                    available: Velocity
-                                ): Velocity = Velocity(x = available.x, y = 0f)
-                            }
-                        }
+                        // Pravá horizontálně posuvná mřížka (vše v jednom horizontalScroll — GPU RenderThread bez rekompozic!)
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .nestedScroll(blockPagerHorizontalSwipe)
                                 .overScrollHorizontal()
+                                .horizontalScroll(hScrollState, overscrollEffect = null)
                         ) {
-                            LazyRow(
-                                state = hLazyState,
-                                modifier = Modifier.fillMaxWidth(),
-                                overscrollEffect = null,
-                                horizontalArrangement = Arrangement.spacedBy(gapDp)
-                            ) {
-                                items(
-                                    count = grid.columns.size,
-                                    key = { grid.columns[it].key }
-                                ) { colIdx ->
-                                    val col = grid.columns[colIdx]
-                                    val isActiveCol = colIdx == activeColIdx
-                                    val colTimelineFraction: Float? = if (hasTodayRow && col.startMin != null && col.endMin != null && col.endMin > col.startMin && nowMinutes >= col.startMin && nowMinutes < col.endMin) {
-                                        ((nowMinutes - col.startMin) / (col.endMin - col.startMin)).coerceIn(0f, 1f)
-                                    } else null
-
-                                    Column(
-                                        modifier = Modifier
-                                            .width(cellSizeDp)
-                                            .then(
-                                                if (colTimelineFraction != null) {
-                                                    Modifier.drawWithContent {
-                                                        drawContent()
-                                                        val x = size.width * colTimelineFraction
-                                                        drawLine(
-                                                            color = Color(0xFFEF4444).copy(alpha = 0.85f),
-                                                            start = Offset(x, 6.dp.toPx()),
-                                                            end = Offset(x, size.height),
-                                                            strokeWidth = 1.5.dp.toPx(),
-                                                            pathEffect = dashEffect
-                                                        )
-                                                        drawCircle(
-                                                            color = Color(0xFFEF4444),
-                                                            radius = 3.5.dp.toPx(),
-                                                            center = Offset(x, 4.dp.toPx())
-                                                        )
-                                                    }
-                                                } else Modifier
-                                            ),
-                                        verticalArrangement = Arrangement.spacedBy(gapDp)
-                                    ) {
-                                        val hBg = when {
-                                            isActiveCol -> Color(0xFFEF4444).copy(alpha = if (sem.isDark) 0.16f else 0.10f)
-                                            sem.isDark -> Color.White.copy(alpha = 0.04f)
-                                            else -> Color(0xFFF1F5F9)
+                            Column(
+                                modifier = Modifier
+                                    .width(totalGridWidth)
+                                    .drawWithContent {
+                                        drawContent()
+                                        if (hasTodayRow && grid.columns.isNotEmpty()) {
+                                            val nowM = nowMinutesState.floatValue
+                                            val cellPx = cellSizeDp.toPx()
+                                            val gapPx = gapDp.toPx()
+                                            val lineX = computeTimelineOffsetPx(grid.columns, nowM, cellPx, gapPx)
+                                            if (lineX != null) {
+                                                drawLine(
+                                                    color = Color(0xFFEF4444).copy(alpha = 0.88f),
+                                                    start = Offset(lineX, 6.dp.toPx()),
+                                                    end = Offset(lineX, size.height),
+                                                    strokeWidth = 1.5.dp.toPx(),
+                                                    pathEffect = dashEffect
+                                                )
+                                                drawCircle(
+                                                    color = Color(0xFFEF4444),
+                                                    radius = 3.5.dp.toPx(),
+                                                    center = Offset(lineX, 4.dp.toPx())
+                                                )
+                                            }
                                         }
-                                        val hBorder = if (isActiveCol) Color(0xFFEF4444).copy(alpha = 0.35f) else cardBorder.copy(alpha = 0.7f)
+                                    },
+                                verticalArrangement = Arrangement.spacedBy(gapDp)
+                            ) {
+                                // Hlavička hodin (čísla a časy)
+                                Row(horizontalArrangement = Arrangement.spacedBy(gapDp)) {
+                                    val hBg = if (sem.isDark) Color.White.copy(alpha = 0.04f) else Color(0xFFF1F5F9)
+                                    val hBorder = cardBorder.copy(alpha = 0.7f)
+                                    grid.columns.forEach { col ->
                                         Column(
                                             modifier = Modifier
                                                 .width(cellSizeDp)
                                                 .height(headerHeight)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(hBg)
+                                                .background(hBg, RoundedCornerShape(8.dp))
                                                 .border(1.dp, hBorder, RoundedCornerShape(8.dp))
                                                 .padding(horizontal = 2.dp),
                                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -503,55 +587,80 @@ fun TimetablePage(
                                                 text = col.label,
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Black,
-                                                color = if (isActiveCol) Color(0xFFEF4444) else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                                             )
-                                            if (col.beginTime.isNotEmpty()) {
+                                            if (col.timeRangeShort.isNotEmpty()) {
                                                 Text(
-                                                    text = "${shortClock(col.beginTime)}${if (col.endTime.isNotEmpty()) "–${shortClock(col.endTime)}" else ""}",
+                                                    text = col.timeRangeShort,
                                                     fontSize = 8.sp,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = if (isActiveCol) Color(0xFFEF4444).copy(alpha = 0.8f) else MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.7f),
+                                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.7f),
                                                     maxLines = 1
                                                 )
                                             }
                                         }
+                                    }
+                                }
 
-                                        grid.rows.forEach { (day, cells) ->
-                                            val isToday = !uiState.isPermanentTimetable && day.date == todayIso
-                                            if (day.isHoliday || cells.isEmpty()) {
-                                                Spacer(Modifier.size(cellSizeDp))
-                                            } else {
-                                                val group = cells.getOrNull(colIdx)
-                                                if (group == null || (group.size == 1 && group[0].isEmpty && group[0].change == null)) {
+                                // Řádky dní (včetně prázdninových/ředitelských uvnitř horizontalScroll, takže swipuje CELÝ rozvrh!)
+                                precomputedRows.forEach { row ->
+                                    if (row.isFreeDay) {
+                                        val freeBg = if (row.isReditelske) Color(0xFF22C55E).copy(alpha = 0.14f)
+                                        else if (sem.isDark) Color(0xFF141418) else Color(0xFFF8FAFC)
+                                        val freeBorder = if (row.isReditelske) Color(0xFF22C55E).copy(alpha = 0.4f) else cardBorder
+                                        Box(
+                                            modifier = Modifier
+                                                .width(totalGridWidth)
+                                                .height(cellSizeDp)
+                                                .background(freeBg, RoundedCornerShape(12.dp))
+                                                .border(1.dp, freeBorder, RoundedCornerShape(12.dp)),
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            Text(
+                                                text = row.day.description.ifBlank { "Volno" },
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (row.isReditelske) Color(0xFF34D399) else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                                modifier = Modifier.padding(horizontal = 24.dp)
+                                            )
+                                        }
+                                    } else {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(gapDp)) {
+                                            for (colIdx in grid.columns.indices) {
+                                                val group = row.cells.getOrNull(colIdx).orEmpty()
+                                                if (group.isEmpty()) {
                                                     Box(
                                                         modifier = Modifier
                                                             .size(cellSizeDp)
-                                                            .border(1.dp, emptyTileBorder, RoundedCornerShape(12.dp))
+                                                            .drawBehind {
+                                                                drawRoundRect(
+                                                                    color = emptyTileBorder,
+                                                                    cornerRadius = CornerRadius(12.dp.toPx()),
+                                                                    style = Stroke(width = 1.dp.toPx())
+                                                                )
+                                                            }
+                                                    )
+                                                } else if (group.size == 1) {
+                                                    val tile = group[0]
+                                                    MatrixLessonTileFast(
+                                                        tile = tile,
+                                                        compact = false,
+                                                        modifier = Modifier.size(cellSizeDp),
+                                                        onClick = { selectedLesson = tile.day to tile.hour }
                                                     )
                                                 } else {
                                                     Column(
                                                         modifier = Modifier.size(cellSizeDp),
                                                         verticalArrangement = Arrangement.spacedBy(3.dp)
                                                     ) {
-                                                        group.forEach { hour ->
-                                                            val dStr = day.date?.take(10).orEmpty()
-                                                            val sName = hour.subjectName.trim().lowercase()
-                                                            val sShort = hour.subject.trim().lowercase()
-                                                            val lessonHasTask = dStr.isNotEmpty() && (
-                                                                (sName.isNotEmpty() && "${dStr}_$sName" in activeHomeworkKeys) ||
-                                                                    (sShort.isNotEmpty() && activeHomeworkKeys.any { it.startsWith("${dStr}_$sShort") })
-                                                                )
-                                                            MatrixLessonTile(
-                                                                hour = hour,
-                                                                compact = group.size > 1,
-                                                                isToday = isToday,
-                                                                nowMinutes = nowMinutes,
-                                                                showRecorded = uiState.showRecordedHighlight,
-                                                                hasTask = lessonHasTask,
+                                                        group.forEach { tile ->
+                                                            MatrixLessonTileFast(
+                                                                tile = tile,
+                                                                compact = true,
                                                                 modifier = Modifier
                                                                     .weight(1f)
                                                                     .fillMaxWidth(),
-                                                                onClick = { selectedLesson = day to hour }
+                                                                onClick = { selectedLesson = tile.day to tile.hour }
                                                             )
                                                         }
                                                     }
@@ -561,47 +670,60 @@ fun TimetablePage(
                                     }
                                 }
                             }
-
-                            // Prázdninové / ředitelské pruhy připnuté přes celou šířku mřížky
-                            grid.rows.forEachIndexed { rowIdx, (day, cells) ->
-                                if (day.isHoliday || cells.isEmpty()) {
-                                    val isReditelske = day.description.contains("ředitelské", ignoreCase = true)
-                                    val topY = headerHeight + gapDp + ((cellSizeDp + gapDp) * rowIdx)
-                                    Box(
-                                        modifier = Modifier
-                                            .offset(y = topY)
-                                            .fillMaxWidth()
-                                            .height(cellSizeDp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(
-                                                if (isReditelske) Color(0xFF22C55E).copy(alpha = 0.14f)
-                                                else if (sem.isDark) Color(0xFF141418) else Color(0xFFF8FAFC)
-                                            )
-                                            .border(
-                                                1.dp,
-                                                if (isReditelske) Color(0xFF22C55E).copy(alpha = 0.4f) else cardBorder,
-                                                RoundedCornerShape(12.dp)
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = day.description.ifBlank { "Volno" },
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (isReditelske) Color(0xFF34D399) else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                            textAlign = TextAlign.Center,
-                                            modifier = Modifier.padding(horizontal = 12.dp)
-                                        )
-                                    }
-                                }
-                            }
                         }
                     }
                 }
             }
         }
 
-        // 3. Spodní stat karty (Průměr + Úkoly) + tlačítko Stálý rozvrh (jako Dashboard.svelte)
+        // Kompaktní banner Spojů (pokud je povolený a nakonfigurovaný)
+        if (showTransitBanner) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenTransit),
+                shape = RoundedCornerShape(12.dp),
+                color = MiuixTheme.colorScheme.surfaceContainer
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DirectionsBus,
+                            contentDescription = null,
+                            tint = Color(0xFF06B6D4),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        val fromN = uiState.transitConfig.fromStop?.name.orEmpty()
+                        val toN = uiState.transitConfig.toStop?.name.orEmpty()
+                        Text(
+                            text = "$fromN → $toN",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = "Spoje →",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF06B6D4)
+                    )
+                }
+            }
+        }
+
+        // 3. Spodní stat karty (Průměr + Úkoly)
         if (showAverage || showHomeworks) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -612,7 +734,6 @@ fun TimetablePage(
                         modifier = Modifier
                             .weight(1f)
                             .height(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
                             .clickable {
                                 if (uiState.privacyBlur) onTogglePrivacyBlur()
                                 else onOpenMarksTab()
@@ -647,7 +768,6 @@ fun TimetablePage(
                         modifier = Modifier
                             .weight(1f)
                             .height(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
                             .clickable(onClick = onOpenHomeworksTab),
                         shape = RoundedCornerShape(12.dp),
                         color = MiuixTheme.colorScheme.surfaceContainer
@@ -677,7 +797,7 @@ fun TimetablePage(
             }
         }
 
-        // Tlačítka Stálý rozvrh + Stáhnout rozvrh (jako Dashboard.svelte)
+        // Tlačítka Stálý rozvrh + Stáhnout rozvrh
         if (showPermanentBtn || showDownloadBtn) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -688,7 +808,6 @@ fun TimetablePage(
                         modifier = Modifier
                             .weight(1f)
                             .height(42.dp)
-                            .clip(RoundedCornerShape(12.dp))
                             .clickable { onLoadWeek(0, !uiState.isPermanentTimetable) },
                         shape = RoundedCornerShape(12.dp),
                         color = if (uiState.isPermanentTimetable) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh
@@ -717,12 +836,11 @@ fun TimetablePage(
                     }
                 }
                 if (showDownloadBtn) {
-                    val hasGrid = grid.columns.isNotEmpty() && grid.rows.isNotEmpty()
+                    val hasGrid = grid.columns.isNotEmpty() && precomputedRows.isNotEmpty()
                     Surface(
                         modifier = Modifier
                             .weight(1f)
                             .height(42.dp)
-                            .clip(RoundedCornerShape(12.dp))
                             .clickable(enabled = !exporting && hasGrid) {
                                 exporting = true
                                 val title = if (uiState.isPermanentTimetable) "Stálý rozvrh" else weekRangeLabel.ifBlank { "Rozvrh" }
@@ -782,12 +900,13 @@ fun TimetablePage(
 
     OverlayBottomSheet(
         show = activeDialog != null,
+        backgroundColor = sem.sheetBackground,
         onDismissRequest = { selectedLesson = null },
         onDismissFinished = { if (selectedLesson == null) cachedDialog = null }
     ) {
         val (day, h) = dialogData ?: return@OverlayBottomSheet
         val canceled = isHourCanceled(h)
-        val innerCardBg = if (sem.isDark) Color.Black.copy(alpha = 0.28f) else Color.White
+        val innerCardBg = if (sem.isDark) Color(0xFF121216) else Color.White
         val innerCardBorder = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
 
         Column(
@@ -855,22 +974,19 @@ fun TimetablePage(
                         }
                     }
                 }
-                Surface(
+                Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))
                         .clickable { selectedLesson = null },
-                    shape = RoundedCornerShape(10.dp),
-                    color = MiuixTheme.colorScheme.surfaceContainerHigh
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Zavřít",
-                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Zavřít",
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
 
@@ -878,8 +994,7 @@ fun TimetablePage(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(innerCardBg)
+                        .background(innerCardBg, RoundedCornerShape(12.dp))
                         .border(1.dp, innerCardBorder, RoundedCornerShape(12.dp))
                         .padding(14.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -910,8 +1025,7 @@ fun TimetablePage(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(innerCardBg)
+                        .background(innerCardBg, RoundedCornerShape(12.dp))
                         .border(1.dp, innerCardBorder, RoundedCornerShape(12.dp))
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -926,8 +1040,7 @@ fun TimetablePage(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(skyColor.copy(alpha = 0.12f))
+                        .background(skyColor.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
                         .border(1.dp, skyColor.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -942,8 +1055,7 @@ fun TimetablePage(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(changeCol.copy(alpha = 0.12f))
+                        .background(changeCol.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
                         .border(1.dp, changeCol.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -966,23 +1078,20 @@ fun TimetablePage(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
+                    Box(
                         modifier = Modifier
                             .size(36.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))
                             .clickable(enabled = currentHourIdx > 0) {
                                 selectedLesson = day to dayNonEmptyHours[currentHourIdx - 1]
                             },
-                        shape = RoundedCornerShape(10.dp),
-                        color = MiuixTheme.colorScheme.surfaceContainerHigh
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                                contentDescription = "Předchozí",
-                                tint = MiuixTheme.colorScheme.onSurface.copy(alpha = if (currentHourIdx > 0) 1f else 0.25f)
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                            contentDescription = "Předchozí",
+                            tint = MiuixTheme.colorScheme.onSurface.copy(alpha = if (currentHourIdx > 0) 1f else 0.25f)
+                        )
                     }
                     Text(
                         text = "Předmět ${currentHourIdx + 1} z ${dayNonEmptyHours.size}",
@@ -990,23 +1099,20 @@ fun TimetablePage(
                         fontWeight = FontWeight.Bold,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )
-                    Surface(
+                    Box(
                         modifier = Modifier
                             .size(36.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))
                             .clickable(enabled = currentHourIdx < dayNonEmptyHours.lastIndex) {
                                 selectedLesson = day to dayNonEmptyHours[currentHourIdx + 1]
                             },
-                        shape = RoundedCornerShape(10.dp),
-                        color = MiuixTheme.colorScheme.surfaceContainerHigh
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                contentDescription = "Další",
-                                tint = MiuixTheme.colorScheme.onSurface.copy(alpha = if (currentHourIdx < dayNonEmptyHours.lastIndex) 1f else 0.25f)
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "Další",
+                            tint = MiuixTheme.colorScheme.onSurface.copy(alpha = if (currentHourIdx < dayNonEmptyHours.lastIndex) 1f else 0.25f)
+                        )
                     }
                 }
             }
@@ -1015,95 +1121,33 @@ fun TimetablePage(
 }
 
 @Composable
-private fun MatrixLessonTile(
-    hour: TimetableHour,
+private fun MatrixLessonTileFast(
+    tile: PrecomputedLessonTile,
     compact: Boolean,
-    isToday: Boolean,
-    nowMinutes: Float,
-    showRecorded: Boolean,
-    hasTask: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val sem = LocalStudentColors.current
-    val canceled = isHourCanceled(hour)
-    val changed = hour.change != null && !canceled
-    val recorded = hour.recorded && showRecorded
-    val hasNotice = hour.notice.isNotBlank() && hour.notice.trim() != hour.theme.trim()
-
-    val startMin = remember(hour.beginTime) { parseMin(hour.beginTime) }
-    val endMin = remember(hour.endTime) { parseMin(hour.endTime) }
-    val isCurrent = isToday && !canceled && startMin != null && endMin != null && endMin > startMin &&
-        nowMinutes >= startMin && nowMinutes < endMin
-    val progress = if (isCurrent) ((nowMinutes - startMin!!) / (endMin!! - startMin)).coerceIn(0f, 1f) else 0f
-
-    // Přesné barvy z store.svelte.ts getHourStyle()
-    val bg: Color
-    val borderColor: Color
-    val textColor: Color
-    when {
-        canceled -> {
-            bg = if (!sem.isDark) Color(0xFF10B981).copy(alpha = 0.12f) else Color(0xFF22C55E).copy(alpha = 0.20f)
-            borderColor = if (!sem.isDark) Color(0xFF10B981).copy(alpha = 0.35f) else Color(0xFF22C55E).copy(alpha = 0.45f)
-            textColor = if (!sem.isDark) Color(0xFF047857) else Color(0xFF4ADE80)
-        }
-        changed -> {
-            bg = if (!sem.isDark) Color(0xFFF43F5E).copy(alpha = 0.12f) else Color(0xFFEF4444).copy(alpha = 0.20f)
-            borderColor = if (recorded) Color(0xFF38BDF8).copy(alpha = 0.65f) else Color(0xFFEF4444).copy(alpha = 0.45f)
-            textColor = if (!sem.isDark) Color(0xFFBE123C) else Color(0xFFF87171)
-        }
-        recorded -> {
-            bg = if (!sem.isDark) Color(0xFF0EA5E9).copy(alpha = 0.12f) else Color(0xFF38BDF8).copy(alpha = 0.14f)
-            borderColor = if (!sem.isDark) Color(0xFF0EA5E9).copy(alpha = 0.35f) else Color(0xFF38BDF8).copy(alpha = 0.38f)
-            textColor = if (!sem.isDark) Color(0xFF075985) else Color(0xFF7DD3FC)
-        }
-        else -> {
-            bg = when {
-                !sem.isDark -> Color(0xFFF1F5F9)
-                sem.isAmoled -> Color.White.copy(alpha = 0.05f)
-                else -> Color(0xFF242429)
-            }
-            borderColor = when {
-                !sem.isDark -> Color(0xFFE2E8F0)
-                sem.isAmoled -> Color.White.copy(alpha = 0.10f)
-                else -> Color.White.copy(alpha = 0.15f)
-            }
-            textColor = MiuixTheme.colorScheme.onSurface
-        }
-    }
-
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(bg)
-            .border(
-                width = if (isCurrent) 1.5.dp else 1.dp,
-                color = if (isCurrent) Color(0xFFEF4444).copy(alpha = 0.55f) else borderColor,
-                shape = RoundedCornerShape(12.dp)
-            )
+            .drawBehind {
+                val cr = CornerRadius(12.dp.toPx())
+                drawRoundRect(color = tile.bg, cornerRadius = cr, size = Size(size.width, size.height))
+                drawRoundRect(color = tile.borderColor, cornerRadius = cr, style = Stroke(width = 1.dp.toPx()))
+            }
             .clickable(onClick = onClick)
     ) {
-        if (isCurrent) {
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(progress)
-                    .background(Color(0xFFEF4444).copy(alpha = 0.08f))
-            )
-        }
-
-        if (hasNotice || hasTask) {
+        if (tile.hasNotice || tile.hasTask) {
             Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                if (hasNotice) {
-                    Box(Modifier.size(5.dp).clip(CircleShape).background(Color(0xFF38BDF8)))
+                if (tile.hasNotice) {
+                    Box(Modifier.size(5.dp).background(Color(0xFF38BDF8), CircleShape))
                 }
-                if (hasTask) {
-                    Box(Modifier.size(5.dp).clip(CircleShape).background(Color(0xFFF97316)))
+                if (tile.hasTask) {
+                    Box(Modifier.size(5.dp).background(Color(0xFFF97316), CircleShape))
                 }
             }
         }
@@ -1117,10 +1161,10 @@ private fun MatrixLessonTile(
         ) {
             if (!compact) {
                 Text(
-                    text = hour.group,
+                    text = tile.group,
                     fontSize = 8.5.sp,
                     fontWeight = FontWeight.Bold,
-                    color = textColor.copy(alpha = 0.55f),
+                    color = tile.textColor.copy(alpha = 0.55f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1130,10 +1174,10 @@ private fun MatrixLessonTile(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = getTileSubject(hour, canceled),
+                    text = tile.displaySubject,
                     fontSize = if (compact) 11.sp else 14.sp,
                     fontWeight = FontWeight.Bold,
-                    color = textColor,
+                    color = tile.textColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center
@@ -1141,10 +1185,10 @@ private fun MatrixLessonTile(
             }
             if (!compact) {
                 Text(
-                    text = if (!canceled && hour.room.isNotBlank()) hour.room else " ",
+                    text = tile.roomLabel,
                     fontSize = 9.5.sp,
                     fontWeight = FontWeight.Medium,
-                    color = textColor.copy(alpha = 0.6f),
+                    color = tile.textColor.copy(alpha = 0.6f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1183,6 +1227,7 @@ internal fun buildTimetableGrid(days: List<TimetableDay>): TimetableGridData {
                     label = formatPeriodLabel(fallbackCap),
                     beginTime = bt,
                     endTime = et,
+                    timeRangeShort = if (bt.isNotEmpty()) "$bt${if (et.isNotEmpty()) "–$et" else ""}" else "",
                     startMin = startMin,
                     endMin = endMin,
                     sortOrder = startMin ?: (10000 + idx)
@@ -1253,29 +1298,27 @@ private fun currentMinutesFloat(): Float {
     return now.hour * 60f + now.minute + now.second / 60f
 }
 
-private fun computeTimelineOffsetDp(
+private fun computeTimelineOffsetPx(
     columns: List<PeriodColumn>,
     nowMinutes: Float,
-    cellSize: Dp,
-    gap: Dp
-): Dp? {
+    cellPx: Float,
+    gapPx: Float
+): Float? {
     if (columns.isEmpty()) return null
-    val cellPx = cellSize.value
-    val gapPx = gap.value
     for (i in columns.indices) {
         val col = columns[i]
         val s = col.startMin
         val e = col.endMin
         if (s != null && e != null && e > s && nowMinutes >= s && nowMinutes < e) {
             val p = ((nowMinutes - s) / (e - s)).coerceIn(0f, 1f)
-            return ((cellPx * (i + p)) + (i * gapPx)).dp
+            return (cellPx * (i + p)) + (i * gapPx)
         }
         if (i < columns.lastIndex) {
             val next = columns[i + 1]
             val ns = next.startMin
             if (e != null && ns != null && ns > e && nowMinutes >= e && nowMinutes < ns) {
                 val b = ((nowMinutes - e) / (ns - e)).coerceIn(0f, 1f)
-                return ((cellPx * (i + 1)) + ((i + b) * gapPx)).dp
+                return (cellPx * (i + 1)) + ((i + b) * gapPx)
             }
         }
     }
@@ -1318,18 +1361,6 @@ private fun getTileSubject(hour: TimetableHour, canceled: Boolean): String {
         else hour.change.typeName!!.take(3)
     }
     return if (hour.theme.isNotBlank() && hour.theme != "?") hour.theme else ""
-}
-
-private fun hasHomeworkForLesson(homeworks: List<UiHomework>, hour: TimetableHour, dateStr: String?): Boolean {
-    if (dateStr.isNullOrBlank() || homeworks.isEmpty()) return false
-    val subjName = hour.subjectName.trim().lowercase()
-    val subj = hour.subject.trim().lowercase()
-    return homeworks.any { hw ->
-        !hw.isDone && hw.deadlineIso.startsWith(dateStr) && (
-            (subjName.isNotEmpty() && hw.subject.lowercase() == subjName) ||
-                (subj.isNotEmpty() && hw.subject.lowercase().startsWith(subj))
-            )
-    }
 }
 
 private fun computeWeekRangeLabel(days: List<TimetableDay>, weekOffset: Int): String {

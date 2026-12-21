@@ -26,7 +26,7 @@ class SettingsRepositoryImpl(context: Context) : SettingsRepository {
         set(value) = prefs.edit { putBoolean("isGuestSession", value) }
 
     override var themeMode: AppThemeMode
-        get() = AppThemeMode.fromValue(prefs.getInt("native_theme_mode", AppThemeMode.AMOLED.value))
+        get() = AppThemeMode.fromValue(prefs.getInt("native_theme_mode", AppThemeMode.DARK.value))
         set(value) = prefs.edit { putInt("native_theme_mode", value.value) }
 
     override var defaultTab: MainTab
@@ -38,7 +38,7 @@ class SettingsRepositoryImpl(context: Context) : SettingsRepository {
         set(value) = prefs.edit { putString("defaultMarksView", if (value == "recent") "recent" else "subjects") }
 
     override var colorMarks: Boolean
-        get() = prefs.getBoolean("colorMarks", true)
+        get() = prefs.getBoolean("colorMarks", false)
         set(value) = prefs.edit { putBoolean("colorMarks", value) }
 
     override var hapticsEnabled: Boolean
@@ -82,18 +82,51 @@ class SettingsRepositoryImpl(context: Context) : SettingsRepository {
             showAverage = prefs.getBoolean("widget_show_average", true),
             showHomeworks = prefs.getBoolean("widget_show_homeworks", true),
             showPermanentBtn = prefs.getBoolean("widget_show_permanent_btn", true),
-            showDownloadBtn = prefs.getBoolean("widget_show_download_btn", true)
+            showDownloadBtn = prefs.getBoolean("widget_show_download_btn", true),
+            showTransit = prefs.getBoolean("widget_show_transit", true)
         )
         set(value) = prefs.edit {
             putBoolean("widget_show_average", value.showAverage)
             putBoolean("widget_show_homeworks", value.showHomeworks)
             putBoolean("widget_show_permanent_btn", value.showPermanentBtn)
             putBoolean("widget_show_download_btn", value.showDownloadBtn)
+            putBoolean("widget_show_transit", value.showTransit)
         }
+
+    override var chatPlacement: String
+        get() = when (val v = prefs.getString("chatPlacement", "menu")) {
+            "navbar", "menu", "hidden" -> v
+            else -> "menu"
+        }
+        set(value) = prefs.edit {
+            putString("chatPlacement", if (value in setOf("navbar", "menu", "hidden")) value else "menu")
+        }
+
+    override var savedCentralAccountsJson: String
+        get() = prefs.getString("savedCentralAccountsJson", "[]") ?: "[]"
+        set(value) = prefs.edit { putString("savedCentralAccountsJson", value) }
+
+    override var primaryCentralUserId: String
+        get() = prefs.getString("primaryCentralUserId", "") ?: ""
+        set(value) = prefs.edit { putString("primaryCentralUserId", value) }
+
+    override var autoLoginEnabled: Boolean
+        get() = prefs.getBoolean("autoLoginEnabled", true)
+        set(value) = prefs.edit { putBoolean("autoLoginEnabled", value) }
 
     override var fcmToken: String
         get() = prefs.getString("fcmToken", "") ?: ""
         set(value) = prefs.edit { putString("fcmToken", value) }
+
+    override fun getTransitConfigJson(userId: String): String {
+        val key = if (userId.isBlank()) "transitConfig_default" else "transitConfig_$userId"
+        return prefs.getString(key, "") ?: ""
+    }
+
+    override fun setTransitConfigJson(userId: String, json: String) {
+        val key = if (userId.isBlank()) "transitConfig_default" else "transitConfig_$userId"
+        prefs.edit { putString(key, json) }
+    }
 
     override fun saveSession(token: String, userId: String, accountId: String, isGuest: Boolean) {
         prefs.edit {

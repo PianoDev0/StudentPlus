@@ -1,6 +1,9 @@
 package cz.jonas.bakaplus.ui.screens.main
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.ScrollScope
@@ -18,6 +21,8 @@ import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Menu
@@ -26,14 +31,18 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
@@ -41,26 +50,31 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import cz.jonas.bakaplus.data.repository.MainTab
-import cz.jonas.bakaplus.ui.components.CardListSkeleton
-import cz.jonas.bakaplus.ui.components.MenuGridSkeleton
-import cz.jonas.bakaplus.ui.components.TimetableSkeleton
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cz.jonas.bakaplus.ui.navigation.LocalMainPagerState
-import cz.jonas.bakaplus.ui.navigation.LocalNavigator
-import cz.jonas.bakaplus.ui.navigation.MainPagerState
-import cz.jonas.bakaplus.ui.navigation.Route
 import cz.jonas.bakaplus.ui.navigation.rememberMainPagerState
 import cz.jonas.bakaplus.ui.navigation.rememberStagedBeyondPageCount
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlin.math.abs
+import cz.jonas.bakaplus.ui.screens.chat.QeroChatScreen
 import cz.jonas.bakaplus.ui.screens.homeworks.HomeworksPage
 import cz.jonas.bakaplus.ui.screens.marks.MarksPage
+import cz.jonas.bakaplus.ui.screens.menu.AbsenceScreen
+import cz.jonas.bakaplus.ui.screens.menu.HistoryScreen
+import cz.jonas.bakaplus.ui.screens.menu.KomensScreen
+import cz.jonas.bakaplus.ui.screens.menu.MeasuresScreen
 import cz.jonas.bakaplus.ui.screens.menu.MenuPage
+import cz.jonas.bakaplus.ui.screens.menu.OmluvenkyScreen
+import cz.jonas.bakaplus.ui.screens.menu.SettingsScreen
+import cz.jonas.bakaplus.ui.screens.menu.StravaScreen
+import cz.jonas.bakaplus.ui.screens.menu.TransitScreen
 import cz.jonas.bakaplus.ui.screens.timetable.TimetablePage
 import cz.jonas.bakaplus.ui.theme.LocalEnableBlur
+import cz.jonas.bakaplus.ui.theme.LocalPageBackdrop
 import cz.jonas.bakaplus.ui.theme.rememberBlurBackdrop
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
 import cz.jonas.bakaplus.ui.viewmodel.AppViewModel
+import cz.jonas.bakaplus.ui.viewmodel.MenuSection
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Badge
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -74,6 +88,15 @@ import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import kotlin.math.abs
+
+private enum class NavSlot(val id: String, val label: String, val icon: ImageVector) {
+    TIMETABLE("dashboard", "Přehled", Icons.Rounded.Home),
+    MARKS("marks", "Známky", Icons.Rounded.School),
+    HOMEWORKS("homeworks", "Úkoly", Icons.Rounded.Checklist),
+    CHAT("chat", "Chat", Icons.AutoMirrored.Rounded.Chat),
+    MENU("menu", "Menu", Icons.Rounded.Menu)
+}
 
 @Composable
 fun MainScreen(
@@ -81,175 +104,358 @@ fun MainScreen(
     uiState: AppUiState,
     viewModel: AppViewModel
 ) {
-    val navigator = LocalNavigator.current
     val enableBlur = LocalEnableBlur.current
     val blurBackdrop = rememberBlurBackdrop(enableBlur)
+    val qeroState by viewModel.qeroState.collectAsStateWithLifecycle()
+    val showChatInNavbar = !uiState.isGuest && uiState.chatPlacement == "navbar"
 
-    val pagerState = rememberPagerState(
-        initialPage = initialPage.coerceIn(0, MainTab.entries.lastIndex),
-        pageCount = { MainTab.entries.size }
-    )
-    val mainPagerState = rememberMainPagerState(pagerState = pagerState)
-
-    val beyondCount = rememberStagedBeyondPageCount(MainTab.entries.lastIndex)
-
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.settledPage }
-            .distinctUntilChanged()
-            .collect { viewModel.selectMainPage(it) }
+    val visibleSlots = remember(showChatInNavbar) {
+        if (showChatInNavbar) {
+            listOf(NavSlot.TIMETABLE, NavSlot.MARKS, NavSlot.HOMEWORKS, NavSlot.CHAT, NavSlot.MENU)
+        } else {
+            listOf(NavSlot.TIMETABLE, NavSlot.MARKS, NavSlot.HOMEWORKS, NavSlot.MENU)
+        }
     }
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.currentPage }
-            .distinctUntilChanged()
-            .collect { mainPagerState.syncPage() }
+
+    val menuIdx = visibleSlots.indexOf(NavSlot.MENU)
+    val defaultIdx = remember(visibleSlots, uiState.defaultTab) {
+        visibleSlots.indexOfFirst { it.id == uiState.defaultTab.id }.takeIf { it >= 0 } ?: 0
     }
-    LaunchedEffect(viewModel) {
-        viewModel.pageRequests.collect { targetPage ->
-            if (pagerState.currentPage != targetPage) {
-                mainPagerState.animateToPage(targetPage)
+
+    key(visibleSlots.size) {
+        val safeInitial = remember(visibleSlots.size, initialPage, uiState.activeMenuSection) {
+            if (uiState.activeMenuSection != MenuSection.MAIN) menuIdx
+            else initialPage.coerceIn(0, visibleSlots.lastIndex)
+        }
+        val pagerState = rememberPagerState(
+            initialPage = safeInitial,
+            pageCount = { visibleSlots.size }
+        )
+        val mainPagerState = rememberMainPagerState(pagerState = pagerState)
+        val beyondCount = rememberStagedBeyondPageCount(visibleSlots.lastIndex)
+        val scope = rememberCoroutineScope()
+
+        LaunchedEffect(pagerState) {
+            snapshotFlow { pagerState.settledPage }
+                .distinctUntilChanged()
+                .collect { page ->
+                    val slot = visibleSlots.getOrNull(page)
+                    if (slot != null && slot != NavSlot.CHAT) {
+                        val mapped = when (slot) {
+                            NavSlot.TIMETABLE -> 0
+                            NavSlot.MARKS -> 1
+                            NavSlot.HOMEWORKS -> 2
+                            NavSlot.MENU -> 3
+                            NavSlot.CHAT -> 3
+                        }
+                        viewModel.selectMainPage(mapped)
+                    }
+                }
+        }
+        LaunchedEffect(pagerState) {
+            snapshotFlow { pagerState.currentPage }
+                .distinctUntilChanged()
+                .collect { mainPagerState.syncPage() }
+        }
+        LaunchedEffect(viewModel, visibleSlots) {
+            viewModel.pageRequests.collect { targetPage ->
+                val targetSlot = when (targetPage) {
+                    0 -> NavSlot.TIMETABLE
+                    1 -> NavSlot.MARKS
+                    2 -> NavSlot.HOMEWORKS
+                    else -> NavSlot.MENU
+                }
+                val idx = visibleSlots.indexOf(targetSlot)
+                if (idx >= 0 && pagerState.currentPage != idx) {
+                    mainPagerState.animateToPage(idx)
+                }
             }
         }
-    }
 
-    val defaultViewConfig = LocalViewConfiguration.current
-    val pagerViewConfig = remember(defaultViewConfig) {
-        object : ViewConfiguration by defaultViewConfig {
-            override val touchSlop: Float
-                get() = defaultViewConfig.touchSlop * 2.6f
+        val defaultViewConfig = LocalViewConfiguration.current
+        val pagerViewConfig = remember(defaultViewConfig) {
+            object : ViewConfiguration by defaultViewConfig {
+                override val touchSlop: Float
+                    get() = defaultViewConfig.touchSlop * 2.6f
+            }
         }
-    }
 
-    val density = LocalDensity.current
-    val baseFling = PagerDefaults.flingBehavior(
-        state = pagerState,
-        pagerSnapDistance = PagerSnapDistance.atMost(1),
-        snapPositionalThreshold = 0.55f
-    )
-    val minDeliberateVelocityPx = remember(density) { with(density) { 850.dp.toPx() } }
-    val deliberateFling = remember(baseFling, pagerState, minDeliberateVelocityPx) {
-        object : TargetedFlingBehavior {
-            override suspend fun ScrollScope.performFling(
-                initialVelocity: Float,
-                onRemainingDistanceUpdated: (Float) -> Unit
-            ): Float {
-                val frac = abs(pagerState.currentPageOffsetFraction)
-                val effectiveVel = if (abs(initialVelocity) < minDeliberateVelocityPx && frac < 0.28f) {
-                    0f
-                } else {
-                    initialVelocity
-                }
-                return with(baseFling) {
-                    performFling(effectiveVel, onRemainingDistanceUpdated)
+        val density = LocalDensity.current
+        val baseFling = PagerDefaults.flingBehavior(
+            state = pagerState,
+            pagerSnapDistance = PagerSnapDistance.atMost(1),
+            snapPositionalThreshold = 0.55f
+        )
+        val minDeliberateVelocityPx = remember(density) { with(density) { 850.dp.toPx() } }
+        val deliberateFling = remember(baseFling, pagerState, minDeliberateVelocityPx) {
+            object : TargetedFlingBehavior {
+                override suspend fun ScrollScope.performFling(
+                    initialVelocity: Float,
+                    onRemainingDistanceUpdated: (Float) -> Unit
+                ): Float {
+                    val frac = abs(pagerState.currentPageOffsetFraction)
+                    val effectiveVel = if (abs(initialVelocity) < minDeliberateVelocityPx && frac < 0.28f) {
+                        0f
+                    } else {
+                        initialVelocity
+                    }
+                    return with(baseFling) {
+                        performFling(effectiveVel, onRemainingDistanceUpdated)
+                    }
                 }
             }
         }
-    }
 
-    BackHandler(enabled = mainPagerState.selectedPage != uiState.defaultTab.index) {
-        mainPagerState.animateToPage(uiState.defaultTab.index)
-    }
+        val activeSlot = visibleSlots.getOrElse(mainPagerState.selectedPage) { NavSlot.TIMETABLE }
+        val isInMenuSubview = activeSlot == NavSlot.MENU && uiState.activeMenuSection != MenuSection.MAIN
 
-    CompositionLocalProvider(LocalMainPagerState provides mainPagerState) {
-        Scaffold(
-            topBar = {
-                val activeTab = MainTab.fromIndex(mainPagerState.selectedPage)
-                GlassTopAppBar(
-                    title = activeTab.label,
-                    expandable = false,
-                    backdrop = blurBackdrop,
-                    progressiveBlur = blurBackdrop != null,
-                    actions = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(end = 6.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(MiuixTheme.colorScheme.surfaceContainerHigh)
-                                    .clickable { navigator.push(Route.Accounts) }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Text(
-                                    text = uiState.studentDisplayName.ifBlank { "Student" },
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = if (uiState.blurName) Modifier.blur(6.dp) else Modifier
-                                )
+        BackHandler(enabled = isInMenuSubview || mainPagerState.selectedPage != defaultIdx) {
+            if (isInMenuSubview) {
+                viewModel.closeMenuSection()
+            } else {
+                mainPagerState.animateToPage(defaultIdx)
+            }
+        }
+
+        val openMenuSectionFromAnywhere: (MenuSection) -> Unit = { section ->
+            viewModel.openMenuSection(section)
+            if (mainPagerState.selectedPage != menuIdx) {
+                mainPagerState.animateToPage(menuIdx)
+            }
+        }
+
+        CompositionLocalProvider(
+            LocalMainPagerState provides mainPagerState,
+            LocalPageBackdrop provides blurBackdrop
+        ) {
+            Scaffold(
+                topBar = {
+                    val barTitle = if (isInMenuSubview) uiState.activeMenuSection.title else activeSlot.label
+                    GlassTopAppBar(
+                        title = barTitle,
+                        expandable = false,
+                        backdrop = blurBackdrop,
+                        progressiveBlur = blurBackdrop != null,
+                        navigationIcon = if (isInMenuSubview) {
+                            {
+                                IconButton(onClick = { viewModel.closeMenuSection() }) {
+                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Zpět")
+                                }
                             }
-                            IconButton(
-                                onClick = { viewModel.refreshAll(silent = false) },
-                                enabled = !uiState.isRefreshing
+                        } else {
+                            {}
+                        },
+                        actions = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(end = 6.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "Obnovit",
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))
+                                        .clickable { viewModel.openAccountSwitcher() }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = uiState.studentDisplayName.ifBlank { "Student" },
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = if (uiState.blurName) Modifier.blur(6.dp) else Modifier
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        when {
+                                            activeSlot == NavSlot.CHAT || (isInMenuSubview && uiState.activeMenuSection == MenuSection.CHAT) ->
+                                                viewModel.qeroManager.refreshAll()
+                                            isInMenuSubview && uiState.activeMenuSection == MenuSection.STRAVA ->
+                                                viewModel.loadStravaMenu()
+                                            isInMenuSubview && uiState.activeMenuSection == MenuSection.HISTORY ->
+                                                viewModel.loadHistory()
+                                            isInMenuSubview && uiState.activeMenuSection == MenuSection.TRANSIT ->
+                                                viewModel.loadTransitConnections()
+                                            isInMenuSubview && uiState.activeMenuSection == MenuSection.ABSENCE ->
+                                                viewModel.loadAbsenceDetails()
+                                            else -> viewModel.refreshAll(silent = false)
+                                        }
+                                    },
+                                    enabled = !uiState.isRefreshing
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "Obnovit",
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    )
+                },
+                bottomBar = {
+                    MainBottomBar(
+                        slots = visibleSlots,
+                        selectedPage = mainPagerState.selectedPage,
+                        onSelectPage = { idx ->
+                            val tapped = visibleSlots.getOrNull(idx)
+                            if (tapped == NavSlot.MENU && idx == mainPagerState.selectedPage && uiState.activeMenuSection != MenuSection.MAIN) {
+                                viewModel.closeMenuSection()
+                            } else {
+                                mainPagerState.animateToPage(idx)
+                            }
+                        },
+                        pendingHomeworkCount = uiState.pendingHomeworkCount,
+                        unreadMessagesCount = uiState.unreadMessagesCount,
+                        unreadChatCount = qeroState.unreadTotal + qeroState.incomingCount,
+                        blurBackdrop = blurBackdrop
+                    )
+                }
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (blurBackdrop != null) Modifier.layerBackdrop(blurBackdrop) else Modifier)
+                ) {
+                    CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
+                        HorizontalPager(
+                            state = pagerState,
+                            flingBehavior = deliberateFling,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = innerPadding.calculateTopPadding()),
+                            beyondViewportPageCount = beyondCount
+                        ) { page ->
+                            CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
+                                val bottomPad = PaddingValues(bottom = innerPadding.calculateBottomPadding())
+                                when (visibleSlots[page]) {
+                                    NavSlot.TIMETABLE -> TimetablePage(
+                                        uiState = uiState,
+                                        bottomPadding = bottomPad,
+                                        onLoadWeek = { offset, permanent -> viewModel.loadTimetableWeek(offset, permanent) },
+                                        onOpenMarksTab = {
+                                            val idx = visibleSlots.indexOf(NavSlot.MARKS)
+                                            if (idx >= 0) mainPagerState.animateToPage(idx)
+                                        },
+                                        onOpenHomeworksTab = {
+                                            val idx = visibleSlots.indexOf(NavSlot.HOMEWORKS)
+                                            if (idx >= 0) mainPagerState.animateToPage(idx)
+                                        },
+                                        onOpenTransit = { openMenuSectionFromAnywhere(MenuSection.TRANSIT) },
+                                        onTogglePrivacyBlur = { viewModel.setPrivacyBlur(!uiState.privacyBlur) },
+                                        onToast = viewModel::notifyToast
+                                    )
+                                    NavSlot.MARKS -> MarksPage(
+                                        uiState = uiState,
+                                        bottomPadding = bottomPad,
+                                        onToggleExcludeMark = viewModel::toggleExcludeMark,
+                                        onAddSimulatedMark = viewModel::addSimulatedMark,
+                                        onRemoveSimulatedMark = viewModel::removeSimulatedMark,
+                                        onResetSimulation = viewModel::resetSubjectSimulation
+                                    )
+                                    NavSlot.HOMEWORKS -> HomeworksPage(
+                                        uiState = uiState,
+                                        bottomPadding = bottomPad,
+                                        onToggleHomework = viewModel::toggleHomework
+                                    )
+                                    NavSlot.CHAT -> QeroChatScreen(
+                                        viewModel = viewModel,
+                                        bottomPadding = bottomPad
+                                    )
+                                    NavSlot.MENU -> MenuSlotContainer(
+                                        uiState = uiState,
+                                        viewModel = viewModel,
+                                        bottomPadding = bottomPad
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Account Switcher Bottom Sheet hostován přímo v MainScreen Scaffoldu (černý modal!)
+                AccountSwitcherSheet(
+                    uiState = uiState,
+                    viewModel = viewModel,
+                    onOpenStrava = { viewModel.openMenuSection(MenuSection.STRAVA) },
+                    onOpenMenuTab = {
+                        scope.launch {
+                            if (mainPagerState.selectedPage != menuIdx) {
+                                mainPagerState.animateToPage(menuIdx)
                             }
                         }
                     }
                 )
-            },
-            bottomBar = {
-                MainBottomBar(
-                    selectedPage = mainPagerState.selectedPage,
-                    onSelectPage = { mainPagerState.animateToPage(it) },
-                    pendingHomeworkCount = uiState.pendingHomeworkCount,
-                    unreadMessagesCount = uiState.unreadMessagesCount,
-                    blurBackdrop = blurBackdrop
-                )
             }
-        ) { innerPadding ->
+        }
+    }
+}
+
+@Composable
+private fun MenuSlotContainer(
+    uiState: AppUiState,
+    viewModel: AppViewModel,
+    bottomPadding: PaddingValues
+) {
+    val activeSection = uiState.activeMenuSection
+    val progress by animateFloatAsState(
+        targetValue = if (activeSection == MenuSection.MAIN) 0f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "menu_subview_transition"
+    )
+    val density = LocalDensity.current
+    val slidePx = remember(density) { with(density) { 42.dp.toPx() } }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (progress < 0.99f) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(if (blurBackdrop != null) Modifier.layerBackdrop(blurBackdrop) else Modifier)
-            ) {
-                CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
-                    HorizontalPager(
-                        state = pagerState,
-                        flingBehavior = deliberateFling,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(top = innerPadding.calculateTopPadding()),
-                        beyondViewportPageCount = beyondCount
-                    ) { page ->
-                        CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
-                            val bottomPad = PaddingValues(bottom = innerPadding.calculateBottomPadding())
-                            when (page) {
-                                MainTab.TIMETABLE.index -> TimetablePage(
-                                    uiState = uiState,
-                                    bottomPadding = bottomPad,
-                                    onLoadWeek = { offset, permanent -> viewModel.loadTimetableWeek(offset, permanent) },
-                                    onOpenMarksTab = { mainPagerState.animateToPage(MainTab.MARKS.index) },
-                                    onOpenHomeworksTab = { mainPagerState.animateToPage(MainTab.HOMEWORKS.index) },
-                                    onTogglePrivacyBlur = { viewModel.setPrivacyBlur(!uiState.privacyBlur) },
-                                    onToast = viewModel::notifyToast
-                                )
-                                MainTab.MARKS.index -> MarksPage(
-                                    uiState = uiState,
-                                    bottomPadding = bottomPad,
-                                    onToggleExcludeMark = viewModel::toggleExcludeMark,
-                                    onAddSimulatedMark = viewModel::addSimulatedMark,
-                                    onRemoveSimulatedMark = viewModel::removeSimulatedMark,
-                                    onResetSimulation = viewModel::resetSubjectSimulation
-                                )
-                                MainTab.HOMEWORKS.index -> HomeworksPage(
-                                    uiState = uiState,
-                                    bottomPadding = bottomPad,
-                                    onToggleHomework = viewModel::toggleHomework
-                                )
-                                else -> MenuPage(
-                                    uiState = uiState,
-                                    bottomPadding = bottomPad
-                                )
-                            }
-                        }
+                    .graphicsLayer {
+                        translationX = -slidePx * 0.45f * progress
+                        alpha = 1f - progress
                     }
+            ) {
+                MenuPage(
+                    uiState = uiState,
+                    bottomPadding = bottomPadding,
+                    onOpenSection = viewModel::openMenuSection,
+                    onOpenAccountSwitcher = viewModel::openAccountSwitcher
+                )
+            }
+        }
+
+        if (activeSection != MenuSection.MAIN) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationX = slidePx * (1f - progress)
+                        alpha = progress
+                    }
+            ) {
+                when (activeSection) {
+                    MenuSection.MAIN -> Unit
+                    MenuSection.KOMENS -> KomensScreen(uiState, viewModel, bottomPadding)
+                    MenuSection.HISTORY -> HistoryScreen(uiState, viewModel, bottomPadding)
+                    MenuSection.ABSENCE -> AbsenceScreen(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        bottomPadding = bottomPadding,
+                        onOpenOmluvenky = { viewModel.openMenuSection(MenuSection.OMLUVENKY) }
+                    )
+                    MenuSection.MEASURES -> MeasuresScreen(uiState, bottomPadding)
+                    MenuSection.OMLUVENKY -> OmluvenkyScreen(uiState, viewModel, bottomPadding)
+                    MenuSection.STRAVA -> StravaScreen(uiState, viewModel, bottomPadding)
+                    MenuSection.TRANSIT -> TransitScreen(uiState, viewModel, bottomPadding)
+                    MenuSection.SETTINGS -> SettingsScreen(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        bottomPadding = bottomPadding,
+                        onOpenRegister = { viewModel.startAddAccount() }
+                    )
+                    MenuSection.CHAT -> QeroChatScreen(viewModel, bottomPadding)
                 }
             }
         }
@@ -258,10 +464,12 @@ fun MainScreen(
 
 @Composable
 private fun MainBottomBar(
+    slots: List<NavSlot>,
     selectedPage: Int,
     onSelectPage: (Int) -> Unit,
     pendingHomeworkCount: Int,
     unreadMessagesCount: Int,
+    unreadChatCount: Int,
     blurBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop?
 ) {
     NavigationBar(
@@ -277,43 +485,26 @@ private fun MainBottomBar(
         } else Modifier,
         showDivider = true
     ) {
-        NavigationBarItem(
-            selected = selectedPage == MainTab.TIMETABLE.index,
-            onClick = { onSelectPage(MainTab.TIMETABLE.index) },
-            icon = Icons.Rounded.Home,
-            label = MainTab.TIMETABLE.label
-        )
-        NavigationBarItem(
-            selected = selectedPage == MainTab.MARKS.index,
-            onClick = { onSelectPage(MainTab.MARKS.index) },
-            icon = Icons.Rounded.School,
-            label = MainTab.MARKS.label
-        )
-        NavigationBarItem(
-            selected = selectedPage == MainTab.HOMEWORKS.index,
-            onClick = { onSelectPage(MainTab.HOMEWORKS.index) },
-            icon = Icons.Rounded.Checklist,
-            label = MainTab.HOMEWORKS.label,
-            badge = if (pendingHomeworkCount > 0) {
-                {
-                    Badge {
-                        Text(if (pendingHomeworkCount > 99) "99+" else pendingHomeworkCount.toString())
+        slots.forEachIndexed { idx, slot ->
+            val badgeCount = when (slot) {
+                NavSlot.HOMEWORKS -> pendingHomeworkCount
+                NavSlot.MENU -> unreadMessagesCount
+                NavSlot.CHAT -> unreadChatCount
+                else -> 0
+            }
+            NavigationBarItem(
+                selected = selectedPage == idx,
+                onClick = { onSelectPage(idx) },
+                icon = slot.icon,
+                label = slot.label,
+                badge = if (badgeCount > 0) {
+                    {
+                        Badge {
+                            Text(if (badgeCount > 99) "99+" else badgeCount.toString())
+                        }
                     }
-                }
-            } else null
-        )
-        NavigationBarItem(
-            selected = selectedPage == MainTab.MENU.index,
-            onClick = { onSelectPage(MainTab.MENU.index) },
-            icon = Icons.Rounded.Menu,
-            label = MainTab.MENU.label,
-            badge = if (unreadMessagesCount > 0) {
-                {
-                    Badge {
-                        Text(if (unreadMessagesCount > 99) "99+" else unreadMessagesCount.toString())
-                    }
-                }
-            } else null
-        )
+                } else null
+            )
+        }
     }
 }

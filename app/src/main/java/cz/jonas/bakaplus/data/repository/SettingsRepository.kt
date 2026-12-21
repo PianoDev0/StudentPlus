@@ -5,11 +5,15 @@ import android.content.SharedPreferences
 enum class AppThemeMode(val value: Int, val label: String) {
     SYSTEM(0, "Podle systému"),
     LIGHT(1, "Světlý"),
-    DARK(2, "Tmavý"),
-    AMOLED(3, "AMOLED černý");
+    DARK(2, "Tmavý");
 
     companion object {
-        fun fromValue(v: Int): AppThemeMode = entries.firstOrNull { it.value == v } ?: AMOLED
+        fun fromValue(v: Int): AppThemeMode = when (v) {
+            0 -> SYSTEM
+            1 -> LIGHT
+            2, 3 -> DARK
+            else -> DARK
+        }
     }
 }
 
@@ -29,7 +33,8 @@ data class DashboardWidgetsPrefs(
     val showAverage: Boolean = true,
     val showHomeworks: Boolean = true,
     val showPermanentBtn: Boolean = true,
-    val showDownloadBtn: Boolean = true
+    val showDownloadBtn: Boolean = true,
+    val showTransit: Boolean = true
 )
 
 interface SettingsRepository {
@@ -53,7 +58,14 @@ interface SettingsRepository {
     var includePointMarks: Boolean
     var defaultSimWeight: Int
     var widgetsPrefs: DashboardWidgetsPrefs
+    var chatPlacement: String
+    var savedCentralAccountsJson: String
+    var primaryCentralUserId: String
+    var autoLoginEnabled: Boolean
     var fcmToken: String
+
+    fun getTransitConfigJson(userId: String): String
+    fun setTransitConfigJson(userId: String, json: String)
 
     fun saveSession(token: String, userId: String, accountId: String, isGuest: Boolean)
     fun clearSession()

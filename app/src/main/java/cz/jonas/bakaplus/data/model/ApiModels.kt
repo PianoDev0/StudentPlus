@@ -217,10 +217,82 @@ data class AbsenceDay(
 )
 
 @Serializable
+data class KomensMessageTypeRaw(
+    @SerialName("Abbrev") val abbrev: String = "",
+    @SerialName("Name") val name: String = "",
+    @SerialName("Id") val id: String = "",
+    val recipients: List<KomensRecipientRaw> = emptyList()
+)
+
+@Serializable
+data class KomensRecipientRaw(
+    @SerialName("Code") val code: String = "",
+    @SerialName("Abbrev") val abbrev: String = "",
+    @SerialName("DisplayName") val displayName: String = "",
+    @SerialName("Name") val name: String = "",
+    @SerialName("Id") val id: String = ""
+)
+
+@Serializable
+data class AbsenceLessonDetail(
+    val date: String = "",
+    val start: Int? = null,
+    val hourIndex: Int? = null,
+    val hourCaption: String = "",
+    val beginTime: String = "",
+    val endTime: String = "",
+    val timeRange: String = "",
+    val subjectName: String = "",
+    val subjectAbbrev: String = "",
+    val absentType: String = "NoAbsent",
+    val absentKindId: String = "",
+    val reason: String = "",
+    val notice: String = "",
+    val isPresent: Boolean = false,
+    val isUnsolved: Boolean = false,
+    val isMissed: Boolean = false,
+    val isOk: Boolean = false,
+    val isLate: Boolean = false,
+    val isSoon: Boolean = false,
+    val isSchool: Boolean = false,
+    val isDistance: Boolean = false,
+    val minutes: Int = 0
+)
+
+@Serializable
+data class AbsenceDaySummary(
+    val unsolved: Int = 0,
+    val ok: Int = 0,
+    val missed: Int = 0,
+    val late: Int = 0,
+    val soon: Int = 0,
+    val school: Int = 0,
+    val distance: Int = 0
+)
+
+@Serializable
+data class AbsenceDailyDetail(
+    val date: String = "",
+    val summary: AbsenceDaySummary = AbsenceDaySummary(),
+    val lessons: List<AbsenceLessonDetail> = emptyList(),
+    val schedule: List<AbsenceLessonDetail> = emptyList()
+)
+
+@Serializable
+data class AbsenceDetailsResponse(
+    val dailyDetails: List<AbsenceDailyDetail> = emptyList(),
+    val unresolvedHours: List<AbsenceLessonDetail> = emptyList(),
+    val absences: List<AbsenceDay> = emptyList(),
+    val absencesPerSubject: List<AbsenceSubject> = emptyList()
+)
+
+@Serializable
 data class AbsenceData(
     val percentageThreshold: Double = 0.25,
     val absences: List<AbsenceDay> = emptyList(),
-    val absencesPerSubject: List<AbsenceSubject> = emptyList()
+    val absencesPerSubject: List<AbsenceSubject> = emptyList(),
+    val dailyDetails: List<AbsenceDailyDetail> = emptyList(),
+    val unresolvedHours: List<AbsenceLessonDetail> = emptyList()
 )
 
 @Serializable
@@ -241,7 +313,100 @@ data class DashboardDataResponse(
     val homeworksList: List<HomeworkItem> = emptyList(),
     val certificates: List<CertificateTerm> = emptyList(),
     val absence: AbsenceData? = null,
-    val measures: List<PedagogicalMeasure> = emptyList()
+    val measures: List<PedagogicalMeasure> = emptyList(),
+    val messageTypes: List<KomensMessageTypeRaw> = emptyList(),
+    val canExcuse: Boolean? = null
+)
+
+@Serializable
+data class SavedCentralAccount(
+    val userId: String = "",
+    val username: String = "",
+    val email: String = "",
+    val displayName: String = "",
+    val token: String = "",
+    val linkedSchoolName: String = "",
+    val linkedSchoolProvider: String = "",
+    val notificationsEnabled: Boolean = true
+)
+
+@Serializable
+data class TransitStop(
+    val id: String = "",
+    val name: String = "",
+    val country: String = "",
+    val area: String = ""
+)
+
+@Serializable
+data class TransitStopsResponse(
+    val stops: List<TransitStop> = emptyList()
+)
+
+@Serializable
+data class TransitConfig(
+    val enabled: Boolean = false,
+    val fromStop: TransitStop? = null,
+    val toStop: TransitStop? = null,
+    val useTimetableEnd: Boolean = true,
+    val lunchMinutes: Int = 30,
+    val morningEnabled: Boolean = true,
+    val morningBufferMinutes: Int = 10,
+    val morningFallbackTime: String = "08:00",
+    val maxTransfers: Int = -1,
+    val maxResults: Int = 4,
+    val transportModes: String = "all"
+)
+
+@Serializable
+data class TransitIntermediateStop(
+    val name: String = "",
+    val time: String = "",
+    val arrival: String = "",
+    val departure: String = "",
+    val track: String = ""
+)
+
+@Serializable
+data class TransitLeg(
+    val mode: String = "BUS",
+    val line: String = "",
+    val headsign: String = "",
+    val from: String = "",
+    val to: String = "",
+    val startTime: String = "",
+    val endTime: String = "",
+    val track: String = "",
+    val toTrack: String = "",
+    val distanceM: Int? = null,
+    val agencyName: String = "",
+    val isWalk: Boolean = false,
+    val realTime: Boolean = false,
+    val delayMin: Int = 0,
+    val intermediateStops: List<TransitIntermediateStop> = emptyList()
+)
+
+@Serializable
+data class TransitConnection(
+    val startTime: String = "",
+    val endTime: String = "",
+    val tripStartTime: String = "",
+    val tripEndTime: String = "",
+    val durationMin: Int = 0,
+    val transfers: Int = 0,
+    val summaryLines: List<String> = emptyList(),
+    val firstBoardTime: String = "",
+    val firstStopName: String = "",
+    val lastStopName: String = "",
+    val legs: List<TransitLeg> = emptyList()
+)
+
+@Serializable
+data class TransitConnectionsResponse(
+    val connections: List<TransitConnection> = emptyList(),
+    val idosUrl: String = "",
+    val requestedTime: String = "",
+    val arriveBy: Boolean = false
 )
 
 @Serializable

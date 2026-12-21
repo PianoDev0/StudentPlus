@@ -60,6 +60,12 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.KeyboardType
+import cz.jonas.bakaplus.ui.components.SubjectIconBadge
 import cz.jonas.bakaplus.data.model.CertificateTerm
 import cz.jonas.bakaplus.ui.components.CardListSkeleton
 import cz.jonas.bakaplus.ui.components.FastCard
@@ -94,7 +100,7 @@ internal fun markGradeColor(
     isPoints: Boolean,
     sem: StudentSemanticColors,
     colored: Boolean = true,
-    neutral: Color = Color.Gray
+    neutral: Color = if (sem.isDark) Color.White else Color(0xFF0F172A)
 ): Color {
     if (!colored) return neutral
     if (isPoints) return sem.accentBlue
@@ -248,7 +254,7 @@ fun MarksPage(
                                     entry.raw.isPoints,
                                     sem,
                                     colored = uiState.colorMarks,
-                                    neutral = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    neutral = if (sem.isDark) Color.White else MiuixTheme.colorScheme.onSurface
                                 )
                                 FastCard(
                                     modifier = Modifier.fillMaxWidth(),
@@ -264,7 +270,11 @@ fun MarksPage(
                                         Box(
                                             modifier = Modifier
                                                 .size(44.dp)
-                                                .background(gColor.copy(alpha = 0.14f), RoundedCornerShape(10.dp)),
+                                                .background(
+                                                    if (!uiState.colorMarks && sem.isDark) Color.White.copy(alpha = 0.08f)
+                                                    else gColor.copy(alpha = 0.14f),
+                                                    RoundedCornerShape(10.dp)
+                                                ),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
@@ -377,7 +387,8 @@ private fun SubjectMarksCard(
 
     var excludeMode by remember { mutableStateOf(false) }
     var simGrade by remember { mutableDoubleStateOf(1.0) }
-    var simWeight by remember(defaultSimWeight) { mutableIntStateOf(defaultSimWeight.coerceIn(1, 100)) }
+    var simWeightText by remember(defaultSimWeight) { mutableStateOf(defaultSimWeight.coerceIn(1, 100).toString()) }
+    val simWeight = simWeightText.toIntOrNull()?.coerceIn(1, 100) ?: defaultSimWeight.coerceIn(1, 100)
 
     val simOptions = remember {
         listOf(
@@ -402,11 +413,12 @@ private fun SubjectMarksCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(11.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                SubjectIconBadge(subjectName = subject.subjectName, size = 38.dp)
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(subject.subjectName, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text(subject.subjectName, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         text = "${realEntries.size} známek",
                         fontSize = 12.sp,
@@ -598,43 +610,34 @@ private fun SubjectMarksCard(
                                     Row(
                                         modifier = Modifier
                                             .height(38.dp)
-                                            .clip(RoundedCornerShape(9.dp))
-                                            .background(MiuixTheme.colorScheme.surfaceContainer)
-                                            .border(1.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.15f), RoundedCornerShape(9.dp)),
-                                        verticalAlignment = Alignment.CenterVertically
+                                            .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(9.dp))
+                                            .border(1.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.18f), RoundedCornerShape(9.dp))
+                                            .padding(horizontal = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(34.dp, 38.dp)
-                                                .clickable(enabled = simWeight > 1) { simWeight = (simWeight - 1).coerceAtLeast(1) },
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Remove,
-                                                contentDescription = "Menší váha",
-                                                tint = MiuixTheme.colorScheme.onSurface.copy(alpha = if (simWeight > 1) 1f else 0.3f),
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
                                         Text(
-                                            text = "Váha $simWeight",
+                                            text = "Váha",
                                             fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 4.dp)
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                                         )
-                                        Box(
-                                            modifier = Modifier
-                                                .size(34.dp, 38.dp)
-                                                .clickable(enabled = simWeight < 10) { simWeight = (simWeight + 1).coerceAtMost(10) },
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Add,
-                                                contentDescription = "Větší váha",
-                                                tint = MiuixTheme.colorScheme.onSurface.copy(alpha = if (simWeight < 10) 1f else 0.3f),
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
+                                        BasicTextField(
+                                            value = simWeightText,
+                                            onValueChange = { raw ->
+                                                val digits = raw.filter { it.isDigit() }.take(3)
+                                                simWeightText = digits
+                                            },
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            textStyle = TextStyle(
+                                                color = MiuixTheme.colorScheme.onSurface,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            cursorBrush = SolidColor(sem.accentBlue),
+                                            modifier = Modifier.width(42.dp)
+                                        )
                                     }
 
                                     Button(
@@ -702,7 +705,7 @@ private fun SubjectMarksCard(
                             entry.raw.isPoints,
                             sem,
                             colored = colorMarks,
-                            neutral = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            neutral = if (sem.isDark) Color.White else MiuixTheme.colorScheme.onSurface
                         )
                         Row(
                             modifier = Modifier
@@ -948,6 +951,7 @@ internal fun MarkDetailBottomSheet(
 
     OverlayBottomSheet(
         show = data != null,
+        backgroundColor = sem.sheetBackground,
         onDismissRequest = onDismiss,
         onDismissFinished = { if (data == null) cached = null }
     ) {
@@ -1089,6 +1093,7 @@ internal fun CertificateDetailBottomSheet(
 
     OverlayBottomSheet(
         show = cert != null,
+        backgroundColor = sem.sheetBackground,
         onDismissRequest = onDismiss,
         onDismissFinished = { if (cert == null) cached = null }
     ) {

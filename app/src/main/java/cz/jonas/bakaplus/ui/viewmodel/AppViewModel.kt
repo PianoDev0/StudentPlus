@@ -10,18 +10,21 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import cz.jonas.bakaplus.BuildConfig
 import cz.jonas.bakaplus.data.model.AbsenceData
+import cz.jonas.bakaplus.data.model.AbsenceDetailsResponse
 import cz.jonas.bakaplus.data.model.CentralUser
 import cz.jonas.bakaplus.data.model.CertificateTerm
 import cz.jonas.bakaplus.data.model.DashboardDataResponse
 import cz.jonas.bakaplus.data.model.HistorySubjectGroup
 import cz.jonas.bakaplus.data.model.HomeworkItem
 import cz.jonas.bakaplus.data.model.KomensMessage
+import cz.jonas.bakaplus.data.model.KomensMessageTypeRaw
 import cz.jonas.bakaplus.data.model.LatestReleaseInfo
 import cz.jonas.bakaplus.data.model.LinkChoice
 import cz.jonas.bakaplus.data.model.LinkedSchoolAccount
 import cz.jonas.bakaplus.data.model.MarkItem
 import cz.jonas.bakaplus.data.model.MarkSubject
 import cz.jonas.bakaplus.data.model.PedagogicalMeasure
+import cz.jonas.bakaplus.data.model.SavedCentralAccount
 import cz.jonas.bakaplus.data.model.SchoolInfo
 import cz.jonas.bakaplus.data.model.SessionPayload
 import cz.jonas.bakaplus.data.model.StravaCanteen
@@ -29,8 +32,15 @@ import cz.jonas.bakaplus.data.model.StravaMealItem
 import cz.jonas.bakaplus.data.model.StravaParsedData
 import cz.jonas.bakaplus.data.model.StravaSummary
 import cz.jonas.bakaplus.data.model.TimetableDay
+import cz.jonas.bakaplus.data.model.TransitConfig
+import cz.jonas.bakaplus.data.model.TransitConnection
+import cz.jonas.bakaplus.data.model.TransitStop
 import cz.jonas.bakaplus.data.network.ApiException
 import cz.jonas.bakaplus.data.network.BffApiClient
+import cz.jonas.bakaplus.data.qero.QeroManager
+import cz.jonas.bakaplus.data.qero.QeroUiState
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
 import cz.jonas.bakaplus.data.repository.AppThemeMode
 import cz.jonas.bakaplus.data.repository.DashboardWidgetsPrefs
 import cz.jonas.bakaplus.data.repository.MainTab
@@ -115,6 +125,19 @@ data class UiMarkSubject(
     val entries: List<UiMarkEntry>
 )
 
+enum class MenuSection(val title: String) {
+    MAIN("Menu"),
+    KOMENS("Komens"),
+    HISTORY("Učivo"),
+    ABSENCE("Absence"),
+    MEASURES("Opatření"),
+    OMLUVENKY("Omluvenky"),
+    STRAVA("Jídelna"),
+    TRANSIT("Spoje"),
+    SETTINGS("Nastavení"),
+    CHAT("Chat")
+}
+
 @Immutable
 data class AppUiState(
     val isBootstrapped: Boolean = false,
@@ -127,6 +150,13 @@ data class AppUiState(
     val studentDisplayName: String = "",
     val schools: List<SchoolInfo> = emptyList(),
     val pendingLinkChoices: List<LinkChoice> = emptyList(),
+
+    val activeMenuSection: MenuSection = MenuSection.MAIN,
+    val savedCentralAccounts: List<SavedCentralAccount> = emptyList(),
+    val primaryCentralUserId: String = "",
+    val autoLoginEnabled: Boolean = true,
+    val showAccountSwitcher: Boolean = false,
+    val isAddingAccount: Boolean = false,
 
     val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,
@@ -148,9 +178,15 @@ data class AppUiState(
     val sentMessages: List<UiKomensMessage> = emptyList(),
     val noticeboardMessages: List<UiKomensMessage> = emptyList(),
     val unreadMessagesCount: Int = 0,
+    val isNoticeboardLoading: Boolean = false,
+    val noticeboardError: String? = null,
+    val komensMessageTypes: List<KomensMessageTypeRaw> = emptyList(),
+    val komensSending: Boolean = false,
+    val canExcuse: Boolean = false,
 
     val certificates: List<CertificateTerm> = emptyList(),
     val absence: AbsenceData? = null,
+    val isAbsenceDetailsLoading: Boolean = false,
     val measures: List<PedagogicalMeasure> = emptyList(),
     val stravaCanteens: List<StravaCanteen> = emptyList(),
     val stravaSummary: StravaSummary = StravaSummary(),
@@ -163,10 +199,18 @@ data class AppUiState(
     val historyLoading: Boolean = false,
     val excuseSubmitting: Boolean = false,
 
-    val themeMode: AppThemeMode = AppThemeMode.AMOLED,
+    val transitConfig: TransitConfig = TransitConfig(),
+    val transitMode: String = "afternoon",
+    val transitConnections: List<TransitConnection> = emptyList(),
+    val transitIdosUrl: String = "",
+    val transitLoading: Boolean = false,
+    val transitError: String? = null,
+
+    val themeMode: AppThemeMode = AppThemeMode.DARK,
     val defaultTab: MainTab = MainTab.TIMETABLE,
     val defaultMarksView: String = "subjects",
-    val colorMarks: Boolean = true,
+    val colorMarks: Boolean = false,
+    val chatPlacement: String = "menu",
     val hapticsEnabled: Boolean = true,
     val enableBlur: Boolean = false,
     val biometricLock: Boolean = false,
@@ -188,11 +232,22 @@ class AppViewModel(
 ) : ViewModel() {
 
     private val settings: SettingsRepository = SettingsRepositoryImpl(studentApp)
+    private val bffApi = BffApiClient(studentApp.httpClient)
     private val repo: StudentRepository = StudentRepositoryImpl(
         context = studentApp,
-        api = BffApiClient(studentApp.httpClient),
+        api = bffApi,
         cache = studentApp.registryCache
     )
+    private val jsonCodec = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }
+
+    val qeroManager = QeroManager(
+        httpClient = studentApp.httpClient,
+        bffApi = bffApi,
+        settings = settings,
+        scope = viewModelScope,
+        onToast = ::notifyToast
+    )
+    val qeroState: StateFlow<QeroUiState> = qeroManager.state
 
     private val dataMutex = Mutex()
     private var refreshJob: Job? = null
@@ -224,18 +279,44 @@ class AppViewModel(
         settings.unregisterListener(prefsListener)
     }
 
+    private fun loadSavedCentralAccounts(): List<SavedCentralAccount> = runCatching {
+        val raw = settings.savedCentralAccountsJson
+        if (raw.isBlank()) emptyList()
+        else jsonCodec.decodeFromString(ListSerializer(SavedCentralAccount.serializer()), raw)
+    }.getOrDefault(emptyList())
+
+    private fun saveSavedCentralAccounts(list: List<SavedCentralAccount>) {
+        runCatching {
+            settings.savedCentralAccountsJson = jsonCodec.encodeToString(ListSerializer(SavedCentralAccount.serializer()), list)
+        }
+        _uiState.update { it.copy(savedCentralAccounts = list) }
+    }
+
+    private fun loadTransitConfig(userId: String): TransitConfig = runCatching {
+        val raw = settings.getTransitConfigJson(userId)
+        if (raw.isBlank()) TransitConfig()
+        else jsonCodec.decodeFromString(TransitConfig.serializer(), raw)
+    }.getOrDefault(TransitConfig())
+
     private fun readInitialSettingsState(): AppUiState {
         val token = settings.sessionToken
         val lock = settings.biometricLock && token.isNotBlank()
+        val savedAccounts = loadSavedCentralAccounts()
+        val userId = settings.activeUserId
         return AppUiState(
             isAuthenticated = token.isNotBlank(),
             isUnlocked = !lock,
             isGuest = settings.isGuestSession,
             activeAccountId = settings.activeAccountId,
+            savedCentralAccounts = savedAccounts,
+            primaryCentralUserId = settings.primaryCentralUserId,
+            autoLoginEnabled = settings.autoLoginEnabled,
+            transitConfig = loadTransitConfig(userId),
             themeMode = settings.themeMode,
             defaultTab = settings.defaultTab,
             defaultMarksView = settings.defaultMarksView,
             colorMarks = settings.colorMarks,
+            chatPlacement = settings.chatPlacement,
             hapticsEnabled = settings.hapticsEnabled,
             enableBlur = settings.enableBlur,
             biometricLock = settings.biometricLock,
@@ -257,6 +338,7 @@ class AppViewModel(
                 defaultTab = settings.defaultTab,
                 defaultMarksView = settings.defaultMarksView,
                 colorMarks = settings.colorMarks,
+                chatPlacement = settings.chatPlacement,
                 hapticsEnabled = settings.hapticsEnabled,
                 enableBlur = settings.enableBlur,
                 biometricLock = settings.biometricLock,
@@ -267,9 +349,71 @@ class AppViewModel(
                 includePointMarks = settings.includePointMarks,
                 defaultSimWeight = settings.defaultSimWeight,
                 widgetsPrefs = settings.widgetsPrefs,
+                primaryCentralUserId = settings.primaryCentralUserId,
+                autoLoginEnabled = settings.autoLoginEnabled,
                 notifConfig = NotificationPrefs.getForActiveAccount(settings.prefs)
             )
         }
+    }
+
+    fun openMenuSection(section: MenuSection) {
+        _uiState.update { it.copy(activeMenuSection = section) }
+        when (section) {
+            MenuSection.KOMENS -> {
+                if (_uiState.value.receivedMessages.isEmpty() && !_uiState.value.isLoading && !_uiState.value.isRefreshing) {
+                    refreshAll(silent = true)
+                }
+                if (_uiState.value.komensMessageTypes.isEmpty()) loadKomensMessageTypes()
+            }
+            MenuSection.ABSENCE -> {
+                if (_uiState.value.absence?.dailyDetails.isNullOrEmpty()) loadAbsenceDetails()
+            }
+            MenuSection.HISTORY -> if (_uiState.value.historySubjects.isEmpty()) loadHistory()
+            MenuSection.STRAVA -> if (_uiState.value.stravaData == null) loadStravaMenu()
+            MenuSection.TRANSIT -> {
+                val cfg = _uiState.value.transitConfig
+                if (cfg.fromStop != null && cfg.toStop != null && _uiState.value.transitConnections.isEmpty()) {
+                    loadTransitConnections()
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    fun closeMenuSection() {
+        _uiState.update { it.copy(activeMenuSection = MenuSection.MAIN) }
+    }
+
+    fun openAccountSwitcher() {
+        _uiState.update { it.copy(showAccountSwitcher = true) }
+    }
+
+    fun closeAccountSwitcher() {
+        _uiState.update { it.copy(showAccountSwitcher = false) }
+    }
+
+    fun startAddAccount() {
+        _uiState.update { it.copy(showAccountSwitcher = false, isAddingAccount = true, authError = null) }
+        preloadSchools()
+    }
+
+    fun cancelAddAccount() {
+        _uiState.update { it.copy(isAddingAccount = false, authError = null) }
+    }
+
+    fun setChatPlacement(placement: String) {
+        val norm = if (placement in setOf("navbar", "menu", "hidden")) placement else "menu"
+        settings.chatPlacement = norm
+        _uiState.update { state ->
+            val nextSection = if (norm != "menu" && state.activeMenuSection == MenuSection.CHAT) MenuSection.MAIN else state.activeMenuSection
+            state.copy(chatPlacement = norm, activeMenuSection = nextSection)
+        }
+        val label = when (norm) {
+            "navbar" -> "V dolní liště"
+            "menu" -> "V menu"
+            else -> "Skrytý"
+        }
+        notifyToast("Umístění chatu: $label")
     }
 
     fun initialMainPage(): Int = savedStateHandle[KEY_SELECTED_PAGE] ?: settings.defaultTab.index
@@ -293,7 +437,24 @@ class AppViewModel(
 
     fun bootstrap() {
         viewModelScope.launch {
-            val token = settings.sessionToken
+            val savedAccounts = loadSavedCentralAccounts()
+            val multiAccount = savedAccounts.size > 1
+            var token = settings.sessionToken
+            val primaryId = settings.primaryCentralUserId
+            val autoLoginAllowed = settings.autoLoginEnabled && (!multiAccount || savedAccounts.any { it.userId == primaryId })
+
+            if (token.isBlank() && autoLoginAllowed && primaryId.isNotBlank()) {
+                val primary = savedAccounts.firstOrNull { it.userId == primaryId && it.token.isNotBlank() }
+                if (primary != null) {
+                    token = primary.token
+                    settings.saveSession(token, primary.userId, "", false)
+                }
+            } else if (multiAccount && !autoLoginAllowed && token.isNotBlank()) {
+                // Keep saved accounts but respect auto-login disabled with multiple accounts
+                settings.clearSession()
+                token = ""
+            }
+
             if (token.isBlank()) {
                 _uiState.update { it.copy(isBootstrapped = true, isAuthenticated = false) }
                 preloadSchools()
@@ -308,6 +469,8 @@ class AppViewModel(
                     val accId = resolveAccountId(session, settings.activeAccountId)
                     repo.cacheSession(session)
                     applySessionPayload(session, accId, persistToken = false)
+                    upsertSavedCentralAccount(token, session)
+                    qeroManager.syncStudentContext(session.user?.id, token, session.isGuest)
                     if (accId.isNotBlank()) {
                         refreshAll(silent = false)
                         registerPushIfPossible(token, accId)
@@ -323,6 +486,7 @@ class AppViewModel(
                         val resolvedAccId = resolveAccountId(cachedSession, settings.activeAccountId)
                         if (cachedSession != null) {
                             applySessionPayload(cachedSession, resolvedAccId, persistToken = false)
+                            qeroManager.syncStudentContext(cachedSession.user?.id, token, cachedSession.isGuest)
                         }
                         val cachedDash = repo.getCachedDashboard(resolvedAccId)
                         val cachedTt = repo.getCachedTimetable(resolvedAccId, currentWeekDateIso(0))
@@ -397,19 +561,156 @@ class AppViewModel(
         }
     }
 
+    private fun upsertSavedCentralAccount(token: String, payload: SessionPayload) {
+        if (payload.isGuest || token.isBlank()) return
+        val u = payload.user ?: return
+        if (u.id.isBlank()) return
+        val primarySchool = payload.linkedAccounts.firstOrNull { it.id == u.primaryAccountId }
+            ?: payload.linkedAccounts.firstOrNull()
+        val current = loadSavedCentralAccounts().toMutableList()
+        val existingIdx = current.indexOfFirst { it.userId == u.id }
+        val prevNotif = if (existingIdx != -1) current[existingIdx].notificationsEnabled else true
+        val item = SavedCentralAccount(
+            userId = u.id,
+            username = u.username.orEmpty(),
+            email = u.email.orEmpty(),
+            displayName = u.displayName?.ifBlank { u.username.orEmpty() }.orEmpty().ifBlank { u.username.orEmpty() },
+            token = token,
+            linkedSchoolName = primarySchool?.name?.ifBlank { primarySchool.username }.orEmpty(),
+            linkedSchoolProvider = primarySchool?.provider.orEmpty(),
+            notificationsEnabled = prevNotif
+        )
+        if (existingIdx != -1) current[existingIdx] = item else current.add(item)
+        saveSavedCentralAccounts(current)
+    }
+
+    fun switchCentralAccount(userId: String) {
+        val target = loadSavedCentralAccounts().firstOrNull { it.userId == userId } ?: return
+        if (target.token.isBlank()) {
+            notifyToast("Token účtu chybí, přihlas se znovu", true)
+            return
+        }
+        if (userId == _uiState.value.centralUser?.id) {
+            closeAccountSwitcher()
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    showAccountSwitcher = false,
+                    isLoading = true,
+                    activeMenuSection = MenuSection.MAIN,
+                    weekOffset = 0,
+                    isPermanentTimetable = false,
+                    stravaData = null,
+                    stravaChanges = emptyMap(),
+                    historySubjects = emptyList(),
+                    noticeboardMessages = emptyList(),
+                    transitConnections = emptyList(),
+                    transitError = null
+                )
+            }
+            settings.saveSession(target.token, target.userId, "", false)
+            rawDashboard = null
+            excludedMarkKeys.clear()
+            simulatedMarks.clear()
+            _uiState.update { it.copy(transitConfig = loadTransitConfig(target.userId)) }
+            publishComputedData(null, emptyList())
+            repo.getSessionMe(target.token)
+                .onSuccess { session ->
+                    val accId = resolveAccountId(session, "")
+                    settings.activeAccountId = accId
+                    repo.cacheSession(session)
+                    applySessionPayload(session, accId, persistToken = true)
+                    upsertSavedCentralAccount(target.token, session)
+                    qeroManager.syncStudentContext(session.user?.id, target.token, false)
+                    if (accId.isNotBlank()) {
+                        refreshAll(silent = false)
+                        registerPushIfPossible(target.token, accId)
+                    } else {
+                        _uiState.update { it.copy(isLoading = false) }
+                    }
+                    notifyToast("Přepnuto na ${target.displayName.ifBlank { target.username }}")
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(isLoading = false) }
+                    notifyToast(err.message ?: "Přepnutí účtu selhalo", true)
+                }
+        }
+    }
+
+    fun togglePrimaryCentralAccount(userId: String) {
+        val next = if (settings.primaryCentralUserId == userId) "" else userId
+        settings.primaryCentralUserId = next
+        val multi = loadSavedCentralAccounts().size > 1
+        if (multi && next.isBlank() && settings.autoLoginEnabled) {
+            settings.autoLoginEnabled = false
+        }
+        syncSettingsIntoState()
+        notifyToast(if (next.isNotBlank()) "Primární účet nastaven" else "Primární účet zrušen")
+    }
+
+    fun toggleCentralAccountNotifications(userId: String) {
+        val updated = loadSavedCentralAccounts().map { acc ->
+            if (acc.userId == userId) acc.copy(notificationsEnabled = !acc.notificationsEnabled) else acc
+        }
+        saveSavedCentralAccounts(updated)
+        val item = updated.firstOrNull { it.userId == userId }
+        if (item != null) {
+            notifyToast(if (item.notificationsEnabled) "Notifikace pro účet zapnuty" else "Notifikace pro účet vypnuty")
+        }
+    }
+
+    fun removeSavedCentralAccount(userId: String) {
+        if (userId == _uiState.value.centralUser?.id) {
+            notifyToast("Aktivní účet nelze odebrat – nejdřív se přepni nebo odhlas", true)
+            return
+        }
+        val remaining = loadSavedCentralAccounts().filterNot { it.userId == userId }
+        saveSavedCentralAccounts(remaining)
+        if (settings.primaryCentralUserId == userId) {
+            settings.primaryCentralUserId = ""
+        }
+        if (remaining.size > 1 && settings.primaryCentralUserId.isBlank() && settings.autoLoginEnabled) {
+            settings.autoLoginEnabled = false
+        }
+        syncSettingsIntoState()
+        notifyToast("Účet odebrán ze zařízení")
+    }
+
+    fun setAutoLoginEnabled(enabled: Boolean) {
+        val saved = loadSavedCentralAccounts()
+        val hasPrimary = settings.primaryCentralUserId.isNotBlank() && saved.any { it.userId == settings.primaryCentralUserId }
+        if (enabled && saved.size > 1 && !hasPrimary) {
+            notifyToast("Pro automatické přihlášení je třeba zvolit primární účet", true)
+            return
+        }
+        settings.autoLoginEnabled = enabled
+        syncSettingsIntoState()
+        notifyToast(if (enabled) "Automatické přihlášení zapnuto" else "Automatické přihlášení vypnuto")
+    }
+
     private suspend fun onAuthSucceeded(res: SessionPayload, isGuest: Boolean) {
         val token = res.sessionToken ?: settings.sessionToken
         val accId = resolveAccountId(res, "")
         settings.saveSession(token, res.user?.id.orEmpty(), accId, isGuest)
         repo.cacheSession(res)
         applySessionPayload(res, accId, persistToken = false)
+        if (!isGuest) {
+            upsertSavedCentralAccount(token, res)
+        }
+        qeroManager.syncStudentContext(res.user?.id, token, isGuest)
         _uiState.update {
             it.copy(
                 authLoading = false,
                 authError = null,
                 isAuthenticated = true,
                 isUnlocked = true,
-                isGuest = isGuest
+                isGuest = isGuest,
+                isAddingAccount = false,
+                showAccountSwitcher = false,
+                activeMenuSection = MenuSection.MAIN,
+                transitConfig = loadTransitConfig(res.user?.id.orEmpty())
             )
         }
         if (accId.isNotBlank()) {
@@ -721,14 +1022,183 @@ class AppViewModel(
         }
     }
 
-    fun loadNoticeboard() {
+    fun loadNoticeboard(force: Boolean = false) {
+        val token = settings.sessionToken
+        val accountId = _uiState.value.activeAccountId
+        if (token.isBlank() || accountId.isBlank()) return
+        if (!force && _uiState.value.noticeboardMessages.isNotEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isNoticeboardLoading = true, noticeboardError = null) }
+            repo.fetchNoticeboard(token, accountId)
+                .onSuccess { list ->
+                    val uiList = withContext(Dispatchers.Default) { list.map(::toUiKomens) }
+                    _uiState.update { it.copy(noticeboardMessages = uiList, isNoticeboardLoading = false, noticeboardError = null) }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isNoticeboardLoading = false,
+                            noticeboardError = err.message ?: "Nástěnku se nepodařilo načíst."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun loadKomensMessageTypes() {
         val token = settings.sessionToken
         val accountId = _uiState.value.activeAccountId
         if (token.isBlank() || accountId.isBlank()) return
         viewModelScope.launch {
-            repo.fetchNoticeboard(token, accountId).onSuccess { list ->
-                val uiList = withContext(Dispatchers.Default) { list.map(::toUiKomens) }
-                _uiState.update { it.copy(noticeboardMessages = uiList) }
+            repo.fetchKomensMessageTypes(token, accountId).onSuccess { types ->
+                if (types.isNotEmpty()) {
+                    _uiState.update { it.copy(komensMessageTypes = types) }
+                }
+            }
+        }
+    }
+
+    fun sendKomensMessage(
+        messageType: String,
+        title: String,
+        text: String,
+        recipientType: String,
+        recipients: List<String>,
+        onSuccess: () -> Unit = {}
+    ) {
+        val token = settings.sessionToken
+        val accountId = _uiState.value.activeAccountId
+        if (token.isBlank() || accountId.isBlank()) return
+        if (recipients.isEmpty() || text.isBlank()) {
+            notifyToast("Vyber příjemce a napiš text zprávy.", true)
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(komensSending = true) }
+            repo.sendKomensMessage(token, accountId, messageType, title.trim(), text.trim(), recipientType, recipients)
+                .onSuccess {
+                    _uiState.update { it.copy(komensSending = false) }
+                    notifyToast("Zpráva odeslána")
+                    onSuccess()
+                    refreshAll(silent = true)
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(komensSending = false) }
+                    notifyToast(err.message ?: "Odeslání zprávy selhalo", true)
+                }
+        }
+    }
+
+    fun loadAbsenceDetails() {
+        val token = settings.sessionToken
+        val accountId = _uiState.value.activeAccountId
+        if (token.isBlank() || accountId.isBlank()) return
+        if (_uiState.value.isAbsenceDetailsLoading) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAbsenceDetailsLoading = true) }
+            repo.fetchAbsenceDetails(token, accountId)
+                .onSuccess { details ->
+                    _uiState.update { state ->
+                        val baseAbs = state.absence ?: AbsenceData()
+                        state.copy(
+                            isAbsenceDetailsLoading = false,
+                            absence = baseAbs.copy(
+                                dailyDetails = details.dailyDetails.ifEmpty { baseAbs.dailyDetails },
+                                unresolvedHours = details.unresolvedHours.ifEmpty { baseAbs.unresolvedHours },
+                                absences = details.absences.ifEmpty { baseAbs.absences },
+                                absencesPerSubject = details.absencesPerSubject.ifEmpty { baseAbs.absencesPerSubject }
+                            )
+                        )
+                    }
+                }
+                .onFailure {
+                    _uiState.update { it.copy(isAbsenceDetailsLoading = false) }
+                }
+        }
+    }
+
+    fun updateTransitConfig(transform: (TransitConfig) -> TransitConfig) {
+        val next = transform(_uiState.value.transitConfig)
+        val userId = _uiState.value.centralUser?.id ?: settings.activeUserId
+        runCatching {
+            settings.setTransitConfigJson(userId, jsonCodec.encodeToString(TransitConfig.serializer(), next))
+        }
+        _uiState.update { it.copy(transitConfig = next) }
+        if (next.enabled && next.fromStop != null && next.toStop != null) {
+            loadTransitConnections()
+        }
+    }
+
+    fun toggleTransitMode(mode: String) {
+        val norm = if (mode == "morning") "morning" else "afternoon"
+        if (_uiState.value.transitMode == norm) return
+        _uiState.update { it.copy(transitMode = norm, transitConnections = emptyList()) }
+        loadTransitConnections()
+    }
+
+    suspend fun searchTransitStops(query: String): List<TransitStop> {
+        if (query.trim().length < 2) return emptyList()
+        return repo.searchTransitStops(settings.sessionToken.takeIf { it.isNotBlank() }, query).getOrDefault(emptyList())
+    }
+
+    fun loadTransitConnections(
+        timeIso: String? = null,
+        arriveBy: Boolean = false,
+        numItineraries: Int? = null,
+        append: Boolean = false,
+        prepend: Boolean = false
+    ) {
+        val cfg = _uiState.value.transitConfig
+        val isMorning = _uiState.value.transitMode == "morning"
+        val from = if (isMorning) cfg.toStop else cfg.fromStop
+        val to = if (isMorning) cfg.fromStop else cfg.toStop
+        if (from == null || to == null || from.id.isBlank() || to.id.isBlank()) {
+            _uiState.update { it.copy(transitConnections = emptyList(), transitError = null, transitLoading = false) }
+            return
+        }
+        val effectiveTime = timeIso ?: java.time.Instant.now().toString()
+        val limit = (numItineraries ?: cfg.maxResults).coerceIn(2, 12)
+        viewModelScope.launch {
+            _uiState.update { it.copy(transitLoading = true, transitError = null) }
+            repo.fetchTransitConnections(
+                token = settings.sessionToken.takeIf { it.isNotBlank() },
+                fromId = from.id,
+                toId = to.id,
+                fromName = from.name,
+                toName = to.name,
+                timeIso = effectiveTime,
+                arriveBy = arriveBy,
+                numItineraries = limit,
+                maxTransfers = cfg.maxTransfers,
+                transportModes = cfg.transportModes
+            ).onSuccess { res ->
+                _uiState.update { state ->
+                    val merged = when {
+                        prepend || append -> {
+                            val map = LinkedHashMap<String, TransitConnection>()
+                            val src = if (prepend) res.connections + state.transitConnections else state.transitConnections + res.connections
+                            src.forEach { c ->
+                                val key = "${c.firstBoardTime.ifBlank { c.startTime }}|${c.endTime}|${c.summaryLines.joinToString(",")}"
+                                map[key] = c
+                            }
+                            map.values.sortedBy { it.firstBoardTime.ifBlank { it.startTime } }
+                        }
+                        else -> res.connections
+                    }
+                    state.copy(
+                        transitConnections = merged,
+                        transitIdosUrl = res.idosUrl,
+                        transitLoading = false,
+                        transitError = null
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        transitLoading = false,
+                        transitError = err.message ?: "Nepodařilo se načíst spoje."
+                    )
+                }
             }
         }
     }
@@ -932,7 +1402,7 @@ class AppViewModel(
         val w = settings.widgetsPrefs
         return JSONObject().apply {
             put("lightMode", settings.themeMode == AppThemeMode.LIGHT)
-            put("amoledMode", settings.themeMode == AppThemeMode.AMOLED)
+            put("amoledMode", settings.themeMode == AppThemeMode.DARK)
             put("nativeThemeMode", settings.themeMode.value)
             put("defaultTab", settings.defaultTab.id)
             put("colorMarks", settings.colorMarks)
@@ -950,6 +1420,7 @@ class AppViewModel(
                     put("homeworks", w.showHomeworks)
                     put("permanentTimetableBtn", w.showPermanentBtn)
                     put("downloadTimetableBtn", w.showDownloadBtn)
+                    put("transit", w.showTransit)
                 }
             )
         }.toString()
@@ -962,13 +1433,8 @@ class AppViewModel(
             settings.themeMode = AppThemeMode.fromValue(nativeThemeVal)
         } else {
             val light = obj["lightMode"]?.jsonPrimitive?.booleanOrNull
-            val amoled = obj["amoledMode"]?.jsonPrimitive?.booleanOrNull
-            if (light != null || amoled != null) {
-                settings.themeMode = when {
-                    light == true -> AppThemeMode.LIGHT
-                    amoled == false -> AppThemeMode.DARK
-                    else -> AppThemeMode.AMOLED
-                }
+            if (light != null) {
+                settings.themeMode = if (light) AppThemeMode.LIGHT else AppThemeMode.DARK
             }
         }
         obj["defaultTab"]?.jsonPrimitive?.content?.let {
@@ -991,7 +1457,8 @@ class AppViewModel(
                     showAverage = dw["average"]?.jsonPrimitive?.booleanOrNull ?: cur.showAverage,
                     showHomeworks = dw["homeworks"]?.jsonPrimitive?.booleanOrNull ?: cur.showHomeworks,
                     showPermanentBtn = dw["permanentTimetableBtn"]?.jsonPrimitive?.booleanOrNull ?: cur.showPermanentBtn,
-                    showDownloadBtn = dw["downloadTimetableBtn"]?.jsonPrimitive?.booleanOrNull ?: cur.showDownloadBtn
+                    showDownloadBtn = dw["downloadTimetableBtn"]?.jsonPrimitive?.booleanOrNull ?: cur.showDownloadBtn,
+                    showTransit = dw["transit"]?.jsonPrimitive?.booleanOrNull ?: cur.showTransit
                 )
             }
         }
@@ -1233,15 +1700,11 @@ class AppViewModel(
             if (s.has("nativeThemeMode")) {
                 settings.themeMode = AppThemeMode.fromValue(s.optInt("nativeThemeMode"))
             } else if (s.has("lightMode") || s.has("amoledMode")) {
-                settings.themeMode = when {
-                    s.optBoolean("lightMode", false) -> AppThemeMode.LIGHT
-                    !s.optBoolean("amoledMode", true) -> AppThemeMode.DARK
-                    else -> AppThemeMode.AMOLED
-                }
+                settings.themeMode = if (s.optBoolean("lightMode", false)) AppThemeMode.LIGHT else AppThemeMode.DARK
             }
             if (s.has("defaultTab")) settings.defaultTab = MainTab.fromId(s.optString("defaultTab"))
             if (s.has("defaultMarksView")) settings.defaultMarksView = s.optString("defaultMarksView")
-            if (s.has("colorMarks")) settings.colorMarks = s.optBoolean("colorMarks", true)
+            if (s.has("colorMarks")) settings.colorMarks = s.optBoolean("colorMarks", false)
             if (s.has("hapticsEnabled")) settings.hapticsEnabled = s.optBoolean("hapticsEnabled", true)
             if (s.has("enableBlur")) settings.enableBlur = s.optBoolean("enableBlur", false)
             if (s.has("biometricLock")) settings.biometricLock = s.optBoolean("biometricLock", false)
@@ -1332,6 +1795,7 @@ class AppViewModel(
                 repo.logout(token, fcm)
             }
             withContext(Dispatchers.IO) { repo.clearAllCache() }
+            qeroManager.clearAllOnStudentLogout()
             settings.clearSession()
             rawDashboard = null
             excludedMarkKeys.clear()
@@ -1342,6 +1806,7 @@ class AppViewModel(
     }
 
     private fun handleExpiredSession() {
+        qeroManager.clearAllOnStudentLogout()
         settings.clearSession()
         rawDashboard = null
         _uiState.update {
@@ -1422,6 +1887,14 @@ class AppViewModel(
             val received = (dash?.messages ?: emptyList()).map(::toUiKomens)
             val sent = (dash?.sentMessages ?: emptyList()).map(::toUiKomens)
             val unreadCount = received.count { it.raw.unread || (it.raw.canConfirm && !it.raw.confirmed) }
+            val resolvedCanExcuse = dash?.canExcuse ?: (
+                (dash?.messageTypes ?: emptyList()).any { mt ->
+                    val ab = mt.abbrev.uppercase()
+                    val nm = mt.name.lowercase()
+                    val id = mt.id.uppercase()
+                    ab.contains("OMLUV") || id.contains("OMLUV") || nm.contains("omluv")
+                } || dash?.user?.userType.equals("parents", ignoreCase = true)
+            )
 
             ComputedSnapshot(
                 subjects = marks,
@@ -1432,7 +1905,9 @@ class AppViewModel(
                 received = received,
                 sent = sent,
                 unreadCount = unreadCount,
-                displayName = dash?.user?.displayName?.takeIf { it.isNotBlank() }
+                displayName = dash?.user?.displayName?.takeIf { it.isNotBlank() },
+                canExcuse = resolvedCanExcuse,
+                messageTypes = dash?.messageTypes ?: emptyList()
             )
         }
 
@@ -1447,6 +1922,8 @@ class AppViewModel(
                 receivedMessages = computed.received,
                 sentMessages = computed.sent,
                 unreadMessagesCount = computed.unreadCount,
+                canExcuse = computed.canExcuse,
+                komensMessageTypes = computed.messageTypes.ifEmpty { state.komensMessageTypes },
                 certificates = dash?.certificates ?: state.certificates,
                 absence = dash?.absence ?: state.absence,
                 measures = dash?.measures ?: state.measures,
@@ -1611,7 +2088,9 @@ class AppViewModel(
         val received: List<UiKomensMessage>,
         val sent: List<UiKomensMessage>,
         val unreadCount: Int,
-        val displayName: String?
+        val displayName: String?,
+        val canExcuse: Boolean,
+        val messageTypes: List<KomensMessageTypeRaw>
     )
 
     companion object {

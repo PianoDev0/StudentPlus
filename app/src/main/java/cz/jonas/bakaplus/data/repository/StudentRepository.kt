@@ -1,9 +1,11 @@
 package cz.jonas.bakaplus.data.repository
 
+import cz.jonas.bakaplus.data.model.AbsenceDetailsResponse
 import cz.jonas.bakaplus.data.model.CentralProfileResponse
 import cz.jonas.bakaplus.data.model.DashboardDataResponse
 import cz.jonas.bakaplus.data.model.HistorySubjectGroup
 import cz.jonas.bakaplus.data.model.KomensMessage
+import cz.jonas.bakaplus.data.model.KomensMessageTypeRaw
 import cz.jonas.bakaplus.data.model.LatestReleaseInfo
 import cz.jonas.bakaplus.data.model.LinkAccountResponse
 import cz.jonas.bakaplus.data.model.SchoolInfo
@@ -12,6 +14,8 @@ import cz.jonas.bakaplus.data.model.StravaCanteen
 import cz.jonas.bakaplus.data.model.StravaParsedData
 import cz.jonas.bakaplus.data.model.StravaSummary
 import cz.jonas.bakaplus.data.model.TimetableDay
+import cz.jonas.bakaplus.data.model.TransitConnectionsResponse
+import cz.jonas.bakaplus.data.model.TransitStop
 
 interface StudentRepository {
     suspend fun getSchools(): Result<List<SchoolInfo>>
@@ -68,6 +72,30 @@ interface StudentRepository {
     suspend fun markMessageRead(token: String, accountId: String, messageId: String): Result<Unit>
     suspend fun confirmMessage(token: String, accountId: String, messageId: String): Result<Unit>
     suspend fun fetchNoticeboard(token: String, accountId: String): Result<List<KomensMessage>>
+    suspend fun fetchKomensMessageTypes(token: String, accountId: String): Result<List<KomensMessageTypeRaw>>
+    suspend fun sendKomensMessage(
+        token: String,
+        accountId: String,
+        messageType: String,
+        title: String,
+        text: String,
+        recipientType: String,
+        recipients: List<String>
+    ): Result<Unit>
+    suspend fun fetchAbsenceDetails(token: String, accountId: String): Result<AbsenceDetailsResponse>
+    suspend fun searchTransitStops(token: String?, query: String): Result<List<TransitStop>>
+    suspend fun fetchTransitConnections(
+        token: String?,
+        fromId: String,
+        toId: String,
+        fromName: String,
+        toName: String,
+        timeIso: String,
+        arriveBy: Boolean,
+        numItineraries: Int = 4,
+        maxTransfers: Int = -1,
+        transportModes: String = "all"
+    ): Result<TransitConnectionsResponse>
 
     suspend fun fetchStravaCanteens(): Result<List<StravaCanteen>>
     suspend fun getStravaStatus(token: String): Result<StravaSummary>
