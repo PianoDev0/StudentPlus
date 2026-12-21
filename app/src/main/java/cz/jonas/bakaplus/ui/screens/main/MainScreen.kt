@@ -17,6 +17,7 @@ import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.TargetedFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -58,11 +59,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -80,6 +83,7 @@ import cz.jonas.bakaplus.system.LocalHaptic
 import cz.jonas.bakaplus.ui.components.LocalWindowLayout
 import cz.jonas.bakaplus.ui.navigation.EnforcePagerSnap
 import cz.jonas.bakaplus.ui.navigation.LocalMainPagerState
+import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
 import cz.jonas.bakaplus.ui.navigation.rememberMainPagerState
 import cz.jonas.bakaplus.ui.navigation.rememberStagedBeyondPageCount
 import cz.jonas.bakaplus.ui.navigation.trackActiveTouches
@@ -187,6 +191,7 @@ fun MainScreen(
         }
         EnforcePagerSnap(pagerState = pagerState, isPointerDown = { activeTouchCount > 0 })
 
+        val currentMenuSection by rememberUpdatedState(uiState.activeMenuSection)
         LaunchedEffect(pagerState, menuIdx) {
             snapshotFlow { pagerState.settledPage }
                 .distinctUntilChanged()
@@ -205,7 +210,7 @@ fun MainScreen(
                     // Při odchodu z Menu se podsekce resetuje, takže návrat na Menu neotevře starý tab
                     if (page == menuIdx) {
                         programmaticMenuTarget = false
-                    } else if (!programmaticMenuTarget && uiState.activeMenuSection != MenuSection.MAIN) {
+                    } else if (!programmaticMenuTarget && currentMenuSection != MenuSection.MAIN) {
                         viewModel.closeMenuSection()
                     }
                 }
@@ -228,12 +233,7 @@ fun MainScreen(
         }
 
         val defaultViewConfig = LocalViewConfiguration.current
-        val pagerViewConfig = remember(defaultViewConfig) {
-            object : ViewConfiguration by defaultViewConfig {
-                override val touchSlop: Float
-                    get() = defaultViewConfig.touchSlop * 1.35f
-            }
-        }
+        val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 2.0f)
 
         val density = LocalDensity.current
         val baseFling = PagerDefaults.flingBehavior(
@@ -241,7 +241,7 @@ fun MainScreen(
             pagerSnapDistance = PagerSnapDistance.atMost(1),
             snapPositionalThreshold = 0.35f
         )
-        val minDeliberateVelocityPx = remember(density) { with(density) { 420.dp.toPx() } }
+        val minDeliberateVelocityPx = remember(density) { with(density) { 520.dp.toPx() } }
         val deliberateFling = remember(baseFling, pagerState, minDeliberateVelocityPx) {
             object : TargetedFlingBehavior {
                 override suspend fun ScrollScope.performFling(
@@ -249,7 +249,7 @@ fun MainScreen(
                     onRemainingDistanceUpdated: (Float) -> Unit
                 ): Float {
                     val frac = abs(pagerState.currentPageOffsetFraction)
-                    val effectiveVel = if (abs(initialVelocity) < minDeliberateVelocityPx && frac < 0.20f) {
+                    val effectiveVel = if (abs(initialVelocity) < minDeliberateVelocityPx && frac < 0.25f) {
                         0f
                     } else {
                         initialVelocity
@@ -291,8 +291,8 @@ fun MainScreen(
             if (idx != mainPagerState.selectedPage || (tapped == NavSlot.MENU && isInMenuSubview)) {
                 haptic("tick")
             }
-            if (tapped == NavSlot.MENU) {
-                programmaticMenuTarget = false
+            programmaticMenuTarget = false
+            if (tapped == NavSlot.MENU || uiState.activeMenuSection != MenuSection.MAIN) {
                 viewModel.closeMenuSection()
             }
             if (idx != mainPagerState.selectedPage) {
@@ -631,6 +631,7 @@ private fun MainNavigationRail(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
                         .background(if (selected) activeBg else Color.Transparent, RoundedCornerShape(14.dp))
                         .clickable { onSelectPage(idx) }
                         .padding(vertical = 10.dp, horizontal = 4.dp),
@@ -713,17 +714,19 @@ private fun MainTopBar(
             .then(blurModifier)
             .statusBarsPadding()
     ) {
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(56.dp)
                 .padding(horizontal = 10.dp)
         ) {
+            val maxPillWidth = ((maxWidth / 2f) - 40.dp).coerceIn(148.dp, 220.dp)
             // Left: Back button (when inside menu subview) or Account Switcher pill
             Box(modifier = Modifier.align(Alignment.CenterStart)) {
                 if (isInMenuSubview) {
                     Row(
                         modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
                             .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp))
                             .border(
                                 width = 1.dp,
@@ -745,13 +748,16 @@ private fun MainTopBar(
                             text = "Zpět",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = MiuixTheme.colorScheme.onSurface
+                            color = MiuixTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 } else {
                     Row(
                         modifier = Modifier
-                            .widthIn(max = 148.dp)
+                            .widthIn(max = maxPillWidth)
+                            .clip(RoundedCornerShape(12.dp))
                             .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp))
                             .border(
                                 width = 1.dp,
@@ -759,21 +765,21 @@ private fun MainTopBar(
                                 shape = RoundedCornerShape(12.dp)
                             )
                             .clickable(onClick = onOpenAccountSwitcher)
-                            .padding(start = 5.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                            .padding(start = 4.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(22.dp)
-                                .background(sem.accentBlue.copy(alpha = 0.16f), RoundedCornerShape(7.dp)),
+                                .size(20.dp)
+                                .background(sem.accentBlue.copy(alpha = 0.16f), RoundedCornerShape(6.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Person,
                                 contentDescription = null,
                                 tint = sem.accentBlue,
-                                modifier = Modifier.size(13.dp)
+                                modifier = Modifier.size(12.dp)
                             )
                         }
                         Text(
@@ -782,6 +788,7 @@ private fun MainTopBar(
                             fontWeight = FontWeight.Bold,
                             color = MiuixTheme.colorScheme.onSurface,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .weight(1f, fill = false)
@@ -797,7 +804,9 @@ private fun MainTopBar(
                                     text = "HOST",
                                     fontSize = 8.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = sem.accentBlue
+                                    color = sem.accentBlue,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -805,7 +814,7 @@ private fun MainTopBar(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
                             contentDescription = null,
                             tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(13.dp)
                         )
                     }
                 }
@@ -814,10 +823,11 @@ private fun MainTopBar(
             // Center: Geometrically centered page title
             Text(
                 text = title,
-                fontSize = 17.sp,
+                fontSize = 16.5.sp,
                 fontWeight = FontWeight.Black,
                 color = MiuixTheme.colorScheme.onSurface,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
                 modifier = Modifier

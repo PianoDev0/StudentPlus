@@ -106,6 +106,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -121,6 +122,7 @@ import cz.jonas.bakaplus.data.repository.AppThemeMode
 import cz.jonas.bakaplus.data.repository.MainTab
 import cz.jonas.bakaplus.system.DeviceSupport
 import cz.jonas.bakaplus.system.LocalHaptic
+import cz.jonas.bakaplus.system.findFragmentActivity
 import cz.jonas.bakaplus.ui.components.CardListSkeleton
 import cz.jonas.bakaplus.ui.components.FastCard
 import cz.jonas.bakaplus.ui.components.HistorySkeleton
@@ -575,24 +577,38 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
         }
     }
 
-    // Track visible day in the top day-picker bar while scrolling
-    LaunchedEffect(listState, lazyIndexToDatum, datumToPickerIdx) {
+    val density = LocalDensity.current
+    val pickerTileWidthPx = remember(density) { with(density) { 54.dp.toPx() }.toInt() }
+
+    // Track visible day in the top day-picker bar without blocking animations during fast scroll
+    LaunchedEffect(listState, lazyIndexToDatum) {
         if (lazyIndexToDatum.isEmpty()) return@LaunchedEffect
-        snapshotFlow { listState.firstVisibleItemIndex }
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val threshold = info.viewportStartOffset + 96
+            val candidate = info.visibleItemsInfo.firstOrNull { item ->
+                lazyIndexToDatum.containsKey(item.index) && (item.offset + item.size) > threshold
+            } ?: info.visibleItemsInfo.firstOrNull { lazyIndexToDatum.containsKey(it.index) }
+            candidate?.index ?: listState.firstVisibleItemIndex
+        }
             .distinctUntilChanged()
-            .collect { firstIdx ->
+            .collect { targetIdx ->
                 if (programmaticScrollActive) return@collect
-                val datum = lazyIndexToDatum[firstIdx]
-                    ?: lazyIndexToDatum.entries.firstOrNull { it.key >= firstIdx }?.value
+                val datum = lazyIndexToDatum[targetIdx]
+                    ?: lazyIndexToDatum.entries.firstOrNull { it.key >= targetIdx }?.value
                     ?: return@collect
                 if (activeDayDatum != datum) {
                     activeDayDatum = datum
-                    val pIdx = datumToPickerIdx[datum]
-                    if (pIdx != null) {
-                        pickerState.animateScrollToItem((pIdx - 1).coerceAtLeast(0))
-                    }
                 }
             }
+    }
+
+    // Smoothly center the active day tile (cancels any stale animation automatically when activeDayDatum changes)
+    LaunchedEffect(activeDayDatum, datumToPickerIdx) {
+        val pIdx = datumToPickerIdx[activeDayDatum] ?: return@LaunchedEffect
+        val viewportW = pickerState.layoutInfo.viewportSize.width
+        val centerOffsetPx = if (viewportW > 0) ((viewportW - pickerTileWidthPx) / 2).coerceAtLeast(0) else 0
+        pickerState.animateScrollToItem(index = pIdx, scrollOffset = -centerOffsetPx)
     }
 
     val liveKonto = remember(data, uiState.stravaChanges) {
@@ -804,7 +820,6 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
                                                     }
                                                 }
                                             }
-                                            scope.launch { pickerState.animateScrollToItem((idx - 1).coerceAtLeast(0)) }
                                         },
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.Center
@@ -2695,9 +2710,22 @@ fun SettingsScreen(
                         pos = SettingCardPos.BOTTOM,
                         icon = Icons.Rounded.Lock,
                         title = "Zamykání aplikace",
-                        summary = "Vyžadovat biometriku při startu",
+                        summary = "Vyžadovat biometriku při startu i návratu",
                         checked = uiState.biometricLock,
-                        onCheckedChange = viewModel::setBiometricLock
+                        onCheckedChange = { next ->
+                            val activity = context.findFragmentActivity()
+                            if (activity == null) {
+                                viewModel.notifyToast("Biometrické ověření není dostupné", isError = true)
+                            } else {
+                                DeviceSupport.authenticate(
+                                    activity = activity,
+                                    title = if (next) "Zapnout zamykání aplikace" else "Vypnout zamykání aplikace",
+                                    subtitle = "Ověř svou identitu pro změnu nastavení zámku",
+                                    onSuccess = { viewModel.setBiometricLock(next) },
+                                    onError = { msg -> viewModel.notifyToast(msg, isError = true) }
+                                )
+                            }
+                        }
                     )
                 }
             }

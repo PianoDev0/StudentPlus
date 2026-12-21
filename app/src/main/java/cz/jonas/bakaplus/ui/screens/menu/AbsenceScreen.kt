@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -43,7 +44,9 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,6 +60,8 @@ import cz.jonas.bakaplus.ui.components.LocalWindowLayout
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.SubjectIconBadge
+import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
+import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
@@ -166,7 +171,11 @@ fun AbsenceScreen(
     }
 
     val windowLayout = LocalWindowLayout.current
+    val defaultViewConfig = LocalViewConfiguration.current
+    val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 2.0f)
+
     Box(modifier = Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
         HorizontalPager(
             state = pagerState,
             userScrollEnabled = true,
@@ -174,6 +183,7 @@ fun AbsenceScreen(
             beyondViewportPageCount = 1,
             modifier = Modifier.fillMaxSize()
         ) { activeTab ->
+            CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
@@ -265,6 +275,7 @@ fun AbsenceScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .blockPagerHorizontalDrag()
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -338,6 +349,7 @@ fun AbsenceScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .blockPagerHorizontalDrag()
                                             .horizontalScroll(rememberScrollState()),
                                         horizontalArrangement = Arrangement.spacedBy(7.dp)
                                     ) {
@@ -348,6 +360,7 @@ fun AbsenceScreen(
                                             Column(
                                                 modifier = Modifier
                                                     .size(width = 68.dp, height = 70.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
                                                     .background(
                                                         col.copy(alpha = if (isSelected) 0.28f else 0.14f),
                                                         RoundedCornerShape(12.dp)
@@ -537,6 +550,8 @@ fun AbsenceScreen(
                 }
             }
             }
+            }
+        }
         }
 
         SubNavPillBar(

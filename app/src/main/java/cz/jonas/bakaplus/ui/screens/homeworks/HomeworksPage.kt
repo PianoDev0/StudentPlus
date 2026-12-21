@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -55,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -73,6 +75,7 @@ import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.matchesSearch
 import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
+import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
 import cz.jonas.bakaplus.ui.navigation.rememberStagedBeyondPageCount
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
@@ -223,7 +226,11 @@ fun HomeworksPage(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
             )
 
+            val defaultViewConfig = LocalViewConfiguration.current
+            val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 2.0f)
+
             SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
+            CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
             HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = true,
@@ -234,6 +241,7 @@ fun HomeworksPage(
                     .weight(1f)
                     .fillMaxWidth()
             ) { mode ->
+                CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
@@ -256,16 +264,49 @@ fun HomeworksPage(
                         if (groupedTasks.isEmpty) {
                             item(key = "hw_empty_$mode", contentType = "hw_empty") {
                                 FastCard(modifier = Modifier.fillMaxWidth()) {
-                                    Box(
+                                    val isSearchEmpty = query.isNotBlank()
+                                    val isCleanDesk = !isSearchEmpty && (mode == 1 || mode == 0)
+                                    val iconTint = if (isCleanDesk) sem.positive else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    val iconBg = if (isCleanDesk) sem.positive.copy(alpha = 0.14f) else MiuixTheme.colorScheme.surfaceContainerHigh
+                                    val iconBorder = if (isCleanDesk) sem.positive.copy(alpha = 0.30f) else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(24.dp),
-                                        contentAlignment = Alignment.Center
+                                            .padding(horizontal = 24.dp, vertical = 28.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .background(iconBg, RoundedCornerShape(14.dp))
+                                                .border(1.dp, iconBorder, RoundedCornerShape(14.dp)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isSearchEmpty) Icons.Rounded.Search else Icons.Rounded.CheckCircle,
+                                                contentDescription = null,
+                                                tint = iconTint,
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        }
                                         Text(
-                                            text = if (query.isNotBlank()) "Nenalezeny žádné úkoly"
-                                            else if (mode == 1 || mode == 0) "Máš čistý stůl!"
-                                            else "Žádné dokončené úkoly",
+                                            text = when {
+                                                isSearchEmpty -> "Nenalezeny žádné úkoly"
+                                                isCleanDesk -> "Máš čistý stůl!"
+                                                else -> "Žádné dokončené úkoly"
+                                            },
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MiuixTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = when {
+                                                isSearchEmpty -> "Zkus upravit hledaný výraz"
+                                                isCleanDesk -> "Žádné čekající domácí úkoly"
+                                                else -> "Splněné úkoly se zobrazí tady"
+                                            },
+                                            fontSize = 12.sp,
                                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                                         )
                                     }
@@ -397,6 +438,8 @@ fun HomeworksPage(
                         }
                     }
                 }
+                }
+            }
             }
         }
 

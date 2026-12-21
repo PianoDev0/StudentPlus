@@ -2,6 +2,7 @@ package cz.jonas.bakaplus.system
 
 import android.app.DownloadManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -27,6 +28,10 @@ val LocalHaptic = staticCompositionLocalOf<(String) -> Unit> { {} }
 
 object DeviceSupport {
 
+    @Volatile
+    var isBiometricPromptActive: Boolean = false
+        private set
+
     fun isBiometricAvailable(context: Context): Boolean {
         val manager = BiometricManager.from(context)
         return manager.canAuthenticate(
@@ -36,6 +41,8 @@ object DeviceSupport {
 
     fun authenticate(
         activity: FragmentActivity,
+        title: String = "Potvrzení identity",
+        subtitle: String = "Pro přístup do Student+ ověř svou identitu",
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
@@ -45,22 +52,30 @@ object DeviceSupport {
             executor,
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    isBiometricPromptActive = false
                     onSuccess()
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    isBiometricPromptActive = false
                     onError(errString.toString())
                 }
             }
         )
         val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Potvrzení identity")
-            .setSubtitle("Pro přístup do Student+ ověř svou identitu")
+            .setTitle(title)
+            .setSubtitle(subtitle)
             .setAllowedAuthenticators(
                 BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
             )
             .build()
-        prompt.authenticate(info)
+        isBiometricPromptActive = true
+        try {
+            prompt.authenticate(info)
+        } catch (t: Throwable) {
+            isBiometricPromptActive = false
+            onError(t.message ?: "Biometrické ověření selhalo")
+        }
     }
 
     fun performHaptic(context: Context, enabled: Boolean, kind: String = "tick") {
@@ -176,4 +191,13 @@ object DeviceSupport {
             onError(it.message ?: "Nelze spustit stahování")
         }
     }
+}
+
+fun Context.findFragmentActivity(): FragmentActivity? {
+    var ctx: Context? = this
+    while (ctx is ContextWrapper) {
+        if (ctx is FragmentActivity) return ctx
+        ctx = ctx.baseContext
+    }
+    return null
 }

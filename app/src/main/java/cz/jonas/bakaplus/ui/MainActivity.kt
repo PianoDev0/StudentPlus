@@ -12,11 +12,17 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -38,6 +44,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.google.firebase.messaging.FirebaseMessaging
@@ -56,14 +65,17 @@ import cz.jonas.bakaplus.ui.navigation.rememberNavigator
 import cz.jonas.bakaplus.ui.screens.auth.LoginScreen
 import cz.jonas.bakaplus.ui.screens.main.MainScreen
 import cz.jonas.bakaplus.ui.theme.LocalEnableBlur
+import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.theme.StudentNativeTheme
 import cz.jonas.bakaplus.ui.theme.isThemeDark
 import cz.jonas.bakaplus.ui.viewmodel.AppViewModel
 import cz.jonas.bakaplus.ui.viewmodel.UiEffect
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
 import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
@@ -165,6 +177,23 @@ class MainActivity : AppCompatActivity() {
                 if (latest != null && latest.tone == ToastTone.ERROR) {
                     triggerHaptic("error")
                 }
+            }
+            val lifecycleOwner = LocalLifecycleOwner.current
+            val biometricLockState = rememberUpdatedState(uiState.biometricLock)
+            val isAuthenticatedState = rememberUpdatedState(uiState.isAuthenticated)
+            DisposableEffect(lifecycleOwner) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_STOP &&
+                        !this@MainActivity.isChangingConfigurations &&
+                        !DeviceSupport.isBiometricPromptActive &&
+                        biometricLockState.value &&
+                        isAuthenticatedState.value
+                    ) {
+                        viewModel.setUnlocked(false)
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
             }
             DisposableEffect(darkMode) {
                 enableEdgeToEdge(
@@ -308,6 +337,7 @@ class MainActivity : AppCompatActivity() {
 
 @Composable
 private fun BiometricLockGate(onRequestUnlock: () -> Unit) {
+    val sem = LocalStudentColors.current
     LaunchedEffect(Unit) { onRequestUnlock() }
     Scaffold { innerPadding ->
         Column(
@@ -318,8 +348,26 @@ private fun BiometricLockGate(onRequestUnlock: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text("Student+ je uzamčen", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text("Ověř se pro zobrazení školních dat.", fontSize = 14.sp)
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .background(sem.accentBlue.copy(alpha = 0.14f), RoundedCornerShape(20.dp))
+                    .border(1.dp, sem.accentBlue.copy(alpha = 0.30f), RoundedCornerShape(20.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Lock,
+                    contentDescription = null,
+                    tint = sem.accentBlue,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
+            Text("Student+ je uzamčen", fontSize = 20.sp, fontWeight = FontWeight.Black)
+            Text(
+                "Ověř se pro zobrazení školních dat.",
+                fontSize = 14.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            )
             Button(onClick = onRequestUnlock, colors = ButtonDefaults.buttonColorsPrimary()) {
                 Text("Odemknout", color = androidx.compose.ui.graphics.Color.White, fontWeight = FontWeight.Bold)
             }

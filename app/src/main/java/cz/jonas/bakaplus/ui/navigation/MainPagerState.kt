@@ -22,6 +22,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.unit.Velocity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -101,6 +103,21 @@ fun rememberMainPagerState(
 }
 
 /**
+ * Wraps LocalViewConfiguration with a higher touchSlop so vertical scrolling and taps on
+ * interactive cards do not accidentally initiate horizontal pager swipes.
+ */
+@Composable
+fun rememberDeliberatePagerViewConfig(slopMultiplier: Float = 2.0f): ViewConfiguration {
+    val base = LocalViewConfiguration.current
+    return remember(base, slopMultiplier) {
+        object : ViewConfiguration by base {
+            override val touchSlop: Float
+                get() = base.touchSlop * slopMultiplier
+        }
+    }
+}
+
+/**
  * Wraps a sub-tab HorizontalPager with a MainPagerState controller that ignores intermediate
  * currentPage changes during multi-page animated jumps (e.g. 1st -> 3rd sub-tab) and runs
  * EnforcePagerSnap so the pager can never remain stuck between pages.
@@ -141,13 +158,14 @@ private val HorizontalPagerDragBlocker = object : NestedScrollConnection {
 /**
  * Blocks horizontal drags from reaching an ancestor HorizontalPager without toggling
  * HorizontalPager.userScrollEnabled (which can cancel an in-flight snap animation and leave
- * the pager stuck between two pages). Child scrollables, clicks, and long-presses continue
- * to receive events normally before Main pass consumes leftover horizontal drags.
+ * the pager stuck between two pages). Uses [slopMultiplier] > 1.0f so child scrollables
+ * (at 1.0f touchSlop) always start scrolling first before the blocker consumes horizontal
+ * drags at [slopMultiplier] (still well before an outer pager at 2.0f touchSlop).
  */
-fun Modifier.blockPagerHorizontalDrag(): Modifier = this
+fun Modifier.blockPagerHorizontalDrag(slopMultiplier: Float = 1.25f): Modifier = this
     .nestedScroll(HorizontalPagerDragBlocker)
-    .pointerInput(Unit) {
-        val threshold = viewConfiguration.touchSlop * 0.5f
+    .pointerInput(slopMultiplier) {
+        val threshold = viewConfiguration.touchSlop * slopMultiplier
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
             val startPos = down.position

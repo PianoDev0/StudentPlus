@@ -60,6 +60,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -449,6 +450,7 @@ fun TimetablePage(
                     modifier = Modifier
                         .width(58.dp)
                         .fillMaxHeight()
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable {
                             haptic("tick")
                             onLoadWeek(uiState.weekOffset - 1, false)
@@ -470,6 +472,7 @@ fun TimetablePage(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable(enabled = !isCurrentWeek) {
                             haptic("tick")
                             onLoadWeek(0, false)
@@ -517,6 +520,7 @@ fun TimetablePage(
                     modifier = Modifier
                         .width(58.dp)
                         .fillMaxHeight()
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable {
                             haptic("tick")
                             onLoadWeek(uiState.weekOffset + 1, false)
@@ -1034,6 +1038,7 @@ fun TimetablePage(
         Surface(
             modifier = m
                 .height(44.dp)
+                .clip(RoundedCornerShape(12.dp))
                 .clickable {
                     haptic("tick")
                     if (uiState.privacyBlur) onTogglePrivacyBlur()
@@ -1071,6 +1076,7 @@ fun TimetablePage(
         Surface(
             modifier = m
                 .height(44.dp)
+                .clip(RoundedCornerShape(12.dp))
                 .clickable {
                     haptic("tick")
                     onOpenHomeworksTab()
@@ -1107,6 +1113,7 @@ fun TimetablePage(
         Surface(
             modifier = m
                 .height(44.dp)
+                .clip(RoundedCornerShape(12.dp))
                 .combinedClickable(
                     onClick = {
                         haptic("tick")
@@ -1151,6 +1158,7 @@ fun TimetablePage(
         Surface(
             modifier = m
                 .height(42.dp)
+                .clip(RoundedCornerShape(12.dp))
                 .clickable {
                     haptic("tick")
                     onLoadWeek(0, !uiState.isPermanentTimetable)
@@ -1187,6 +1195,7 @@ fun TimetablePage(
         Surface(
             modifier = m
                 .height(42.dp)
+                .clip(RoundedCornerShape(12.dp))
                 .clickable(enabled = !exporting && hasGrid) {
                     haptic("tick")
                     exporting = true
@@ -2016,6 +2025,7 @@ private fun MatrixLessonTileFast(
 ) {
     Box(
         modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
             .drawBehind {
                 val cr = CornerRadius(12.dp.toPx())
                 drawRoundRect(color = tile.bg, cornerRadius = cr, size = Size(size.width, size.height))

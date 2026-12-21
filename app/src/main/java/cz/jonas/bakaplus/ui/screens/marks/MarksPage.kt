@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -74,6 +75,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
@@ -92,6 +94,7 @@ import cz.jonas.bakaplus.ui.components.MarksSubjectsSkeleton
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
+import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
 import cz.jonas.bakaplus.ui.navigation.rememberStagedBeyondPageCount
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
@@ -228,8 +231,12 @@ fun MarksPage(
         }.sortedByDescending { it.second.raw.date ?: "" }.take(40)
     }
 
+    val defaultViewConfig = LocalViewConfiguration.current
+    val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 2.0f)
+
     Box(modifier = Modifier.fillMaxSize()) {
         SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
+        CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
         HorizontalPager(
             state = pagerState,
             userScrollEnabled = true,
@@ -238,6 +245,7 @@ fun MarksPage(
             key = { it },
             modifier = Modifier.fillMaxSize()
         ) { mode ->
+            CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
@@ -524,6 +532,8 @@ fun MarksPage(
                 }
             }
             }
+            }
+        }
         }
 
         SubNavPillBar(

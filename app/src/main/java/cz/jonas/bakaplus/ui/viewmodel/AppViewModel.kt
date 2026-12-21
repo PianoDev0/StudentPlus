@@ -2025,6 +2025,7 @@ class AppViewModel(
 
     fun setBiometricLock(enabled: Boolean) {
         settings.biometricLock = enabled
+        _uiState.update { it.copy(biometricLock = enabled) }
         notifyToast(if (enabled) "Zamykání aplikace zapnuto" else "Zamykání aplikace vypnuto")
     }
 
