@@ -256,8 +256,15 @@ fun QeroChatScreen(
     viewModel: AppViewModel,
     bottomPadding: PaddingValues
 ) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val qero by viewModel.qeroState.collectAsStateWithLifecycle()
     val manager = viewModel.qeroManager
+
+    LaunchedEffect(Unit) {
+        if (uiState.isOnline) {
+            manager.retryIfPending()
+        }
+    }
 
     BackHandler(enabled = qero.activeChatId != null) {
         manager.closeChat()
@@ -280,9 +287,15 @@ fun QeroChatScreen(
                 qero.initializing -> QeroConnectingCard(
                     bottomPadding = bottomPadding
                 )
+                qero.connectionError && qero.hasSavedSession -> QeroReconnectCard(
+                    errorMessage = qero.authError,
+                    onRetry = { manager.retryConnection() },
+                    bottomPadding = bottomPadding
+                )
                 else -> QeroAuthView(
                     qero = qero,
                     manager = manager,
+                    centralUsername = uiState.centralUser?.username,
                     bottomPadding = bottomPadding
                 )
             }
@@ -580,15 +593,83 @@ private fun QeroConnectingCard(
 }
 
 @Composable
-private fun QeroAuthView(
-    qero: QeroUiState,
-    manager: QeroManager,
+private fun QeroReconnectCard(
+    errorMessage: String?,
+    onRetry: () -> Unit,
     bottomPadding: PaddingValues
 ) {
     val sem = LocalStudentColors.current
-    var mode by remember { mutableIntStateOf(0) } // 0=Login, 1=Register, 2=Token, 3=Obnova
-    var showAdvanced by remember { mutableStateOf(false) }
-    var hostInput by remember(qero.apiHost) { mutableStateOf(qero.apiHost) }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(
+                start = 16.dp,
+                end = 16.dp,
+                top = 24.dp,
+                bottom = bottomPadding.calculateBottomPadding() + 24.dp
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        FastCard(modifier = Modifier.widthIn(max = 380.dp).fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .background(sem.accentBlue.copy(alpha = 0.14f), RoundedCornerShape(16.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        tint = sem.accentBlue,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+                Text(
+                    text = "Nepodařilo se připojit k Qero",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Black,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+                Text(
+                    text = "Tvůj účet zůstává přihlášený. Jakmile bude server dostupný, chat se připojí automaticky.",
+                    fontSize = 13.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage,
+                        fontSize = 11.5.sp,
+                        color = sem.danger,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+                }
+                Button(
+                    onClick = onRetry,
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Zkusit znovu", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QeroAuthView(
+    qero: QeroUiState,
+    manager: QeroManager,
+    centralUsername: String? = null,
+    bottomPadding: PaddingValues
+) {
+    val sem = LocalStudentColors.current
+    var mode by remember { mutableIntStateOf(0) } // 0=Přihlášení, 1=Registrace, 2=Obnova hesla
 
     var email by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
@@ -596,7 +677,6 @@ private fun QeroAuthView(
     var confirmPw by remember { mutableStateOf("") }
     var agreeTerms by remember { mutableStateOf(false) }
     var ageConfirmed by remember { mutableStateOf(false) }
-    var tokenInput by remember { mutableStateOf("") }
     var forgotStep by remember { mutableIntStateOf(0) }
     var resetToken by remember { mutableStateOf("") }
     var resetPw by remember { mutableStateOf("") }
@@ -608,211 +688,228 @@ private fun QeroAuthView(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
     ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 460.dp) else Modifier)
-            .verticalScroll(rememberScrollState())
-            .padding(
-                start = 12.dp,
-                end = 12.dp,
-                top = 12.dp,
-                bottom = bottomPadding.calculateBottomPadding() + 20.dp
-            ),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        FastCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("Qero Chat", fontSize = 20.sp, fontWeight = FontWeight.Black)
-                        Text(
-                            text = when (mode) {
-                                1 -> "Vytvoř si účet v Qero"
-                                2 -> "Přihlášení tokenem"
-                                3 -> "Obnovení hesla"
-                                else -> "Přihlas se ke svému účtu"
-                            },
-                            fontSize = 12.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .background(Color(0xFF8B5CF6).copy(alpha = 0.16f), RoundedCornerShape(8.dp))
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 460.dp) else Modifier)
+                .verticalScroll(rememberScrollState())
+                .padding(
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = 12.dp,
+                    bottom = bottomPadding.calculateBottomPadding() + 20.dp
+                ),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            FastCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Powered by Qero", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFA78BFA))
-                    }
-                }
-
-                // Scrollable mode tabs
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val labels = listOf("Přihlásit", "Registrace", "Token", "Obnova")
-                    itemsIndexed(labels) { idx, label ->
-                        val sel = mode == idx
+                        Column {
+                            Text("Qero Chat", fontSize = 20.sp, fontWeight = FontWeight.Black)
+                            Text(
+                                text = when (mode) {
+                                    1 -> "Vytvoř si účet v Qero"
+                                    2 -> "Obnovení hesla"
+                                    else -> "Přihlas se ke svému účtu"
+                                },
+                                fontSize = 12.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            )
+                        }
                         Box(
                             modifier = Modifier
-                                .background(
-                                    if (sel) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh,
-                                    RoundedCornerShape(9.dp)
-                                )
-                                .clickable {
-                                    mode = idx
-                                    infoMsg = null
-                                    localErr = null
-                                    forgotStep = 0
-                                }
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            contentAlignment = Alignment.Center
+                                .background(Color(0xFF8B5CF6).copy(alpha = 0.16f), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
-                            Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else MiuixTheme.colorScheme.onSurface)
+                            Text("Powered by Qero", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFA78BFA))
                         }
                     }
-                }
 
-                when (mode) {
-                    0 -> {
-                        QeroInput(email, { email = it }, "E-mail")
-                        QeroInput(password, { password = it }, "Heslo", isPassword = true)
-                    }
-                    1 -> {
-                        QeroInput(name, { name = it }, "Zobrazované jméno (3–20 znaků)")
-                        QeroInput(email, { email = it }, "E-mail")
-                        QeroInput(password, { password = it }, "Heslo (min. 6 znaků)", isPassword = true)
-                        QeroInput(confirmPw, { confirmPw = it }, "Potvrzení hesla", isPassword = true)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.clickable { agreeTerms = !agreeTerms }
+                    if (!centralUsername.isNullOrBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(sem.accentBlue.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                                .border(1.dp, sem.accentBlue.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 9.dp)
                         ) {
-                            Checkbox(
-                                state = if (agreeTerms) ToggleableState.On else ToggleableState.Off,
-                                onClick = { agreeTerms = !agreeTerms }
+                            Text(
+                                text = "Propojí se s účtem Student+ (@$centralUsername) – na ostatních zařízeních se už nemusíš přihlašovat znovu.",
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                                color = MiuixTheme.colorScheme.onSurface
                             )
-                            Text("Souhlasím s podmínkami Qero", fontSize = 12.sp)
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.clickable { ageConfirmed = !ageConfirmed }
-                        ) {
-                            Checkbox(
-                                state = if (ageConfirmed) ToggleableState.On else ToggleableState.Off,
-                                onClick = { ageConfirmed = !ageConfirmed }
-                            )
-                            Text("Splňuji věkovou podmínku (13+)", fontSize = 12.sp)
                         }
                     }
-                    2 -> {
-                        QeroInput(tokenInput, { tokenInput = it }, "JWT token")
-                    }
-                    else -> {
-                        if (forgotStep == 0) {
-                            QeroInput(email, { email = it }, "E-mail účtu")
-                        } else {
-                            QeroInput(resetToken, { resetToken = it }, "Kód / token z e-mailu")
-                            QeroInput(resetPw, { resetPw = it }, "Nové heslo", isPassword = true)
-                        }
-                    }
-                }
 
-                val err = localErr ?: qero.authError
-                if (!err.isNullOrBlank()) Text(err, fontSize = 12.sp, color = sem.danger)
-                if (qero.hasSavedSession && !qero.authError.isNullOrBlank()) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { manager.retryConnection() },
-                        shape = RoundedCornerShape(10.dp),
-                        color = MiuixTheme.colorScheme.surfaceContainerHigh
-                    ) {
+                    if (mode == 0 || mode == 1) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                            verticalAlignment = Alignment.CenterVertically
+                                .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp))
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Text("Zkusit znovu připojit", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-                if (!infoMsg.isNullOrBlank()) Text(infoMsg!!, fontSize = 12.sp, color = sem.positive)
-
-                Button(
-                    onClick = {
-                        localErr = null
-                        when (mode) {
-                            0 -> manager.loginWithPassword(email, password)
-                            1 -> {
-                                if (password != confirmPw) localErr = "Hesla se neshodují."
-                                else manager.register(name, email, password, agreeTerms, ageConfirmed)
-                            }
-                            2 -> manager.loginWithToken(tokenInput)
-                            else -> {
-                                if (forgotStep == 0) {
-                                    manager.forgotPassword(email) { ok, msg ->
-                                        infoMsg = msg
-                                        if (ok) forgotStep = 1
-                                    }
-                                } else {
-                                    manager.resetPassword(resetToken, resetPw) { ok, msg ->
-                                        infoMsg = msg
-                                        if (ok) { mode = 0; forgotStep = 0 }
-                                    }
+                            listOf("Přihlášení", "Registrace").forEachIndexed { idx, label ->
+                                val sel = mode == idx
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .background(
+                                            if (sel) sem.accentBlue else Color.Transparent,
+                                            RoundedCornerShape(9.dp)
+                                        )
+                                        .clickable {
+                                            mode = idx
+                                            infoMsg = null
+                                            localErr = null
+                                            forgotStep = 0
+                                        }
+                                        .padding(vertical = 9.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (sel) Color.White else MiuixTheme.colorScheme.onSurface
+                                    )
                                 }
                             }
                         }
-                    },
-                    enabled = !qero.authLoading,
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = if (qero.authLoading) "Pracuji…" else when (mode) {
-                            0 -> "Přihlásit se"
-                            1 -> "Vytvořit účet"
-                            2 -> "Připojit tokenem"
-                            else -> if (forgotStep == 0) "Poslat odkaz" else "Obnovit heslo"
-                        },
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                // Collapsible server host
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showAdvanced = !showAdvanced }
-                        .padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Pokročilé (server Qero)", fontSize = 11.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, tint = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.size(16.dp))
-                }
-                if (showAdvanced) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { QeroInput(hostInput, { hostInput = it }, "https://api.qero.chat") }
-                        Surface(
-                            modifier = Modifier.clickable { manager.setApiHost(hostInput) },
-                            shape = RoundedCornerShape(9.dp),
-                            color = MiuixTheme.colorScheme.surfaceContainerHigh
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))
+                                .clickable {
+                                    mode = 0
+                                    forgotStep = 0
+                                    infoMsg = null
+                                    localErr = null
+                                }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Uložit", fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
+                            Text(
+                                text = "← Zpět na přihlášení",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MiuixTheme.colorScheme.onSurface
+                            )
                         }
+                    }
+
+                    when (mode) {
+                        0 -> {
+                            QeroInput(email, { email = it }, "E-mail")
+                            QeroInput(password, { password = it }, "Heslo", isPassword = true)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                Text(
+                                    text = "Zapomenuté heslo?",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = sem.accentBlue,
+                                    modifier = Modifier
+                                        .clickable {
+                                            mode = 2
+                                            forgotStep = 0
+                                            infoMsg = null
+                                            localErr = null
+                                        }
+                                        .padding(vertical = 2.dp, horizontal = 4.dp)
+                                )
+                            }
+                        }
+                        1 -> {
+                            QeroInput(name, { name = it }, "Přezdívka (3–20 znaků)")
+                            QeroInput(email, { email = it }, "E-mail")
+                            QeroInput(password, { password = it }, "Heslo (6–50 znaků, bez emoji)", isPassword = true)
+                            QeroInput(confirmPw, { confirmPw = it }, "Potvrzení hesla", isPassword = true)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.clickable { agreeTerms = !agreeTerms }
+                            ) {
+                                Checkbox(
+                                    state = if (agreeTerms) ToggleableState.On else ToggleableState.Off,
+                                    onClick = { agreeTerms = !agreeTerms }
+                                )
+                                Text("Souhlasím s podmínkami používání Qero", fontSize = 12.sp)
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.clickable { ageConfirmed = !ageConfirmed }
+                            ) {
+                                Checkbox(
+                                    state = if (ageConfirmed) ToggleableState.On else ToggleableState.Off,
+                                    onClick = { ageConfirmed = !ageConfirmed }
+                                )
+                                Text("Potvrzuji, že splňuji věkovou hranici (13+)", fontSize = 12.sp)
+                            }
+                        }
+                        else -> {
+                            if (forgotStep == 0) {
+                                QeroInput(email, { email = it }, "E-mail účtu Qero")
+                            } else {
+                                QeroInput(resetToken, { resetToken = it }, "Kód / token z e-mailu")
+                                QeroInput(resetPw, { resetPw = it }, "Nové heslo (6–50 znaků)", isPassword = true)
+                            }
+                        }
+                    }
+
+                    val err = localErr ?: qero.authError
+                    if (!err.isNullOrBlank()) Text(err, fontSize = 12.sp, color = sem.danger)
+                    if (!infoMsg.isNullOrBlank()) Text(infoMsg!!, fontSize = 12.sp, color = sem.positive)
+
+                    Button(
+                        onClick = {
+                            localErr = null
+                            when (mode) {
+                                0 -> manager.loginWithPassword(email, password)
+                                1 -> {
+                                    if (password != confirmPw) localErr = "Hesla se neshodují."
+                                    else manager.register(name, email, password, agreeTerms, ageConfirmed)
+                                }
+                                else -> {
+                                    if (forgotStep == 0) {
+                                        manager.forgotPassword(email) { ok, msg ->
+                                            infoMsg = msg
+                                            if (ok) forgotStep = 1
+                                        }
+                                    } else {
+                                        manager.resetPassword(resetToken, resetPw) { ok, msg ->
+                                            infoMsg = msg
+                                            if (ok) { mode = 0; forgotStep = 0 }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        enabled = !qero.authLoading,
+                        colors = ButtonDefaults.buttonColorsPrimary(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (qero.authLoading) "Pracuji…" else when (mode) {
+                                0 -> "Přihlásit se"
+                                1 -> "Vytvořit účet"
+                                else -> if (forgotStep == 0) "Odeslat obnovení" else "Nastavit nové heslo"
+                            },
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
         }
-    }
     }
 }
 

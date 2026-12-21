@@ -164,6 +164,7 @@ data class QeroUiState(
     val initializing: Boolean = false,
     val refreshing: Boolean = false,
     val isOffline: Boolean = false,
+    val connectionError: Boolean = false,
     val hasSavedSession: Boolean = false,
     val authLoading: Boolean = false,
     val authError: String? = null,

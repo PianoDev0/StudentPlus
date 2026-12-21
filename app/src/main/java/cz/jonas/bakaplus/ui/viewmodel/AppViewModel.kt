@@ -1242,6 +1242,9 @@ class AppViewModel(
                     }
                 }
                 publishComputedData(dash, tt)
+                if (dashRes.isSuccess) {
+                    qeroManager.retryIfPending()
+                }
                 if (showFeedback && !hadError && dashRes.isSuccess) {
                     notifyToast("Data aktualizována")
                 }

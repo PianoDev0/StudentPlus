@@ -201,6 +201,7 @@ class QeroManager(
                     authError = null,
                     captchaRequired = false,
                     isOffline = !online,
+                    connectionError = online && deferNetwork,
                     hasSavedSession = savedTok.isNotBlank() || canSyncWithStudentAccount()
                 )
             }
@@ -215,20 +216,37 @@ class QeroManager(
                 authError = null,
                 captchaRequired = false,
                 isOffline = false,
-                hasSavedSession = savedTok.isNotBlank()
+                connectionError = false,
+                hasSavedSession = savedTok.isNotBlank() || canSyncWithStudentAccount()
             )
         }
 
         syncJob = scope.launch {
             if (canSyncWithStudentAccount()) {
-                val linked = runCatching {
+                val linkedRes = runCatching {
                     bffApi.get(
                         "/api/qero/session",
                         QeroStudentSessionResponse.serializer(),
                         token = sessionToken,
                         callTimeoutSeconds = 8L
                     )
-                }.getOrNull()
+                }
+                val linkedErr = linkedRes.exceptionOrNull()
+                if (linkedErr != null) {
+                    val stillOnline = networkMonitor.checkOnlineNow()
+                    pendingOnlineSync = true
+                    _state.update {
+                        it.copy(
+                            initializing = false,
+                            isOffline = !stillOnline,
+                            connectionError = stillOnline,
+                            hasSavedSession = true,
+                            authError = linkedErr.message ?: "Nepodařilo se načíst propojený účet Qero."
+                        )
+                    }
+                    return@launch
+                }
+                val linked = linkedRes.getOrNull()
                 if (linked != null) {
                     if (linked.linked && !linked.token.isNullOrBlank()) {
                         linked.apiHost?.let { setApiHost(it) }
@@ -240,6 +258,7 @@ class QeroManager(
                             it.copy(
                                 initializing = false,
                                 accountLinked = false,
+                                connectionError = false,
                                 hasSavedSession = false,
                                 authError = linked.message ?: "Přihlášení v Qero vypršelo, přihlas se prosím znovu."
                             )
@@ -247,17 +266,30 @@ class QeroManager(
                         return@launch
                     } else if (currentToken.isBlank() || !hasJwtSessionId(currentToken)) {
                         saveToken("")
-                        _state.update { it.copy(initializing = false, hasSavedSession = false) }
+                        _state.update { it.copy(initializing = false, connectionError = false, hasSavedSession = false) }
                         return@launch
                     }
                 }
             }
 
             if (currentToken.isBlank()) {
-                _state.update { it.copy(initializing = false, hasSavedSession = false) }
+                _state.update { it.copy(initializing = false, connectionError = false, hasSavedSession = false) }
                 return@launch
             }
             restoreSession()
+        }
+    }
+
+    fun retryIfPending() {
+        if (!_state.value.isAuthenticated &&
+            !_state.value.initializing &&
+            (pendingOnlineSync || _state.value.connectionError) &&
+            networkMonitor.checkOnlineNow() &&
+            !isGuestAccount &&
+            studentSessionToken.isNotBlank()
+        ) {
+            pendingOnlineSync = false
+            syncStudentContext(studentUserId, studentSessionToken, isGuestAccount, deferNetwork = false)
         }
     }
 
@@ -277,11 +309,12 @@ class QeroManager(
             if (_state.value.wsState == QeroWsState.DISCONNECTED) {
                 connectWs()
             }
-        } else if ((pendingOnlineSync || currentToken.isNotBlank()) &&
-            !isGuestAccount && studentSessionToken.isNotBlank() && !_state.value.initializing
-        ) {
-            pendingOnlineSync = false
-            syncStudentContext(studentUserId, studentSessionToken, isGuestAccount)
+        } else {
+            if (pendingOnlineSync || _state.value.connectionError) {
+                retryIfPending()
+            } else if (currentToken.isNotBlank() && !isGuestAccount && studentSessionToken.isNotBlank() && !_state.value.initializing) {
+                syncStudentContext(studentUserId, studentSessionToken, isGuestAccount, deferNetwork = false)
+            }
         }
     }
 
@@ -300,6 +333,7 @@ class QeroManager(
             _state.update {
                 it.copy(
                     isOffline = true,
+                    connectionError = false,
                     initializing = false,
                     authError = "Jsi offline — zkontroluj připojení k internetu."
                 )
@@ -307,33 +341,39 @@ class QeroManager(
             return
         }
         scope.launch {
-            _state.update { it.copy(isOffline = false, authError = null) }
+            _state.update { it.copy(isOffline = false, connectionError = false, authError = null) }
             if (_state.value.isAuthenticated) {
                 refreshAll()
                 connectWs()
+            } else if (!isGuestAccount && studentSessionToken.isNotBlank()) {
+                pendingOnlineSync = false
+                syncStudentContext(studentUserId, studentSessionToken, isGuestAccount, deferNetwork = false)
             } else if (currentToken.isNotBlank()) {
                 _state.update { it.copy(initializing = true) }
                 restoreSession()
-            } else if (!isGuestAccount && studentSessionToken.isNotBlank()) {
-                pendingOnlineSync = false
-                syncStudentContext(studentUserId, studentSessionToken, isGuestAccount)
             }
         }
     }
 
     private suspend fun restoreSession(): Boolean {
         if (currentToken.isBlank()) {
-            _state.update { it.copy(initializing = false) }
+            _state.update { it.copy(initializing = false, connectionError = false) }
             return false
         }
         val expMs = getJwtExpMs(currentToken)
         if (expMs != null && expMs - System.currentTimeMillis() <= 60_000L) {
             val refreshed = refreshToken(currentToken)
             if (refreshed == null) {
+                val stillOnline = networkMonitor.checkOnlineNow()
+                val hasTok = currentToken.isNotBlank()
+                if (hasTok) pendingOnlineSync = true
                 _state.update {
                     it.copy(
                         initializing = false,
-                        authError = if (currentToken.isNotBlank()) "Chat je dočasně nedostupný." else it.authError
+                        isOffline = !stillOnline && hasTok,
+                        connectionError = stillOnline && hasTok,
+                        hasSavedSession = hasTok,
+                        authError = if (hasTok) "Chat je dočasně nedostupný." else it.authError
                     )
                 }
                 return false
@@ -349,11 +389,29 @@ class QeroManager(
             if (err.status == 401) {
                 handleUnauthorized(null)
             } else {
-                _state.update { it.copy(authError = err.message) }
+                val stillOnline = networkMonitor.checkOnlineNow()
+                pendingOnlineSync = true
+                _state.update {
+                    it.copy(
+                        isOffline = !stillOnline,
+                        connectionError = stillOnline,
+                        hasSavedSession = true,
+                        authError = err.message
+                    )
+                }
             }
             false
         } catch (e: Exception) {
-            _state.update { it.copy(authError = e.message ?: "Nepodařilo se připojit k chatu.") }
+            val stillOnline = networkMonitor.checkOnlineNow()
+            pendingOnlineSync = true
+            _state.update {
+                it.copy(
+                    isOffline = !stillOnline,
+                    connectionError = stillOnline,
+                    hasSavedSession = true,
+                    authError = e.message ?: "Nepodařilo se připojit k chatu."
+                )
+            }
             false
         } finally {
             _state.update { it.copy(initializing = false) }
@@ -1050,13 +1108,17 @@ class QeroManager(
     }
 
     private suspend fun completeAuthSession(token: String, user: QeroUser) {
+        pendingOnlineSync = false
         saveToken(token)
         _state.update {
             it.copy(
                 user = user,
                 authError = null,
                 captchaRequired = false,
-                initializing = false
+                initializing = false,
+                isOffline = false,
+                connectionError = false,
+                hasSavedSession = true
             )
         }
         if (canSyncWithStudentAccount() && hasJwtSessionId(token)) {
