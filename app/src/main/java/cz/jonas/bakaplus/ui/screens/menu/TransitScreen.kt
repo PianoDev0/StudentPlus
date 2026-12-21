@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Train
 import androidx.compose.material.icons.rounded.Tram
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -46,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,6 +62,8 @@ import cz.jonas.bakaplus.ui.components.StudentSearchBar
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.TransitSkeleton
+import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
+import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
@@ -134,7 +138,11 @@ fun TransitScreen(
         }
     }
 
+    val defaultViewConfig = LocalViewConfiguration.current
+    val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 2.2f)
+
     Box(modifier = Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
         HorizontalPager(
             state = pagerState,
             userScrollEnabled = true,
@@ -142,6 +150,8 @@ fun TransitScreen(
             beyondViewportPageCount = 1,
             modifier = Modifier.fillMaxSize()
         ) { activeTab ->
+            CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
+            Box(modifier = Modifier.fillMaxSize().enforceHorizontalSwipeAngle()) {
             if (activeTab == 0) {
                 TransitDeparturesTab(
                     uiState = uiState,
@@ -162,6 +172,9 @@ fun TransitScreen(
                     }
                 )
             }
+            }
+            }
+        }
         }
 
         SubNavPillBar(

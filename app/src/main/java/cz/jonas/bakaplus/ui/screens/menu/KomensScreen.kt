@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Outbox
 import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -75,6 +77,8 @@ import cz.jonas.bakaplus.ui.components.StudentSearchBar
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.matchesSearch
+import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
+import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
@@ -208,6 +212,9 @@ fun KomensScreen(
                 }
             )
 
+            val defaultViewConfig = LocalViewConfiguration.current
+            val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 2.2f)
+            CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
             HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = true,
@@ -215,6 +222,8 @@ fun KomensScreen(
                 beyondViewportPageCount = 2,
                 modifier = Modifier.weight(1f).fillMaxWidth()
             ) { activeTab ->
+                CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
+                Box(modifier = Modifier.fillMaxSize().enforceHorizontalSwipeAngle()) {
                 val rawList = when (activeTab) {
                     0 -> uiState.receivedMessages
                     1 -> uiState.sentMessages
@@ -357,6 +366,9 @@ fun KomensScreen(
                             )
                         }
                     }
+                }
+                }
+                }
                 }
             }
         }

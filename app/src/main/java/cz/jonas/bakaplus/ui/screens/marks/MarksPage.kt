@@ -94,6 +94,7 @@ import cz.jonas.bakaplus.ui.components.MarksSubjectsSkeleton
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
+import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
 import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
 import cz.jonas.bakaplus.ui.navigation.rememberStagedBeyondPageCount
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
@@ -233,7 +234,7 @@ fun MarksPage(
     }
 
     val defaultViewConfig = LocalViewConfiguration.current
-    val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 2.0f)
+    val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 2.2f)
 
     Box(modifier = Modifier.fillMaxSize()) {
         SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
@@ -248,7 +249,9 @@ fun MarksPage(
         ) { mode ->
             CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
             Box(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .enforceHorizontalSwipeAngle(),
                 contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
             ) {
             LazyColumn(

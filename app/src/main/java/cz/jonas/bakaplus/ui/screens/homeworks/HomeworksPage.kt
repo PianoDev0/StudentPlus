@@ -76,6 +76,7 @@ import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.matchesSearch
 import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
+import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
 import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
 import cz.jonas.bakaplus.ui.navigation.rememberStagedBeyondPageCount
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
@@ -228,7 +229,7 @@ fun HomeworksPage(
             )
 
             val defaultViewConfig = LocalViewConfiguration.current
-            val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 2.0f)
+            val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 2.2f)
 
             SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
             CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
@@ -248,6 +249,7 @@ fun HomeworksPage(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
+                        .enforceHorizontalSwipeAngle()
                         .overScrollVertical(),
                     overscrollEffect = null,
                     contentPadding = PaddingValues(

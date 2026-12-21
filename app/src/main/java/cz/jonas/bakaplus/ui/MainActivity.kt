@@ -12,6 +12,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -70,6 +73,7 @@ import cz.jonas.bakaplus.ui.theme.StudentNativeTheme
 import cz.jonas.bakaplus.ui.theme.isThemeDark
 import cz.jonas.bakaplus.ui.viewmodel.AppViewModel
 import cz.jonas.bakaplus.ui.viewmodel.UiEffect
+import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
@@ -93,9 +97,8 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         pendingIntentState.value = intent
 
-        splash.setKeepOnScreenCondition {
-            !contentReady || SystemClock.uptimeMillis() - splashStartedAt < 200L
-        }
+        splash.setKeepOnScreenCondition { !contentReady }
+        splash.setOnExitAnimationListener { splashView -> splashView.remove() }
 
         requestHighRefreshRate()
         requestNotificationsAndSyncToken()
@@ -206,15 +209,21 @@ class MainActivity : AppCompatActivity() {
                 onDispose { }
             }
 
+            var showColdStartSplash by remember { mutableStateOf(true) }
+            LaunchedEffect(uiState.isBootstrapped) {
+                if (uiState.isBootstrapped) {
+                    delay(320L)
+                    showColdStartSplash = false
+                }
+            }
+
             StudentNativeTheme(themeMode = uiState.themeMode) {
                 CompositionLocalProvider(
                     LocalWindowLayout provides windowLayout,
                     LocalHaptic provides triggerHaptic
                 ) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    if (!uiState.isBootstrapped) {
-                        StudentLoadingScreen()
-                    } else if (uiState.isAuthenticated && !uiState.isUnlocked) {
+                    if (uiState.isBootstrapped && uiState.isAuthenticated && !uiState.isUnlocked) {
                         BiometricLockGate(
                             onRequestUnlock = {
                                 DeviceSupport.authenticate(
@@ -224,7 +233,7 @@ class MainActivity : AppCompatActivity() {
                                 )
                             }
                         )
-                    } else {
+                    } else if (uiState.isBootstrapped) {
                         val startRoute = if (uiState.isAuthenticated) Route.Main else Route.Login
                         val navigator = rememberNavigator(startRoute)
 
@@ -285,6 +294,13 @@ class MainActivity : AppCompatActivity() {
                                 }
                             }
                         }
+                    }
+
+                    AnimatedVisibility(
+                        visible = !uiState.isBootstrapped || showColdStartSplash,
+                        exit = fadeOut(animationSpec = tween(durationMillis = 180))
+                    ) {
+                        StudentLoadingScreen()
                     }
 
                     // Vlastní pilulkové toasty přes celou aplikaci (místo Android Toast)

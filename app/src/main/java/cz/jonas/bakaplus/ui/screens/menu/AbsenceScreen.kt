@@ -61,6 +61,7 @@ import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.SubjectIconBadge
 import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
+import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
 import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
@@ -172,7 +173,7 @@ fun AbsenceScreen(
 
     val windowLayout = LocalWindowLayout.current
     val defaultViewConfig = LocalViewConfiguration.current
-    val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 2.0f)
+    val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 2.2f)
 
     Box(modifier = Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
@@ -185,7 +186,9 @@ fun AbsenceScreen(
         ) { activeTab ->
             CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
             Box(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .enforceHorizontalSwipeAngle(),
                 contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
             ) {
             LazyColumn(
