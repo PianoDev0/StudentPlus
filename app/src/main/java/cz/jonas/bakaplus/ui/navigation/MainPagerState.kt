@@ -75,6 +75,7 @@ class MainPagerState(
             } finally {
                 if (navJob == myJob) {
                     isNavigating = false
+                    lastChangeWasProgrammatic = false
                     if (pagerState.currentPage != targetIndex) {
                         selectedPage = pagerState.currentPage
                     }
@@ -287,16 +288,20 @@ fun SyncSubPagerDirectionalEntry(
     val outer = mainPagerState.pagerState
     LaunchedEffect(outer, mainPageIndex, subPagerState) {
         var lastSettled = outer.settledPage
+        var lastCur = outer.currentPage
         snapshotFlow {
             Triple(outer.currentPage, outer.currentPageOffsetFraction, outer.settledPage)
         }.collect { (cur, offset, settled) ->
             if (mainPagerState.isNavigating || mainPagerState.lastChangeWasProgrammatic) {
+                lastCur = cur
                 lastSettled = settled
                 return@collect
             }
-            val enteringFromLeft = (cur == mainPageIndex - 1 && offset > 0.005f) ||
+            val enteringFromLeft = (cur == mainPageIndex - 1 && offset > 0.002f) ||
+                (cur == mainPageIndex && lastCur < mainPageIndex) ||
                 (settled == mainPageIndex && lastSettled < mainPageIndex)
-            val enteringFromRight = (cur == mainPageIndex + 1 && offset < -0.005f) ||
+            val enteringFromRight = (cur == mainPageIndex + 1 && offset < -0.002f) ||
+                (cur == mainPageIndex && lastCur > mainPageIndex) ||
                 (settled == mainPageIndex && lastSettled > mainPageIndex)
             if (enteringFromLeft) {
                 if (subPagerState.currentPage != 0 && !subPagerState.isScrollInProgress) {
@@ -308,6 +313,7 @@ fun SyncSubPagerDirectionalEntry(
                     subPagerState.scrollToPage(lastSub)
                 }
             }
+            lastCur = cur
             lastSettled = settled
         }
     }

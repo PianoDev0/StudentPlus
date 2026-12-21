@@ -393,6 +393,9 @@ fun MainScreen(
                             .fillMaxHeight()
                             .trackActiveTouches { delta ->
                                 activeTouchCount = (activeTouchCount + delta).coerceAtLeast(0)
+                                if (delta > 0) {
+                                    mainPagerState.markUserScrollStarted()
+                                }
                             }
                             .then(if (blurBackdrop != null) Modifier.layerBackdrop(blurBackdrop) else Modifier)
                     ) {

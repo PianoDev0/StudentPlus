@@ -250,6 +250,7 @@ data class AppUiState(
     val transitIdosUrl: String = "",
     val transitLoading: Boolean = false,
     val transitError: String? = null,
+    val transitHasManualAnchor: Boolean = false,
 
     val themeMode: AppThemeMode = AppThemeMode.DARK,
     val defaultTab: MainTab = MainTab.TIMETABLE,
@@ -303,6 +304,8 @@ class AppViewModel(
     private val excludedMarkKeys = mutableMapOf<String, Set<Int>>()
     private val simulatedMarks = mutableMapOf<String, List<Pair<Double, Double>>>()
     private var customWeightsMap = mutableMapOf<String, Double>()
+    private var manualTransitAnchorIso: String? = null
+    private var manualTransitAnchorMode: String? = null
 
     private val _uiState = MutableStateFlow(readInitialSettingsState())
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
@@ -1433,13 +1436,20 @@ class AppViewModel(
         }
     }
 
+    fun clearTransitManualAnchor() {
+        manualTransitAnchorIso = null
+        manualTransitAnchorMode = null
+        _uiState.update { it.copy(transitHasManualAnchor = false) }
+    }
+
     fun updateTransitConfig(transform: (TransitConfig) -> TransitConfig) {
         val next = transform(_uiState.value.transitConfig)
         val userId = _uiState.value.centralUser?.id ?: settings.activeUserId
         runCatching {
             settings.setTransitConfigJson(userId, jsonCodec.encodeToString(TransitConfig.serializer(), next))
         }
-        _uiState.update { it.copy(transitConfig = next) }
+        clearTransitManualAnchor()
+        _uiState.update { it.copy(transitConfig = next, transitModeManual = false) }
         if (next.enabled && next.fromStop != null && next.toStop != null) {
             loadTransitConnections()
         }
@@ -1451,6 +1461,7 @@ class AppViewModel(
             "now" -> "now"
             else -> "after_school"
         }
+        clearTransitManualAnchor()
         _uiState.update { it.copy(transitMode = norm, transitModeManual = true, transitConnections = emptyList()) }
         loadTransitConnections()
     }
@@ -1460,6 +1471,68 @@ class AppViewModel(
         val parts = clean.split(":")
         if (parts.size >= 2) LocalTime.of(parts[0].toInt(), parts[1].toInt()) else null
     }.getOrNull()
+
+    private fun hasAfternoonLunchBreak(hours: List<cz.jonas.bakaplus.data.model.TimetableHour>): Boolean {
+        val sorted = hours
+            .mapNotNull { h ->
+                val b = parseHourClock(h.beginTime) ?: return@mapNotNull null
+                val e = parseHourClock(h.endTime) ?: return@mapNotNull null
+                b to e
+            }
+            .sortedBy { it.first }
+        for (i in 0 until sorted.lastIndex) {
+            val prevEnd = sorted[i].second
+            val nextBegin = sorted[i + 1].first
+            val gapMin = java.time.Duration.between(prevEnd, nextBegin).toMinutes()
+            if (gapMin >= 30 && prevEnd.hour >= 11) return true
+        }
+        return false
+    }
+
+    private fun effectiveAfterSchoolBufferMinutes(
+        cfg: TransitConfig,
+        ld: LocalDate,
+        hours: List<cz.jonas.bakaplus.data.model.TimetableHour>?
+    ): Int {
+        val dow = ld.dayOfWeek.value // 1=Mon .. 7=Sun
+        if (dow in cfg.noLunchDays) return cfg.afternoonBufferMinutes
+        if (cfg.skipLunchOnAfternoon && hours != null && hasAfternoonLunchBreak(hours)) {
+            return cfg.afternoonBufferMinutes
+        }
+        return cfg.lunchMinutes
+    }
+
+    private fun resolveAutoTransitMode(cfg: TransitConfig): String {
+        val forced = cfg.defaultMode
+        if (forced == "morning" && cfg.morningEnabled) return "morning"
+        if (forced == "after_school") return "after_school"
+        if (forced == "now") return "now"
+
+        if (!cfg.morningEnabled) return "after_school"
+        val zone = ZoneId.systemDefault()
+        val now = Instant.now().atZone(zone)
+        val today = now.toLocalDate()
+        val dow = today.dayOfWeek.value
+        val todayHours = _uiState.value.timetableDays
+            .firstOrNull { !it.isHoliday && it.date?.take(10) == today.toString() }
+            ?.hours
+            ?.filter { !it.isEmpty && !it.change?.type.equals("Canceled", true) && !it.change?.type.equals("Removed", true) }
+            .orEmpty()
+        val todayFirst = todayHours.mapNotNull { parseHourClock(it.beginTime) }.minOrNull()
+        val todayLast = if (cfg.useTimetableEnd && todayHours.isNotEmpty()) {
+            todayHours.mapNotNull { parseHourClock(it.endTime) }.maxOrNull()
+        } else {
+            cfg.customEndTimes[dow]?.let(::parseHourClock)
+        }
+        if (todayFirst != null && now.toLocalTime().isBefore(todayFirst)) return "morning"
+        if (todayLast != null) {
+            val switchAt = today.atTime(todayLast).plusMinutes(cfg.eveningSwitchMinutes.toLong()).atZone(zone)
+            if (now.isAfter(switchAt)) return "morning"
+        } else if (now.hour < 10) {
+            return "morning"
+        }
+        return "after_school"
+    }
 
     data class TransitTarget(val iso: String, val arriveBy: Boolean, val label: String)
 
@@ -1497,7 +1570,7 @@ class AppViewModel(
                     else {
                         val dt = ld.atTime(boundary).atZone(zone)
                         if (mode == "morning") dt.isAfter(now)
-                        else dt.plusMinutes(cfg.lunchMinutes.toLong()).isAfter(now)
+                        else dt.plusMinutes(effectiveAfterSchoolBufferMinutes(cfg, ld, hours).toLong()).isAfter(now)
                     }
                 }
             }
@@ -1515,17 +1588,39 @@ class AppViewModel(
         }
 
         // after_school
-        if (candidateDay != null) {
+        if (candidateDay != null && cfg.useTimetableEnd) {
             val (ld, _, hours) = candidateDay
             val lastEnd = hours.mapNotNull { parseHourClock(it.endTime) }.maxOrNull()
             if (lastEnd != null) {
-                val depDt = ld.atTime(lastEnd).plusMinutes(cfg.lunchMinutes.toLong()).atZone(zone)
+                val buf = effectiveAfterSchoolBufferMinutes(cfg, ld, hours)
+                val depDt = ld.atTime(lastEnd).plusMinutes(buf.toLong()).atZone(zone)
                 val finalDt = if (depDt.toInstant().isBefore(Instant.now())) Instant.now() else depDt.toInstant()
                 val dayPrefix = if (ld == today) "Po škole" else if (ld == today.plusDays(1)) "Zítra po škole" else "${ld.dayOfMonth}. ${ld.monthValue}."
                 val t = depDt.toLocalTime()
                 val label = "$dayPrefix · od ${t.hour}:${t.minute.toString().padStart(2, '0')}"
                 return TransitTarget(finalDt.toString(), false, label)
             }
+        }
+        // Fallback or manual customEndTimes
+        var fallbackDate = today
+        var customEnd = cfg.customEndTimes[fallbackDate.dayOfWeek.value]?.let(::parseHourClock)
+        if (customEnd != null) {
+            val buf = effectiveAfterSchoolBufferMinutes(cfg, fallbackDate, null)
+            val depDt = fallbackDate.atTime(customEnd).plusMinutes(buf.toLong()).atZone(zone)
+            if (depDt.isAfter(now)) {
+                val t = depDt.toLocalTime()
+                return TransitTarget(depDt.toInstant().toString(), false, "Po škole · od ${t.hour}:${t.minute.toString().padStart(2, '0')}")
+            }
+        }
+        fallbackDate = today.plusDays(1)
+        while (fallbackDate.dayOfWeek.value > 5) fallbackDate = fallbackDate.plusDays(1)
+        customEnd = cfg.customEndTimes[fallbackDate.dayOfWeek.value]?.let(::parseHourClock)
+        if (customEnd != null && !cfg.useTimetableEnd) {
+            val buf = effectiveAfterSchoolBufferMinutes(cfg, fallbackDate, null)
+            val depDt = fallbackDate.atTime(customEnd).plusMinutes(buf.toLong()).atZone(zone)
+            val t = depDt.toLocalTime()
+            val dayPrefix = if (fallbackDate == today.plusDays(1)) "Zítra po škole" else "${fallbackDate.dayOfMonth}. ${fallbackDate.monthValue}."
+            return TransitTarget(depDt.toInstant().toString(), false, "$dayPrefix · od ${t.hour}:${t.minute.toString().padStart(2, '0')}")
         }
         return TransitTarget(Instant.now().toString(), false, "Nejbližší spoje")
     }
@@ -1557,9 +1652,8 @@ class AppViewModel(
     ) {
         val cfg = _uiState.value.transitConfig
         var activeMode = _uiState.value.transitMode
-        if (!_uiState.value.transitModeManual && cfg.morningEnabled && timeIso == null) {
-            val nowHour = LocalTime.now().hour
-            activeMode = if (nowHour < 10) "morning" else "after_school"
+        if (!_uiState.value.transitModeManual && timeIso == null) {
+            activeMode = resolveAutoTransitMode(cfg)
             if (activeMode != _uiState.value.transitMode) {
                 _uiState.update { it.copy(transitMode = activeMode) }
             }
@@ -1571,12 +1665,34 @@ class AppViewModel(
             _uiState.update { it.copy(transitConnections = emptyList(), transitError = null, transitLoading = false, transitContextLabel = "") }
             return
         }
+
+        // Preserve pinned earlier connection when refreshing without an explicit timeIso
+        val activeAnchor = if (timeIso == null && manualTransitAnchorMode == activeMode) {
+            val a = manualTransitAnchorIso
+            val ts = a?.let { runCatching { Instant.parse(it) }.getOrNull() }
+            if (a != null && ts != null && ts.isAfter(Instant.now().minusSeconds(120))) a
+            else {
+                manualTransitAnchorIso = null
+                manualTransitAnchorMode = null
+                null
+            }
+        } else null
+
         val target = computeTransitDepartureTarget(activeMode)
-        val effectiveTime = timeIso ?: target.iso
-        val effectiveArriveBy = arriveBy ?: if (timeIso == null) target.arriveBy else false
+        val effectiveTime = timeIso ?: activeAnchor ?: target.iso
+        val effectiveArriveBy = arriveBy ?: if (timeIso == null && activeAnchor == null) target.arriveBy else false
         val limit = (numItineraries ?: cfg.maxResults).coerceIn(2, 12)
         viewModelScope.launch {
-            _uiState.update { it.copy(transitLoading = true, transitError = null, transitContextLabel = if (timeIso == null) target.label else it.transitContextLabel) }
+            _uiState.update {
+                it.copy(
+                    transitLoading = true,
+                    transitError = null,
+                    transitHasManualAnchor = activeAnchor != null || prepend,
+                    transitContextLabel = if (timeIso == null) {
+                        if (activeAnchor != null) "Dřívější spoje (${target.label})" else target.label
+                    } else it.transitContextLabel
+                )
+            }
             repo.fetchTransitConnections(
                 token = settings.sessionToken.takeIf { it.isNotBlank() },
                 fromId = from.id,
@@ -1602,11 +1718,20 @@ class AppViewModel(
                         }
                         else -> res.connections
                     }
+                    if (prepend && merged.isNotEmpty()) {
+                        val earliest = merged.first().let { it.firstBoardTime.ifBlank { it.startTime } }
+                        val eTs = runCatching { Instant.parse(earliest) }.getOrNull()
+                        if (earliest.isNotBlank() && (eTs == null || eTs.isAfter(Instant.now().minusSeconds(120)))) {
+                            manualTransitAnchorIso = earliest
+                            manualTransitAnchorMode = activeMode
+                        }
+                    }
                     state.copy(
                         transitConnections = merged,
                         transitIdosUrl = res.idosUrl,
                         transitLoading = false,
-                        transitError = null
+                        transitError = null,
+                        transitHasManualAnchor = manualTransitAnchorIso != null && manualTransitAnchorMode == activeMode
                     )
                 }
                 if (showFeedback) notifyToast("Spoje aktualizovány")

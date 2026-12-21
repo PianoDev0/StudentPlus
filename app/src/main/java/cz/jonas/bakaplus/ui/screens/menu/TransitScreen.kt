@@ -1,5 +1,7 @@
 package cz.jonas.bakaplus.ui.screens.menu
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,9 +26,12 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -47,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -287,14 +293,41 @@ private fun TransitDeparturesTab(
                                 Icon(Icons.Rounded.SwapHoriz, contentDescription = null, tint = Color(0xFF06B6D4), modifier = Modifier.size(16.dp))
                                 Text(to.name, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                             }
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(9.dp))
-                                    .clickable { viewModel.loadTransitConnections() },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = "Obnovit", modifier = Modifier.size(17.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (uiState.transitIdosUrl.isNotBlank()) {
+                                    val ctx = LocalContext.current
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .background(sem.accentBlue.copy(alpha = 0.16f), RoundedCornerShape(9.dp))
+                                            .border(1.dp, sem.accentBlue.copy(alpha = 0.30f), RoundedCornerShape(9.dp))
+                                            .clickable {
+                                                runCatching {
+                                                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uiState.transitIdosUrl)))
+                                                }
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                            contentDescription = "Zobrazit na webu",
+                                            tint = sem.accentBlue,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(9.dp))
+                                        .clickable {
+                                            viewModel.clearTransitManualAnchor()
+                                            viewModel.loadTransitConnections(showFeedback = true)
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = "Obnovit", modifier = Modifier.size(17.dp))
+                                }
                             }
                         }
                     }
@@ -589,61 +622,126 @@ private fun TransitSettingsTab(
         item {
             FastCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Zastávka u školy", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                    StopSearchField(
-                        value = fromQuery,
-                        onValueChange = { fromQuery = it },
-                        placeholder = "Hledat zastávku…"
-                    )
-                    if (searchingFrom) Text("Hledám…", fontSize = 11.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                    fromResults.take(5).forEach { stop ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(
-                                    if (sem.isDark) Color.White.copy(alpha = 0.05f) else Color(0xFFF4F6FA),
-                                    RoundedCornerShape(9.dp)
-                                )
-                                .clickable {
-                                    fromQuery = stop.name
-                                    fromResults = emptyList()
-                                    viewModel.updateTransitConfig { it.copy(fromStop = stop, enabled = true) }
-                                }
-                                .padding(horizontal = 10.dp, vertical = 8.dp)
-                        ) {
-                            Column {
-                                Text(stop.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                if (stop.area.isNotBlank()) Text(stop.area, fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Trasa a zastávky", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                            Text(
+                                "Podporuje zastávky v Česku (IDOS) i na Slovensku (cp.sk)",
+                                fontSize = 11.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            )
+                        }
+                        if (cfg.fromStop != null || cfg.toStop != null) {
+                            Box(
+                                modifier = Modifier
+                                    .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        val prevFrom = cfg.fromStop
+                                        val prevTo = cfg.toStop
+                                        fromQuery = prevTo?.name.orEmpty()
+                                        toQuery = prevFrom?.name.orEmpty()
+                                        fromResults = emptyList()
+                                        toResults = emptyList()
+                                        viewModel.updateTransitConfig { it.copy(fromStop = prevTo, toStop = prevFrom) }
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                            ) {
+                                Text("⇄ Prohodit", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
 
+                    Text("Zastávka u školy", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    StopSearchField(
+                        value = fromQuery,
+                        onValueChange = { fromQuery = it },
+                        placeholder = "Např. Praha, Florenc nebo Bratislava…"
+                    )
+                    if (searchingFrom) Text("Hledám…", fontSize = 11.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    fromResults.take(5).forEach { stop ->
+                        TransitStopResultRow(stop = stop) {
+                            fromQuery = stop.name
+                            fromResults = emptyList()
+                            viewModel.updateTransitConfig { it.copy(fromStop = stop, enabled = true) }
+                        }
+                    }
+
                     Spacer(Modifier.height(4.dp))
-                    Text("Cílová zastávka (domů)", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                    Text("Cílová zastávka (domů)", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     StopSearchField(
                         value = toQuery,
                         onValueChange = { toQuery = it },
-                        placeholder = "Hledat zastávku…"
+                        placeholder = "Např. Praha, Hlavní nádraží nebo Košice…"
                     )
                     if (searchingTo) Text("Hledám…", fontSize = 11.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     toResults.take(5).forEach { stop ->
-                        Box(
+                        TransitStopResultRow(stop = stop) {
+                            toQuery = stop.name
+                            toResults = emptyList()
+                            viewModel.updateTransitConfig { it.copy(toStop = stop, enabled = true) }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Výchozí chování na Přehledu
+        item {
+            FastCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column {
+                        Text("Výchozí chování na Přehledu", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                        Text(
+                            "Které spoje se mají ukazovat automaticky po otevření aplikace",
+                            fontSize = 11.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("auto" to "Auto", "morning" to "Do školy", "after_school" to "Po škole", "now" to "Teď").forEach { (m, label) ->
+                            val sel = cfg.defaultMode == m
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .background(if (sel) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(9.dp))
+                                    .clickable { viewModel.updateTransitConfig { it.copy(defaultMode = m) } }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else MiuixTheme.colorScheme.onSurface, maxLines = 1)
+                            }
+                        }
+                    }
+                    if (cfg.defaultMode == "auto" && cfg.morningEnabled) {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(
-                                    if (sem.isDark) Color.White.copy(alpha = 0.05f) else Color(0xFFF4F6FA),
-                                    RoundedCornerShape(9.dp)
-                                )
-                                .clickable {
-                                    toQuery = stop.name
-                                    toResults = emptyList()
-                                    viewModel.updateTransitConfig { it.copy(toStop = stop, enabled = true) }
-                                }
-                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .background(if (sem.isDark) Color.White.copy(alpha = 0.04f) else Color(0xFFF4F6FA), RoundedCornerShape(11.dp))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column {
-                                Text(stop.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                if (stop.area.isNotBlank()) Text(stop.area, fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("Přepnout na zítřek (po konci školy)", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                Text("+${cfg.eveningSwitchMinutes} min", fontSize = 11.5.sp, fontWeight = FontWeight.Black, color = sem.accentBlue)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(30, 60, 90, 120).forEach { v ->
+                                    val sel = cfg.eveningSwitchMinutes == v
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .background(if (sel) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(8.dp))
+                                            .clickable { viewModel.updateTransitConfig { it.copy(eveningSwitchMinutes = v) } }
+                                            .padding(vertical = 6.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("+${v}m", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else MiuixTheme.colorScheme.onSurface)
+                                    }
+                                }
                             }
                         }
                     }
@@ -651,10 +749,224 @@ private fun TransitSettingsTab(
             }
         }
 
+        // Ranní spoje do školy
+        item {
+            FastCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(bottom = if (cfg.morningEnabled) 12.dp else 0.dp)) {
+                    SwitchPreference(
+                        title = "Ranní spoje do školy",
+                        summary = "Hledá příjezd před začátkem 1. hodiny",
+                        checked = cfg.morningEnabled,
+                        onCheckedChange = { enabled -> viewModel.updateTransitConfig { it.copy(morningEnabled = enabled) } }
+                    )
+                    if (cfg.morningEnabled) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            TransitMinuteStepperBox(
+                                title = "Rezerva před 1. hodinou",
+                                subtitle = "Kolik minut před zvoněním chceš dorazit",
+                                value = cfg.morningBufferMinutes,
+                                presets = listOf(5, 10, 15, 20, 30),
+                                step = 5,
+                                maxVal = 90,
+                                onChange = { v -> viewModel.updateTransitConfig { it.copy(morningBufferMinutes = v) } }
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(if (sem.isDark) Color.White.copy(alpha = 0.04f) else Color(0xFFF4F6FA), RoundedCornerShape(11.dp))
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Záložní začátek", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    TransitTimeStepper(
+                                        time = cfg.morningFallbackTime,
+                                        onChange = { t -> viewModel.updateTransitConfig { it.copy(morningFallbackTime = t) } }
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf("07:30", "08:00", "08:55").forEach { v ->
+                                        val sel = cfg.morningFallbackTime == v
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .background(if (sel) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(8.dp))
+                                                .clickable { viewModel.updateTransitConfig { it.copy(morningFallbackTime = v) } }
+                                                .padding(vertical = 6.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(v, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else MiuixTheme.colorScheme.onSurface)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Konec vyučování a oběd
+        item {
+            FastCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(bottom = 12.dp)) {
+                    SwitchPreference(
+                        title = "Brát konec vyučování z rozvrhu",
+                        summary = "Automaticky podle poslední hodiny, jinak pevné časy níže",
+                        checked = cfg.useTimetableEnd,
+                        onCheckedChange = { enabled -> viewModel.updateTransitConfig { it.copy(useTimetableEnd = enabled) } }
+                    )
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        TransitMinuteStepperBox(
+                            title = "Čas na oběd a přesun",
+                            subtitle = "Přičte se po poslední hodině",
+                            value = cfg.lunchMinutes,
+                            presets = listOf(0, 10, 20, 30, 45),
+                            step = 5,
+                            maxVal = 180,
+                            onChange = { v -> viewModel.updateTransitConfig { it.copy(lunchMinutes = v) } }
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(if (sem.isDark) Color.White.copy(alpha = 0.04f) else Color(0xFFF4F6FA), RoundedCornerShape(11.dp))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text("Oběd před odpoledkou (automaticky)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "Při pauze ≥ 30 min před odpoledkou nepřičte oběd po škole",
+                                        fontSize = 10.5.sp,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .background(
+                                            if (cfg.skipLunchOnAfternoon) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh,
+                                            RoundedCornerShape(8.dp)
+                                        )
+                                        .clickable { viewModel.updateTransitConfig { it.copy(skipLunchOnAfternoon = !it.skipLunchOnAfternoon) } }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = if (cfg.skipLunchOnAfternoon) "Zap" else "Vyp",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (cfg.skipLunchOnAfternoon) Color.White else MiuixTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("Přesun na zastávku (bez oběda)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                Text("${cfg.afternoonBufferMinutes} min", fontSize = 11.sp, fontWeight = FontWeight.Black, color = sem.accentBlue)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(0, 5, 10, 15).forEach { v ->
+                                    val sel = cfg.afternoonBufferMinutes == v
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .background(if (sel) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(8.dp))
+                                            .clickable { viewModel.updateTransitConfig { it.copy(afternoonBufferMinutes = v) } }
+                                            .padding(vertical = 6.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("${v}m", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else MiuixTheme.colorScheme.onSurface)
+                                    }
+                                }
+                            }
+                            Text("Dny bez oběda po škole", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(1 to "Po", 2 to "Út", 3 to "St", 4 to "Čt", 5 to "Pá").forEach { (dow, short) ->
+                                    val active = dow in cfg.noLunchDays
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .background(
+                                                if (active) sem.accentBlue.copy(alpha = 0.2f) else MiuixTheme.colorScheme.surfaceContainerHigh,
+                                                RoundedCornerShape(8.dp)
+                                            )
+                                            .border(
+                                                1.dp,
+                                                if (active) sem.accentBlue.copy(alpha = 0.5f) else Color.Transparent,
+                                                RoundedCornerShape(8.dp)
+                                            )
+                                            .clickable {
+                                                val nextDays = if (active) cfg.noLunchDays - dow else cfg.noLunchDays + dow
+                                                viewModel.updateTransitConfig { it.copy(noLunchDays = nextDays) }
+                                            }
+                                            .padding(vertical = 6.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(short, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = if (active) sem.accentBlue else MiuixTheme.colorScheme.onSurface)
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = if (cfg.useTimetableEnd) "Záložní časy konce (bez rozvrhu)" else "Konec školy podle dne",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            )
+                            Text(
+                                text = "Použít Po na vše",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = sem.accentBlue,
+                                modifier = Modifier.clickable {
+                                    val mon = cfg.customEndTimes[1] ?: "14:00"
+                                    val all = (1..5).associateWith { mon }
+                                    viewModel.updateTransitConfig { it.copy(customEndTimes = all) }
+                                }
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(1 to "Pondělí", 2 to "Úterý", 3 to "Středa", 4 to "Čtvrtek", 5 to "Pátek").forEach { (dow, label) ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(if (sem.isDark) Color.White.copy(alpha = 0.04f) else Color(0xFFF4F6FA), RoundedCornerShape(10.dp))
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                    TransitTimeStepper(
+                                        time = cfg.customEndTimes[dow] ?: if (dow == 5) "13:00" else "14:00",
+                                        onChange = { nextT ->
+                                            val updated = cfg.customEndTimes.toMutableMap().apply { put(dow, nextT) }
+                                            viewModel.updateTransitConfig { it.copy(customEndTimes = updated) }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Filtry a zobrazení spojů
         item {
             FastCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Doprava a přestupy", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                    Column {
+                        Text("Filtry a zobrazení spojů", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                        Text("Přestupy, dopravní prostředky a počet výsledků", fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    }
+                    Text("Typ dopravy", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("all" to "Vše", "bus" to "Bus", "train" to "Vlak", "mhd" to "MHD").forEach { (m, label) ->
                             val sel = cfg.transportModes == m
@@ -670,9 +982,9 @@ private fun TransitSettingsTab(
                             }
                         }
                     }
-                    Text("Max. přestupů", fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    Text("Maximální počet přestupů", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(-1 to "Neom.", 0 to "0", 1 to "1", 2 to "2").forEach { (t, label) ->
+                        listOf(-1 to "Libovolně", 0 to "Přímé", 1 to "Max 1", 2 to "Max 2").forEach { (t, label) ->
                             val sel = cfg.maxTransfers == t
                             Box(
                                 modifier = Modifier
@@ -682,7 +994,24 @@ private fun TransitSettingsTab(
                                     .padding(vertical = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else MiuixTheme.colorScheme.onSurface)
+                                Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else MiuixTheme.colorScheme.onSurface, maxLines = 1)
+                            }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Počet zobrazených spojů", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(3, 4, 6, 8).forEach { cnt ->
+                                val sel = cfg.maxResults == cnt
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 34.dp, height = 30.dp)
+                                        .background(if (sel) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(8.dp))
+                                        .clickable { viewModel.updateTransitConfig { it.copy(maxResults = cnt) } },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(cnt.toString(), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else MiuixTheme.colorScheme.onSurface)
+                                }
                             }
                         }
                     }
@@ -716,4 +1045,169 @@ private fun StopSearchField(
         onQueryChange = onValueChange,
         placeholder = placeholder
     )
+}
+
+@Composable
+private fun TransitStopResultRow(
+    stop: TransitStop,
+    onClick: () -> Unit
+) {
+    val sem = LocalStudentColors.current
+    val isSk = stop.country.equals("SK", ignoreCase = true)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                if (sem.isDark) Color.White.copy(alpha = 0.05f) else Color(0xFFF4F6FA),
+                RoundedCornerShape(9.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(stop.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (stop.area.isNotBlank()) {
+                Text(stop.area, fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (stop.country.isNotBlank()) {
+            Box(
+                modifier = Modifier
+                    .background(
+                        if (isSk) sem.accentBlue.copy(alpha = 0.16f)
+                        else if (sem.isDark) Color.White.copy(alpha = 0.10f)
+                        else Color(0xFFE2E8F0),
+                        RoundedCornerShape(5.dp)
+                    )
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = stop.country.uppercase(),
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Black,
+                    color = if (isSk) sem.accentBlue else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransitMinuteStepperBox(
+    title: String,
+    subtitle: String,
+    value: Int,
+    presets: List<Int>,
+    step: Int,
+    maxVal: Int,
+    onChange: (Int) -> Unit
+) {
+    val sem = LocalStudentColors.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(if (sem.isDark) Color.White.copy(alpha = 0.04f) else Color(0xFFF4F6FA), RoundedCornerShape(11.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(title, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(subtitle, fontSize = 10.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(8.dp))
+                        .clickable { onChange((value - step).coerceAtLeast(0)) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Remove, contentDescription = "Méně", modifier = Modifier.size(14.dp))
+                }
+                Text(
+                    text = "${value}m",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Black,
+                    color = sem.accentBlue,
+                    modifier = Modifier.widthIn(min = 34.dp)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(8.dp))
+                        .clickable { onChange((value + step).coerceAtMost(maxVal)) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = "Více", modifier = Modifier.size(14.dp))
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            presets.forEach { v ->
+                val sel = value == v
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .background(if (sel) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(8.dp))
+                        .clickable { onChange(v) }
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (v == 0) "Bez" else "${v}m",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (sel) Color.White else MiuixTheme.colorScheme.onSurface,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransitTimeStepper(
+    time: String,
+    onChange: (String) -> Unit
+) {
+    val parts = time.split(":")
+    val totalMin = ((parts.getOrNull(0)?.toIntOrNull() ?: 14) * 60 + (parts.getOrNull(1)?.toIntOrNull() ?: 0)).coerceIn(0, 23 * 60 + 59)
+    fun formatMin(m: Int): String {
+        val clamped = ((m % (24 * 60)) + (24 * 60)) % (24 * 60)
+        return "${(clamped / 60).toString().padStart(2, '0')}:${(clamped % 60).toString().padStart(2, '0')}"
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(8.dp))
+                .clickable { onChange(formatMin(totalMin - 15)) },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Rounded.Remove, contentDescription = "O 15 min dříve", modifier = Modifier.size(14.dp))
+        }
+        Text(
+            text = formatMin(totalMin),
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Black,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(8.dp))
+                .clickable { onChange(formatMin(totalMin + 15)) },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Rounded.Add, contentDescription = "O 15 min později", modifier = Modifier.size(14.dp))
+        }
+    }
 }

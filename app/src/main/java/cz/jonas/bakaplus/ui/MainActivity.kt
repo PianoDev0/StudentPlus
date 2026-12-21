@@ -184,15 +184,33 @@ class MainActivity : AppCompatActivity() {
             val lifecycleOwner = LocalLifecycleOwner.current
             val biometricLockState = rememberUpdatedState(uiState.biometricLock)
             val isAuthenticatedState = rememberUpdatedState(uiState.isAuthenticated)
+            val isUnlockedState = rememberUpdatedState(uiState.isUnlocked)
+            val transitCfgState = rememberUpdatedState(uiState.transitConfig)
             DisposableEffect(lifecycleOwner) {
+                var wasInBackground = false
                 val observer = LifecycleEventObserver { _, event ->
-                    if (event == Lifecycle.Event.ON_STOP &&
-                        !this@MainActivity.isChangingConfigurations &&
-                        !DeviceSupport.isBiometricPromptActive &&
-                        biometricLockState.value &&
-                        isAuthenticatedState.value
-                    ) {
-                        viewModel.setUnlocked(false)
+                    when (event) {
+                        Lifecycle.Event.ON_STOP -> {
+                            wasInBackground = true
+                            if (!this@MainActivity.isChangingConfigurations &&
+                                !DeviceSupport.isBiometricPromptActive &&
+                                biometricLockState.value &&
+                                isAuthenticatedState.value
+                            ) {
+                                viewModel.setUnlocked(false)
+                            }
+                        }
+                        Lifecycle.Event.ON_RESUME -> {
+                            if (wasInBackground && isAuthenticatedState.value && isUnlockedState.value) {
+                                wasInBackground = false
+                                viewModel.refreshAll(silent = true)
+                                val tCfg = transitCfgState.value
+                                if (tCfg.enabled && tCfg.fromStop != null && tCfg.toStop != null) {
+                                    viewModel.loadTransitConnections()
+                                }
+                            }
+                        }
+                        else -> Unit
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)

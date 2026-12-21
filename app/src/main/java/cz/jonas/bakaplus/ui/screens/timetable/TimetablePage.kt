@@ -70,6 +70,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -1603,6 +1604,7 @@ private fun TransitBottomSheet(
 ) {
     val sem = LocalStudentColors.current
     val context = LocalContext.current
+    val haptic = LocalHaptic.current
     val cfg = uiState.transitConfig
     val isMorning = uiState.transitMode == "morning"
     val from = if (isMorning) cfg.toStop else cfg.fromStop
@@ -1714,143 +1716,266 @@ private fun TransitBottomSheet(
                 )
             }
 
-            // Scrollable connections list
-            Column(
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .fillMaxWidth()
-                    .overScrollVertical()
-                    .verticalScroll(rememberScrollState(), overscrollEffect = null),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (uiState.transitConnections.isNotEmpty()) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = !uiState.transitLoading) {
-                                val firstIso = uiState.transitConnections.first().let { it.firstBoardTime.ifBlank { it.startTime } }
-                                val target = runCatching { Instant.parse(firstIso).minusSeconds(3600).toString() }.getOrNull()
-                                if (target != null) {
-                                    viewModel.loadTransitConnections(timeIso = target, arriveBy = false, numItineraries = 4, prepend = true)
-                                }
-                            },
-                        shape = RoundedCornerShape(10.dp),
-                        color = MiuixTheme.colorScheme.surfaceContainer
-                    ) {
-                        Box(Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                            Text("↑ Načíst dřívější spoje", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            // Scrollable connections list with elastic pull-down (earlier) & pull-up (later) gestures
+            val sheetScrollState = rememberScrollState()
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val pullTriggerPx = remember(density) { with(density) { 54.dp.toPx() } }
+            val maxPullPx = remember(density) { with(density) { 82.dp.toPx() } }
+            var pullOffsetPx by remember { mutableFloatStateOf(0f) }
+
+            val triggerLoadEarlier: () -> Unit = {
+                if (!uiState.transitLoading && uiState.transitConnections.isNotEmpty()) {
+                    val firstIso = uiState.transitConnections.first().let { it.firstBoardTime.ifBlank { it.startTime } }
+                    val minNow = Instant.now().plusSeconds(120)
+                    val firstTs = runCatching { Instant.parse(firstIso) }.getOrNull()
+                    if (firstTs == null || firstTs.isAfter(minNow)) {
+                        val target = firstTs?.minusSeconds(3600)?.let { if (it.isBefore(Instant.now())) Instant.now() else it }
+                        if (target != null) {
+                            haptic("tick")
+                            viewModel.loadTransitConnections(timeIso = target.toString(), arriveBy = false, numItineraries = 6, prepend = true)
                         }
+                    } else {
+                        viewModel.notifyToast("Žádné dřívější spoje už dnes nejedou", false)
                     }
                 }
-
-                if (uiState.transitLoading && uiState.transitConnections.isEmpty()) {
-                    TransitSkeleton(count = 3)
-                } else if (!uiState.transitError.isNullOrBlank() && uiState.transitConnections.isEmpty()) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        color = MiuixTheme.colorScheme.surfaceContainer
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(18.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(uiState.transitError, fontSize = 12.5.sp, color = sem.danger)
-                            Button(onClick = { viewModel.loadTransitConnections() }, colors = ButtonDefaults.buttonColorsPrimary()) {
-                                Text("Zkusit znovu", color = Color.White, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                } else if (uiState.transitConnections.isEmpty()) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        color = MiuixTheme.colorScheme.surfaceContainer
-                    ) {
-                        Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
-                            Text("V zvoleném čase nebyly nalezeny žádné spoje.", fontSize = 12.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                        }
-                    }
-                } else {
-                    uiState.transitConnections.forEach { conn ->
-                        val key = "${conn.firstBoardTime.ifBlank { conn.startTime }}|${conn.endTime}|${conn.summaryLines.joinToString(",")}"
-                        val expanded = expandedKey == key
-                        TransitSheetConnectionCard(
-                            conn = conn,
-                            expanded = expanded,
-                            onClick = { expandedKey = if (expanded) null else key }
-                        )
-                    }
-
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = !uiState.transitLoading) {
-                                val lastIso = uiState.transitConnections.last().let { it.firstBoardTime.ifBlank { it.startTime } }
-                                val target = runCatching { Instant.parse(lastIso).plusSeconds(120).toString() }.getOrNull()
-                                if (target != null) {
-                                    viewModel.loadTransitConnections(timeIso = target, arriveBy = false, numItineraries = 5, append = true)
-                                }
-                            },
-                        shape = RoundedCornerShape(10.dp),
-                        color = MiuixTheme.colorScheme.surfaceContainer
-                    ) {
-                        Box(Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                            Text(
-                                text = if (uiState.transitLoading) "Načítám…" else "↓ Načíst další spoje",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                            )
-                        }
+            }
+            val triggerLoadLater: () -> Unit = {
+                if (!uiState.transitLoading && uiState.transitConnections.isNotEmpty()) {
+                    val lastIso = uiState.transitConnections.last().let { it.firstBoardTime.ifBlank { it.startTime } }
+                    val target = runCatching { Instant.parse(lastIso).plusSeconds(120).toString() }.getOrNull()
+                    if (target != null) {
+                        haptic("tick")
+                        viewModel.loadTransitConnections(timeIso = target, arriveBy = false, numItineraries = 5, append = true)
                     }
                 }
             }
 
-            // Footer actions (IDOS + Nastavení)
+            val pullConnection = remember(pullTriggerPx, maxPullPx, uiState.transitLoading, uiState.transitConnections) {
+                object : NestedScrollConnection {
+                    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                        if (source == NestedScrollSource.UserInput && pullOffsetPx != 0f) {
+                            val next = if (pullOffsetPx > 0f && available.y < 0f) {
+                                (pullOffsetPx + available.y * 0.45f).coerceAtLeast(0f)
+                            } else if (pullOffsetPx < 0f && available.y > 0f) {
+                                (pullOffsetPx + available.y * 0.45f).coerceAtMost(0f)
+                            } else return Offset.Zero
+                            pullOffsetPx = next
+                            return Offset(0f, available.y)
+                        }
+                        return Offset.Zero
+                    }
+
+                    override fun onPostScroll(
+                        consumed: Offset,
+                        available: Offset,
+                        source: NestedScrollSource
+                    ): Offset {
+                        if (source == NestedScrollSource.UserInput && available.y != 0f) {
+                            val next = (pullOffsetPx + available.y * 0.45f).coerceIn(-maxPullPx, maxPullPx)
+                            pullOffsetPx = next
+                            // Consume vertical overscroll so parent bottom sheet never dismisses while pulling earlier/later
+                            return Offset(0f, available.y)
+                        }
+                        return Offset.Zero
+                    }
+
+                    override suspend fun onPreFling(available: Velocity): Velocity {
+                        val currentPull = pullOffsetPx
+                        pullOffsetPx = 0f
+                        if (currentPull >= pullTriggerPx) {
+                            triggerLoadEarlier()
+                            return available
+                        } else if (currentPull <= -pullTriggerPx) {
+                            triggerLoadLater()
+                            return available
+                        }
+                        return Velocity.Zero
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .fillMaxWidth()
+                    .nestedScroll(pullConnection)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer { translationY = pullOffsetPx }
+                        .verticalScroll(sheetScrollState, overscrollEffect = null),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (uiState.transitLoading && uiState.transitConnections.isEmpty()) {
+                        TransitSkeleton(count = 3)
+                    } else if (!uiState.transitError.isNullOrBlank() && uiState.transitConnections.isEmpty()) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = MiuixTheme.colorScheme.surfaceContainer
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(18.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(uiState.transitError, fontSize = 12.5.sp, color = sem.danger)
+                                Button(onClick = { viewModel.loadTransitConnections() }, colors = ButtonDefaults.buttonColorsPrimary()) {
+                                    Text("Zkusit znovu", color = Color.White, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    } else if (uiState.transitConnections.isEmpty()) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = MiuixTheme.colorScheme.surfaceContainer
+                        ) {
+                            Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
+                                Text("V zvoleném čase nebyly nalezeny žádné spoje.", fontSize = 12.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                            }
+                        }
+                    } else {
+                        uiState.transitConnections.forEach { conn ->
+                            val key = "${conn.firstBoardTime.ifBlank { conn.startTime }}|${conn.endTime}|${conn.summaryLines.joinToString(",")}"
+                            val expanded = expandedKey == key
+                            TransitSheetConnectionCard(
+                                conn = conn,
+                                expanded = expanded,
+                                onClick = { expandedKey = if (expanded) null else key }
+                            )
+                        }
+
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(enabled = !uiState.transitLoading) { triggerLoadLater() },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MiuixTheme.colorScheme.surfaceContainer
+                        ) {
+                            Box(Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = if (uiState.transitLoading) "Načítám…" else "↓ Další spoje",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (kotlin.math.abs(pullOffsetPx) > 12f) {
+                    val isTop = pullOffsetPx > 0f
+                    val ready = kotlin.math.abs(pullOffsetPx) >= pullTriggerPx
+                    Box(
+                        modifier = Modifier
+                            .align(if (isTop) Alignment.TopCenter else Alignment.BottomCenter)
+                            .padding(vertical = 6.dp)
+                            .background(sem.accentBlue, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = when {
+                                isTop && ready -> "↑ Uvolni pro dřívější"
+                                isTop -> "↓ Táhni pro dřívější"
+                                ready -> "↓ Uvolni pro další spoje"
+                                else -> "↑ Táhni pro další spoje"
+                            },
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+
+            // Footer actions (Aktualizovat + Nastavit zastávky + icon-only IDOS/cp.sk link)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Surface(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(enabled = !uiState.transitLoading) {
+                            haptic("tick")
+                            expandedKey = null
+                            viewModel.clearTransitManualAnchor()
+                            viewModel.loadTransitConnections(showFeedback = true)
+                        },
+                    shape = RoundedCornerShape(12.dp),
+                    color = MiuixTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Aktualizovat", modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = if (uiState.transitLoading) "Hledám…" else "Aktualizovat",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onOpenFullTransit),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MiuixTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = "Nastavit zastávky",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
                 if (uiState.transitIdosUrl.isNotBlank()) {
                     Surface(
                         modifier = Modifier
-                            .weight(1f)
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
                             .clickable {
                                 runCatching {
                                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uiState.transitIdosUrl)))
                                 }
                             },
                         shape = RoundedCornerShape(12.dp),
-                        color = MiuixTheme.colorScheme.surfaceContainerHigh
+                        color = sem.accentBlue.copy(alpha = 0.16f)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(vertical = 10.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .border(1.dp, sem.accentBlue.copy(alpha = 0.30f), RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Otevřít na IDOS", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                            Icon(
+                                imageVector = Icons.Rounded.OpenInNew,
+                                contentDescription = "Zobrazit na webu",
+                                tint = sem.accentBlue,
+                                modifier = Modifier.size(17.dp)
+                            )
                         }
-                    }
-                }
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable(onClick = onOpenFullTransit),
-                    shape = RoundedCornerShape(12.dp),
-                    color = MiuixTheme.colorScheme.surfaceContainerHigh
-                ) {
-                    Row(
-                        modifier = Modifier.padding(vertical = 10.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Nastavení", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
