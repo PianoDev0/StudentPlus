@@ -2998,7 +2998,7 @@ fun SettingsScreen(
                             pos = SettingCardPos.MIDDLE,
                             icon = Icons.Rounded.Sync,
                             title = "Sync nastavení",
-                            summary = "Synchronizovat vzhled a widgety na tento školní účet",
+                            summary = "Synchronizovat nastavení mezi zařízeními přes účet Student+",
                             checked = activeSchool.syncSettingsEnabled,
                             onCheckedChange = { viewModel.toggleAccountSync(activeSchool.id) }
                         )

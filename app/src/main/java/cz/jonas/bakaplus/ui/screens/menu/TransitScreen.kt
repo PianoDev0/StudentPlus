@@ -1,5 +1,6 @@
 package cz.jonas.bakaplus.ui.screens.menu
 
+import android.app.TimePickerDialog
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -1178,8 +1180,11 @@ private fun TransitTimeStepper(
     time: String,
     onChange: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val parts = time.split(":")
     val totalMin = ((parts.getOrNull(0)?.toIntOrNull() ?: 14) * 60 + (parts.getOrNull(1)?.toIntOrNull() ?: 0)).coerceIn(0, 23 * 60 + 59)
+    val hour = totalMin / 60
+    val minute = totalMin % 60
     fun formatMin(m: Int): String {
         val clamped = ((m % (24 * 60)) + (24 * 60)) % (24 * 60)
         return "${(clamped / 60).toString().padStart(2, '0')}:${(clamped % 60).toString().padStart(2, '0')}"
@@ -1194,12 +1199,31 @@ private fun TransitTimeStepper(
         ) {
             Icon(Icons.Rounded.Remove, contentDescription = "O 15 min dříve", modifier = Modifier.size(14.dp))
         }
-        Text(
-            text = formatMin(totalMin),
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Black,
-            modifier = Modifier.padding(horizontal = 4.dp)
-        )
+        Row(
+            modifier = Modifier
+                .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(8.dp))
+                .clickable {
+                    TimePickerDialog(
+                        context,
+                        { _, h, m ->
+                            onChange("${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}")
+                        },
+                        hour,
+                        minute,
+                        true
+                    ).show()
+                }
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Rounded.Schedule, contentDescription = "Vybrat čas", modifier = Modifier.size(13.dp))
+            Text(
+                text = formatMin(totalMin),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Black
+            )
+        }
         Box(
             modifier = Modifier
                 .size(28.dp)
