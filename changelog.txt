@@ -1,0 +1,7 @@
+**Student+ v3.0.0 (Native):**
+- Kompletně nová nativní Android aplikace v Jetpack Compose / Miuix (Android 12+)
+- Offline režim s rychlým startem z mezipaměti a kratšími timeouty při blokování školního serveru
+- Integrovaný Qero chat s podporou offline stavu a WebSocket připojení
+- Dopravní spoje (IDOS / cp.sk) včetně slovenské podpory, 24h výběru času a POST API
+- Jídelna (Strava.cz / EduPage), domácí úkoly, známky, absence, Komens a widget rozvrhu
+- Automatická kontrola aktualizací s popup oknem a zobrazením changelogu
