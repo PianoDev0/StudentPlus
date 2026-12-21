@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.Close
@@ -60,6 +61,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Eco
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FreeBreakfast
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
@@ -109,6 +111,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.text.HtmlCompat
 import cz.jonas.bakaplus.BuildConfig
 import cz.jonas.bakaplus.data.model.CertificateTerm
 import cz.jonas.bakaplus.data.model.StravaDayGroup
@@ -175,51 +178,190 @@ import java.time.temporal.WeekFields
 import java.util.Locale
 import kotlin.math.roundToInt
 
+@Immutable
+private data class UiMeasureItem(
+    val typeLabel: String,
+    val isPraise: Boolean,
+    val dateLabel: String,
+    val cleanText: String
+)
+
 @Composable
 fun MeasuresScreen(uiState: AppUiState, bottomPadding: PaddingValues) {
+    val sem = LocalStudentColors.current
     val windowLayout = LocalWindowLayout.current
+    val uiMeasures = remember(uiState.measures) {
+        uiState.measures.map { m ->
+            val label = m.typeLabel.ifBlank { m.title }.ifBlank { "Opatření" }
+            val isPraise = m.typeId.trim().lowercase().startsWith("p") ||
+                label.lowercase().contains("pochval")
+            val parsedDate = m.date?.takeIf { it.isNotBlank() }?.let(::parseStravaDateSafe)
+            val dateLabel = parsedDate?.let { "${it.dayOfMonth}. ${it.monthValue}. ${it.year}" }
+                ?: m.date?.take(10).orEmpty()
+            val cleaned = if (m.text.contains('<')) {
+                HtmlCompat.fromHtml(m.text, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim()
+            } else {
+                m.text.trim()
+            }
+            UiMeasureItem(
+                typeLabel = label,
+                isPraise = isPraise,
+                dateLabel = dateLabel,
+                cleanText = cleaned
+            )
+        }
+    }
+
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
     ) {
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
-            .overScrollVertical(),
-        overscrollEffect = null,
-        contentPadding = PaddingValues(
-            start = 12.dp,
-            end = 12.dp,
-            top = 8.dp,
-            bottom = bottomPadding.calculateBottomPadding() + 20.dp
-        ),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        if (uiState.measures.isEmpty()) {
-            item {
-                if (uiState.isLoading) {
-                    MeasuresSkeleton()
-                } else {
-                    FastCard(Modifier.fillMaxWidth()) {
-                        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                            Text("Žádná opatření ani pochvaly", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
+                .overScrollVertical(),
+            overscrollEffect = null,
+            contentPadding = PaddingValues(
+                start = 12.dp,
+                end = 12.dp,
+                top = 8.dp,
+                bottom = bottomPadding.calculateBottomPadding() + 20.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (uiMeasures.isEmpty()) {
+                item(key = "measures_empty") {
+                    if (uiState.isLoading) {
+                        MeasuresSkeleton()
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .background(sem.accentBlue.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
+                                    .border(1.dp, sem.accentBlue.copy(alpha = 0.25f), RoundedCornerShape(16.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Star,
+                                    contentDescription = null,
+                                    tint = sem.accentBlue,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                            Text("Žádná opatření", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                "V systému se nenacházejí žádná výchovná opatření ani pochvaly.",
+                                fontSize = 12.5.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(uiMeasures.size, key = { idx -> "m_${idx}_${uiMeasures[idx].dateLabel}_${uiMeasures[idx].typeLabel}" }) { idx ->
+                    val item = uiMeasures[idx]
+                    val cardBg = when {
+                        item.isPraise && sem.isDark -> Color(0xFF141B29)
+                        item.isPraise -> Color(0xFFEFF6FF)
+                        sem.isDark -> Color(0xFF261418)
+                        else -> Color(0xFFFEF2F2)
+                    }
+                    val cardBorder = if (item.isPraise) {
+                        Color(0xFF3B82F6).copy(alpha = if (sem.isDark) 0.30f else 0.25f)
+                    } else {
+                        Color(0xFFEF4444).copy(alpha = if (sem.isDark) 0.30f else 0.25f)
+                    }
+                    val pillBg = if (item.isPraise) {
+                        Color(0xFF3B82F6).copy(alpha = if (sem.isDark) 0.16f else 0.12f)
+                    } else {
+                        Color(0xFFEF4444).copy(alpha = if (sem.isDark) 0.16f else 0.12f)
+                    }
+                    val pillBorder = if (item.isPraise) {
+                        Color(0xFF3B82F6).copy(alpha = 0.32f)
+                    } else {
+                        Color(0xFFEF4444).copy(alpha = 0.32f)
+                    }
+                    val accentText = if (item.isPraise) {
+                        if (sem.isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
+                    } else {
+                        if (sem.isDark) Color(0xFFF87171) else Color(0xFFDC2626)
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(cardBg, RoundedCornerShape(14.dp))
+                            .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .background(pillBg, RoundedCornerShape(7.dp))
+                                    .border(0.8.dp, pillBorder, RoundedCornerShape(7.dp))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (item.isPraise) Icons.Rounded.Star else Icons.Rounded.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = accentText,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = item.typeLabel,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accentText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (item.dateLabel.isNotBlank()) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CalendarToday,
+                                        contentDescription = null,
+                                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Text(
+                                        text = item.dateLabel,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
+                                }
+                            }
+                        }
+                        if (item.cleanText.isNotBlank()) {
+                            Text(
+                                text = item.cleanText,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (sem.isDark) Color(0xFFE4E4E7) else Color(0xFF27272A),
+                                lineHeight = 19.sp
+                            )
                         }
                     }
                 }
             }
-        } else {
-            items(uiState.measures) { m ->
-                FastCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(m.typeLabel.ifBlank { m.title }, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        if (m.text.isNotBlank()) Text(m.text, fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                        if (!m.date.isNullOrBlank()) Text(m.date.take(10), fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                    }
-                }
-            }
         }
-    }
     }
 }
 
@@ -1486,6 +1628,9 @@ private fun SettingsSectionHeader(
     }
 }
 
+private val squircleShape = RoundedCornerShape(10.dp)
+private val pillShape = RoundedCornerShape(999.dp)
+
 @Composable
 private fun SettingSquircleIcon(
     icon: ImageVector,
@@ -1496,8 +1641,7 @@ private fun SettingSquircleIcon(
     Box(
         modifier = Modifier
             .size(36.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(bg),
+            .background(bg, squircleShape),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -1546,7 +1690,7 @@ private fun FastSettingContainer(
         modifier = modifier
             .fillMaxWidth()
             .background(bg, shape)
-            .then(if (onClick != null) Modifier.clip(shape).clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
     ) {
         content()
         if (showBottomDivider) {
@@ -1574,17 +1718,9 @@ private fun FastSwitchRow(
 ) {
     val sem = LocalStudentColors.current
     val haptic = LocalHaptic.current
-    val trackColor by animateColorAsState(
-        targetValue = if (checked) sem.accentBlue else if (sem.isDark) Color.White.copy(alpha = 0.16f) else Color(0xFFCBD5E1),
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "switchTrack"
-    )
-    val thumbProgress by animateFloatAsState(
-        targetValue = if (checked) 1f else 0f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
-        label = "switchThumb"
-    )
-    val thumbTravelPx = with(androidx.compose.ui.platform.LocalDensity.current) { 18.dp.toPx() }
+    val trackColor = if (checked) sem.accentBlue
+        else if (sem.isDark) Color.White.copy(alpha = 0.16f)
+        else Color(0xFFCBD5E1)
     FastSettingContainer(
         pos = pos,
         onClick = if (enabled) {
@@ -1619,14 +1755,13 @@ private fun FastSwitchRow(
                 modifier = Modifier
                     .width(44.dp)
                     .height(26.dp)
-                    .background(trackColor, RoundedCornerShape(999.dp))
+                    .background(trackColor, pillShape)
                     .padding(3.dp),
-                contentAlignment = Alignment.CenterStart
+                contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart
             ) {
                 Box(
                     modifier = Modifier
                         .size(20.dp)
-                        .graphicsLayer { translationX = thumbTravelPx * thumbProgress }
                         .background(Color.White, CircleShape)
                 )
             }

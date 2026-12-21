@@ -143,17 +143,19 @@ fun StudentNativeTheme(
         }
         val baseColors: Colors = MiuixTheme.colorScheme
         // Pure AMOLED black background/modals, elevated Dark-mode card surfaces everywhere else
-        val finalColors = if (darkTheme) {
-            baseColors.copy(
-                background = Color.Black,
-                surface = Color.Black,
-                surfaceVariant = Color(0xFF1E1E24),
-                surfaceContainer = Color(0xFF1A1A20),
-                surfaceContainerHigh = Color(0xFF24242C),
-                surfaceContainerHighest = Color(0xFF2E2E38)
-            )
-        } else {
-            baseColors
+        val finalColors = remember(baseColors, darkTheme) {
+            if (darkTheme) {
+                baseColors.copy(
+                    background = Color.Black,
+                    surface = Color.Black,
+                    surfaceVariant = Color(0xFF1E1E24),
+                    surfaceContainer = Color(0xFF1A1A20),
+                    surfaceContainerHigh = Color(0xFF24242C),
+                    surfaceContainerHighest = Color(0xFF2E2E38)
+                )
+            } else {
+                baseColors
+            }
         }
         MiuixTheme(colors = finalColors) {
             CompositionLocalProvider(LocalStudentColors provides semantics) {

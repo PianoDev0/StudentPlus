@@ -27,8 +27,7 @@ import cz.jonas.bakaplus.data.network.BffApiClient
 import cz.jonas.bakaplus.widget.TimetableWidgetProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -508,12 +507,12 @@ class StudentRepositoryImpl(
         Unit
     }
 
-    override fun streamHistory(token: String, accountId: String): Flow<HistorySubjectGroup> = flow {
+    override fun streamHistory(token: String, accountId: String): Flow<HistorySubjectGroup> = channelFlow {
         api.streamLines("/api/themes", token = token, accountId = accountId) { line ->
             val group = parseHistoryLine(line)
-            if (group != null) emit(group)
+            if (group != null) send(group)
         }
-    }.flowOn(Dispatchers.IO)
+    }
 
     override suspend fun fetchHistory(token: String, accountId: String): Result<List<HistorySubjectGroup>> = runCatching {
         val groups = mutableListOf<HistorySubjectGroup>()

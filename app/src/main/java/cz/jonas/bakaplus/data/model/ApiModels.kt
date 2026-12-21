@@ -300,6 +300,7 @@ data class PedagogicalMeasure(
     @SerialName("Title") val title: String = "",
     @SerialName("Text") val text: String = "",
     @SerialName("Date") val date: String? = null,
+    @SerialName("TypeId") val typeId: String = "",
     @SerialName("TypeLabel") val typeLabel: String = ""
 )
 

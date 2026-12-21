@@ -100,6 +100,7 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
 import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.BlendColorEntry
 import top.yukonga.miuix.kmp.blur.BlurColors
@@ -162,7 +163,6 @@ fun MainScreen(
             pageCount = { visibleSlots.size }
         )
         val mainPagerState = rememberMainPagerState(pagerState = pagerState)
-        val beyondCount = rememberStagedBeyondPageCount(visibleSlots.lastIndex)
         val scope = rememberCoroutineScope()
         var programmaticMenuTarget by remember { mutableStateOf(false) }
 
@@ -286,89 +286,100 @@ fun MainScreen(
                 topBar = {
                     if (!isFullscreenChatThread) {
                         val barTitle = if (isInMenuSubview) uiState.activeMenuSection.title else activeSlot.label
-                        GlassTopAppBar(
-                            title = barTitle,
-                            expandable = false,
-                            backdrop = blurBackdrop,
-                            progressiveBlur = blurBackdrop != null,
-                            navigationIcon = if (isInMenuSubview) {
-                                {
-                                    IconButton(onClick = {
-                                        haptic("tick")
-                                        viewModel.closeMenuSection()
-                                    }) {
-                                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Zpět")
-                                    }
-                                }
-                            } else {
-                                {}
-                            },
-                            actions = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    modifier = Modifier.padding(end = 6.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))
-                                            .clickable {
-                                                haptic("tick")
-                                                viewModel.openAccountSwitcher()
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                                    ) {
-                                        Text(
-                                            text = uiState.studentDisplayName.ifBlank { "Student" },
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = if (uiState.blurName) Modifier.blur(6.dp) else Modifier
-                                        )
-                                    }
-                                    val spinAngle = if (isAnyRefreshing) {
-                                        val inf = rememberInfiniteTransition(label = "refresh_spin")
-                                        inf.animateFloat(
-                                            initialValue = 0f,
-                                            targetValue = 360f,
-                                            animationSpec = infiniteRepeatable(
-                                                animation = tween(durationMillis = 800, easing = LinearEasing),
-                                                repeatMode = RepeatMode.Restart
-                                            ),
-                                            label = "refresh_angle"
-                                        ).value
-                                    } else 0f
-                                    IconButton(
-                                        onClick = {
-                                            haptic("tick")
-                                            when {
-                                                activeSlot == NavSlot.CHAT || (isInMenuSubview && uiState.activeMenuSection == MenuSection.CHAT) ->
-                                                    viewModel.qeroManager.refreshAll(showFeedback = true)
-                                                isInMenuSubview && uiState.activeMenuSection == MenuSection.STRAVA ->
-                                                    viewModel.loadStravaMenu(showFeedback = true)
-                                                isInMenuSubview && uiState.activeMenuSection == MenuSection.HISTORY ->
-                                                    viewModel.loadHistory(showFeedback = true)
-                                                isInMenuSubview && uiState.activeMenuSection == MenuSection.TRANSIT ->
-                                                    viewModel.loadTransitConnections(showFeedback = true)
-                                                isInMenuSubview && uiState.activeMenuSection == MenuSection.ABSENCE ->
-                                                    viewModel.loadAbsenceDetails(showFeedback = true)
-                                                else -> viewModel.refreshAll(silent = false, showFeedback = true)
-                                            }
-                                        },
-                                        enabled = !isAnyRefreshing
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Refresh,
-                                            contentDescription = "Obnovit",
-                                            modifier = Modifier
-                                                .size(20.dp)
-                                                .graphicsLayer { rotationZ = spinAngle }
-                                        )
-                                    }
+                        val navIconContent: @Composable () -> Unit = if (isInMenuSubview) {
+                            {
+                                IconButton(onClick = {
+                                    haptic("tick")
+                                    viewModel.closeMenuSection()
+                                }) {
+                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Zpět")
                                 }
                             }
-                        )
+                        } else {
+                            {}
+                        }
+                        val barActions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(end = 6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            haptic("tick")
+                                            viewModel.openAccountSwitcher()
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = uiState.studentDisplayName.ifBlank { "Student" },
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = if (uiState.blurName) Modifier.blur(6.dp) else Modifier
+                                    )
+                                }
+                                val spinAngle = if (isAnyRefreshing) {
+                                    val inf = rememberInfiniteTransition(label = "refresh_spin")
+                                    inf.animateFloat(
+                                        initialValue = 0f,
+                                        targetValue = 360f,
+                                        animationSpec = infiniteRepeatable(
+                                            animation = tween(durationMillis = 800, easing = LinearEasing),
+                                            repeatMode = RepeatMode.Restart
+                                        ),
+                                        label = "refresh_angle"
+                                    ).value
+                                } else 0f
+                                IconButton(
+                                    onClick = {
+                                        haptic("tick")
+                                        when {
+                                            activeSlot == NavSlot.CHAT || (isInMenuSubview && uiState.activeMenuSection == MenuSection.CHAT) ->
+                                                viewModel.qeroManager.refreshAll(showFeedback = true)
+                                            isInMenuSubview && uiState.activeMenuSection == MenuSection.STRAVA ->
+                                                viewModel.loadStravaMenu(showFeedback = true)
+                                            isInMenuSubview && uiState.activeMenuSection == MenuSection.HISTORY ->
+                                                viewModel.loadHistory(showFeedback = true)
+                                            isInMenuSubview && uiState.activeMenuSection == MenuSection.TRANSIT ->
+                                                viewModel.loadTransitConnections(showFeedback = true)
+                                            isInMenuSubview && uiState.activeMenuSection == MenuSection.ABSENCE ->
+                                                viewModel.loadAbsenceDetails(showFeedback = true)
+                                            else -> viewModel.refreshAll(silent = false, showFeedback = true)
+                                        }
+                                    },
+                                    enabled = !isAnyRefreshing
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "Obnovit",
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .graphicsLayer { rotationZ = spinAngle }
+                                    )
+                                }
+                            }
+                        }
+                        if (blurBackdrop != null) {
+                            GlassTopAppBar(
+                                title = barTitle,
+                                expandable = false,
+                                backdrop = blurBackdrop,
+                                progressiveBlur = true,
+                                navigationIcon = navIconContent,
+                                actions = barActions
+                            )
+                        } else {
+                            SmallTopAppBar(
+                                title = barTitle,
+                                color = MiuixTheme.colorScheme.surface,
+                                navigationIcon = navIconContent,
+                                actions = barActions
+                            )
+                        }
                     }
                 },
                 bottomBar = {
@@ -417,7 +428,7 @@ fun MainScreen(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .padding(top = if (isFullscreenChatThread) 0.dp else innerPadding.calculateTopPadding()),
-                                beyondViewportPageCount = beyondCount
+                                beyondViewportPageCount = 1
                             ) { page ->
                                 CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
                                     when (visibleSlots[page]) {

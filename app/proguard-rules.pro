@@ -1,21 +1,57 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Keep line numbers for crash stack traces
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# kotlinx.serialization models & serializers
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.AnnotationsKt
+-keepclassmembers class kotlinx.serialization.json.** {
+    *** Companion;
+}
+-keepclasseswithmembers class kotlinx.serialization.json.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class cz.jonas.bakaplus.data.model.**$$serializer { *; }
+-keep,includedescriptorclasses class cz.jonas.bakaplus.data.qero.**$$serializer { *; }
+-keep,includedescriptorclasses class cz.jonas.bakaplus.ui.navigation.**$$serializer { *; }
+-keepclassmembers class cz.jonas.bakaplus.data.model.** {
+    *** Companion;
+}
+-keepclassmembers class cz.jonas.bakaplus.data.qero.** {
+    *** Companion;
+}
+-keepclassmembers class cz.jonas.bakaplus.ui.navigation.** {
+    *** Companion;
+}
+-keepclasseswithmembers class cz.jonas.bakaplus.data.model.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keepclasseswithmembers class cz.jonas.bakaplus.data.qero.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keepclasseswithmembers class cz.jonas.bakaplus.ui.navigation.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-if @kotlinx.serialization.Serializable class **
+-keepclassmembers class <1> {
+    static <1>$Companion Companion;
+}
+-if @kotlinx.serialization.Serializable class ** {
+    static **$* *;
+}
+-keepclassmembers class <2>$<3> {
+    kotlinx.serialization.KSerializer serializer(...);
+}
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Keep Android entry points, widgets, notifications & receivers
+-keep class cz.jonas.bakaplus.notifications.** { *; }
+-keep class cz.jonas.bakaplus.widget.** { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Optional transitive classes referenced by OkHttp / KMP libraries
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+-dontwarn top.yukonga.miuix.**
+-dontwarn java.lang.instrument.**
