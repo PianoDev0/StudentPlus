@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -34,9 +35,11 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.MarkEmailRead
 import androidx.compose.material.icons.rounded.MoveToInbox
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Outbox
 import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Search
@@ -61,8 +64,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cz.jonas.bakaplus.system.LocalHaptic
+import cz.jonas.bakaplus.ui.components.ContextMenuAction
+import cz.jonas.bakaplus.ui.components.ContextMenuState
 import cz.jonas.bakaplus.ui.components.FastCard
 import cz.jonas.bakaplus.ui.components.KomensSkeleton
+import cz.jonas.bakaplus.ui.components.LocalWindowLayout
+import cz.jonas.bakaplus.ui.components.StudentContextMenuSheet
 import cz.jonas.bakaplus.ui.components.StudentSearchBar
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
@@ -113,7 +121,10 @@ fun KomensScreen(
     bottomPadding: PaddingValues
 ) {
     val sem = LocalStudentColors.current
+    val haptic = LocalHaptic.current
+    val windowLayout = LocalWindowLayout.current
     val clipboard = LocalClipboardManager.current
+    var contextMenuState by remember { mutableStateOf<ContextMenuState?>(null) }
     var tab by remember { mutableIntStateOf(0) } // 0 = Přijaté, 1 = Odeslané, 2 = Nástěnka
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
     val scope = rememberCoroutineScope()
@@ -169,8 +180,15 @@ fun KomensScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
+        ) {
             StudentSearchBar(
                 query = searchQuery,
                 onQueryChange = { searchQuery = it },
@@ -289,12 +307,59 @@ fun KomensScreen(
                         }
                     } else {
                         items(list, key = { "${activeTab}_${it.raw.id}_${it.raw.date}" }, contentType = { "komens_msg" }) { msg ->
+                            val person = when (activeTab) {
+                                1 -> msg.raw.receiver.ifBlank { msg.raw.sender }
+                                else -> msg.raw.sender
+                            }
                             KomensMessageCard(
                                 msg = msg,
                                 activeTab = activeTab,
                                 onClick = {
+                                    haptic("tick")
                                     selectedMessage = msg
                                     if (activeTab == 0) viewModel.markMessageRead(msg)
+                                },
+                                onLongClick = {
+                                    haptic("medium")
+                                    val actions = buildList {
+                                        add(
+                                            ContextMenuAction(
+                                                label = "Otevřít zprávu",
+                                                icon = Icons.Rounded.OpenInNew,
+                                                primary = true,
+                                                onSelect = {
+                                                    selectedMessage = msg
+                                                    if (activeTab == 0) viewModel.markMessageRead(msg)
+                                                }
+                                            )
+                                        )
+                                        add(
+                                            ContextMenuAction(
+                                                label = "Zkopírovat text zprávy",
+                                                icon = Icons.Rounded.ContentCopy,
+                                                onSelect = {
+                                                    val body = msg.plainPreview
+                                                    clipboard.setText(AnnotatedString("${msg.raw.subject}\n$body"))
+                                                    viewModel.notifyToast("Text zprávy zkopírován")
+                                                }
+                                            )
+                                        )
+                                        if (person.isNotBlank()) {
+                                            add(
+                                                ContextMenuAction(
+                                                    label = "Filtrovat podle osoby",
+                                                    sublabel = person,
+                                                    icon = Icons.Rounded.FilterList,
+                                                    onSelect = { searchQuery = person }
+                                                )
+                                            )
+                                        }
+                                    }
+                                    contextMenuState = ContextMenuState(
+                                        title = msg.raw.subject.ifBlank { "Zpráva Komens" },
+                                        subtitle = person,
+                                        actions = actions
+                                    )
                                 }
                             )
                         }
@@ -456,13 +521,19 @@ fun KomensScreen(
         viewModel = viewModel,
         onDismiss = { showComposeSheet = false }
     )
+
+    StudentContextMenuSheet(
+        state = contextMenuState,
+        onDismiss = { contextMenuState = null }
+    )
 }
 
 @Composable
 private fun KomensMessageCard(
     msg: UiKomensMessage,
     activeTab: Int,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
 ) {
     val sem = LocalStudentColors.current
     val partyName = when (activeTab) {
@@ -476,7 +547,8 @@ private fun KomensMessageCard(
 
     FastCard(
         modifier = Modifier.fillMaxWidth(),
-        onClick = onClick
+        onClick = onClick,
+        onLongClick = onLongClick
     ) {
         Row(
             modifier = Modifier

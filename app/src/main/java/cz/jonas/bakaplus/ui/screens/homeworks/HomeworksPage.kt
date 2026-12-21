@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
@@ -29,9 +30,12 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Event
+import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.Composable
@@ -50,13 +54,20 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cz.jonas.bakaplus.system.LocalHaptic
+import cz.jonas.bakaplus.ui.components.ContextMenuAction
+import cz.jonas.bakaplus.ui.components.ContextMenuState
 import cz.jonas.bakaplus.ui.components.FastCard
 import cz.jonas.bakaplus.ui.components.HomeworksSkeleton
+import cz.jonas.bakaplus.ui.components.LocalWindowLayout
+import cz.jonas.bakaplus.ui.components.StudentContextMenuSheet
 import cz.jonas.bakaplus.ui.components.StudentSearchBar
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
@@ -85,14 +96,62 @@ private data class GroupedHomeworks(
 fun HomeworksPage(
     uiState: AppUiState,
     bottomPadding: PaddingValues,
-    onToggleHomework: (UiHomework) -> Unit
+    onToggleHomework: (UiHomework) -> Unit,
+    onToast: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     val sem = LocalStudentColors.current
+    val haptic = LocalHaptic.current
+    val clipboard = LocalClipboardManager.current
+    val windowLayout = LocalWindowLayout.current
     var filterMode by remember { mutableIntStateOf(1) } // 0 = Vše, 1 = Čeká, 2 = Hotovo, 3 = Archiv
     var query by remember { mutableStateOf("") }
+    var contextMenuState by remember { mutableStateOf<ContextMenuState?>(null) }
     val pagerState = rememberPagerState(initialPage = 1, pageCount = { 4 })
     val beyondCount = rememberStagedBeyondPageCount(3)
     val scope = rememberCoroutineScope()
+
+    val openHomeworkContextMenu: (UiHomework, Boolean) -> Unit = { hw, isArchive ->
+        haptic("medium")
+        val actions = buildList {
+            if (!hw.isLocked && !isArchive) {
+                add(
+                    ContextMenuAction(
+                        label = if (hw.isDone) "Označit jako nesplněno" else "Označit jako splněno",
+                        icon = if (hw.isDone) Icons.Rounded.RadioButtonUnchecked else Icons.Rounded.CheckCircle,
+                        primary = !hw.isDone,
+                        onSelect = {
+                            haptic("confirm")
+                            onToggleHomework(hw)
+                        }
+                    )
+                )
+            }
+            add(
+                ContextMenuAction(
+                    label = "Zkopírovat zadání úkolu",
+                    icon = Icons.Rounded.ContentCopy,
+                    onSelect = {
+                        clipboard.setText(AnnotatedString("${hw.subject}: ${hw.plainText}"))
+                        onToast("Zadání úkolu zkopírováno", false)
+                    }
+                )
+            )
+            if (hw.subject.isNotBlank()) {
+                add(
+                    ContextMenuAction(
+                        label = "Filtrovat předmět ${hw.subject}",
+                        icon = Icons.Rounded.FilterList,
+                        onSelect = { query = hw.subject }
+                    )
+                )
+            }
+        }
+        contextMenuState = ContextMenuState(
+            title = hw.subject.ifBlank { "Domácí úkol" },
+            subtitle = hw.deadlineLabel.ifBlank { hw.plainText },
+            actions = actions
+        )
+    }
 
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.currentPage }
@@ -153,8 +212,15 @@ fun HomeworksPage(
         filtered.groupBy { it.schoolYearTermLabel }.entries.toList()
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
+        ) {
             StudentSearchBar(
                 query = query,
                 onQueryChange = { query = it },
@@ -215,7 +281,15 @@ fun HomeworksPage(
                                     HomeworkSectionHeader("Dnes", Icons.Rounded.Bolt, Color(0xFFF97316))
                                 }
                                 items(groupedTasks.dnes, key = { "dnes_${it.id}" }, contentType = { "hw_item" }) { hw ->
-                                    HomeworkItemCard(hw = hw, dimDone = false, onToggle = onToggleHomework)
+                                    HomeworkItemCard(
+                                        hw = hw,
+                                        dimDone = false,
+                                        onToggle = {
+                                            haptic("confirm")
+                                            onToggleHomework(it)
+                                        },
+                                        onLongClick = { openHomeworkContextMenu(hw, false) }
+                                    )
                                 }
                             }
                             if (groupedTasks.zitra.isNotEmpty()) {
@@ -223,7 +297,15 @@ fun HomeworksPage(
                                     HomeworkSectionHeader("Zítra", Icons.Rounded.DateRange, sem.accentBlue)
                                 }
                                 items(groupedTasks.zitra, key = { "zitra_${it.id}" }, contentType = { "hw_item" }) { hw ->
-                                    HomeworkItemCard(hw = hw, dimDone = false, onToggle = onToggleHomework)
+                                    HomeworkItemCard(
+                                        hw = hw,
+                                        dimDone = false,
+                                        onToggle = {
+                                            haptic("confirm")
+                                            onToggleHomework(it)
+                                        },
+                                        onLongClick = { openHomeworkContextMenu(hw, false) }
+                                    )
                                 }
                             }
                             if (groupedTasks.pozdeji.isNotEmpty()) {
@@ -231,7 +313,15 @@ fun HomeworksPage(
                                     HomeworkSectionHeader("Později", Icons.Rounded.Event, Color(0xFFA855F7))
                                 }
                                 items(groupedTasks.pozdeji, key = { "pozdeji_${it.id}" }, contentType = { "hw_item" }) { hw ->
-                                    HomeworkItemCard(hw = hw, dimDone = false, onToggle = onToggleHomework)
+                                    HomeworkItemCard(
+                                        hw = hw,
+                                        dimDone = false,
+                                        onToggle = {
+                                            haptic("confirm")
+                                            onToggleHomework(it)
+                                        },
+                                        onLongClick = { openHomeworkContextMenu(hw, false) }
+                                    )
                                 }
                             }
                             if (groupedTasks.hotovo.isNotEmpty()) {
@@ -239,7 +329,15 @@ fun HomeworksPage(
                                     HomeworkSectionHeader("Nedávno dokončené", Icons.Rounded.CheckCircle, sem.positive)
                                 }
                                 items(groupedTasks.hotovo, key = { "hotovo_${it.id}" }, contentType = { "hw_item" }) { hw ->
-                                    HomeworkItemCard(hw = hw, dimDone = true, onToggle = onToggleHomework)
+                                    HomeworkItemCard(
+                                        hw = hw,
+                                        dimDone = true,
+                                        onToggle = {
+                                            haptic("confirm")
+                                            onToggleHomework(it)
+                                        },
+                                        onLongClick = { openHomeworkContextMenu(hw, false) }
+                                    )
                                 }
                             }
                         }
@@ -291,7 +389,13 @@ fun HomeworksPage(
                                     }
                                 }
                                 items(tasks, key = { "hist_${it.id}" }, contentType = { "hw_item" }) { hw ->
-                                    HomeworkItemCard(hw = hw, dimDone = true, isArchive = true, onToggle = {})
+                                    HomeworkItemCard(
+                                        hw = hw,
+                                        dimDone = true,
+                                        isArchive = true,
+                                        onToggle = {},
+                                        onLongClick = { openHomeworkContextMenu(hw, true) }
+                                    )
                                 }
                             }
                         }
@@ -314,6 +418,11 @@ fun HomeworksPage(
                 .padding(bottom = bottomPadding.calculateBottomPadding() + 10.dp)
         )
     }
+
+    StudentContextMenuSheet(
+        state = contextMenuState,
+        onDismiss = { contextMenuState = null }
+    )
 }
 
 @Composable
@@ -349,14 +458,16 @@ private fun HomeworkItemCard(
     hw: UiHomework,
     dimDone: Boolean,
     isArchive: Boolean = false,
-    onToggle: (UiHomework) -> Unit
+    onToggle: (UiHomework) -> Unit,
+    onLongClick: (() -> Unit)? = null
 ) {
     val sem = LocalStudentColors.current
     FastCard(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (dimDone) Modifier.alpha(0.78f) else Modifier),
-        onClick = if (!hw.isLocked && !isArchive) ({ onToggle(hw) }) else null
+        onClick = if (!hw.isLocked && !isArchive) ({ onToggle(hw) }) else null,
+        onLongClick = onLongClick
     ) {
         Row(
             modifier = Modifier

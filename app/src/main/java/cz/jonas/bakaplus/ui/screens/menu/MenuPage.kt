@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -40,7 +41,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cz.jonas.bakaplus.system.LocalHaptic
 import cz.jonas.bakaplus.ui.components.FastCard
+import cz.jonas.bakaplus.ui.components.LocalWindowLayout
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
 import cz.jonas.bakaplus.ui.viewmodel.MenuSection
 import top.yukonga.miuix.kmp.basic.Icon
@@ -159,9 +162,22 @@ fun MenuPage(
         }
     }
 
+    val windowLayout = LocalWindowLayout.current
+    val haptic = LocalHaptic.current
+    val columns = when {
+        windowLayout.isTabletWidth -> 4
+        windowLayout.isExpandedWidth -> 3
+        else -> 2
+    }
+
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
+    ) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
+            .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 820.dp) else Modifier)
             .overScrollVertical(),
         overscrollEffect = null,
         contentPadding = PaddingValues(
@@ -172,17 +188,20 @@ fun MenuPage(
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        val rows = tiles.chunked(2)
+        val rows = tiles.chunked(columns)
         items(rows.size) { rowIdx ->
-            val pair = rows[rowIdx]
+            val chunk = rows[rowIdx]
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                pair.forEach { tile ->
+                chunk.forEach { tile ->
                     FastCard(
                         modifier = Modifier.weight(1f),
-                        onClick = { onOpenSection(tile.section) }
+                        onClick = {
+                            haptic("tick")
+                            onOpenSection(tile.section)
+                        }
                     ) {
                         Column(
                             modifier = Modifier.padding(14.dp),
@@ -214,7 +233,7 @@ fun MenuPage(
                         }
                     }
                 }
-                if (pair.size == 1) {
+                repeat(columns - chunk.size) {
                     Spacer(Modifier.weight(1f))
                 }
             }
@@ -324,5 +343,6 @@ fun MenuPage(
                 }
             }
         }
+    }
     }
 }

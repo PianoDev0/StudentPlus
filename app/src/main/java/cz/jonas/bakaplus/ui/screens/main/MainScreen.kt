@@ -16,11 +16,20 @@ import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.TargetedFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerSnapDistance
@@ -59,6 +68,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cz.jonas.bakaplus.system.LocalHaptic
+import cz.jonas.bakaplus.ui.components.LocalWindowLayout
 import cz.jonas.bakaplus.ui.navigation.LocalMainPagerState
 import cz.jonas.bakaplus.ui.navigation.rememberMainPagerState
 import cz.jonas.bakaplus.ui.navigation.rememberStagedBeyondPageCount
@@ -114,6 +125,8 @@ fun MainScreen(
 ) {
     val enableBlur = LocalEnableBlur.current
     val blurBackdrop = rememberBlurBackdrop(enableBlur)
+    val windowLayout = LocalWindowLayout.current
+    val haptic = LocalHaptic.current
     val qeroState by viewModel.qeroState.collectAsStateWithLifecycle()
     val showChatInNavbar = !uiState.isGuest && uiState.chatPlacement == "navbar"
 
@@ -231,6 +244,7 @@ fun MainScreen(
         val isInMenuSubview = activeSlot == NavSlot.MENU && uiState.activeMenuSection != MenuSection.MAIN
         val isInChatThread = (activeSlot == NavSlot.CHAT || (isInMenuSubview && uiState.activeMenuSection == MenuSection.CHAT)) &&
             qeroState.isAuthenticated && qeroState.activeChatId != null
+        val isFullscreenChatThread = !windowLayout.isExpandedWidth && isInChatThread
         val isAnyRefreshing = uiState.isRefreshing || uiState.isTimetableLoading || uiState.stravaLoading ||
             uiState.historyLoading || uiState.transitLoading || uiState.isAbsenceDetailsLoading ||
             ((activeSlot == NavSlot.CHAT || (isInMenuSubview && uiState.activeMenuSection == MenuSection.CHAT)) && qeroState.refreshing)
@@ -251,12 +265,26 @@ fun MainScreen(
             }
         }
 
+        val onSelectNavIndex: (Int) -> Unit = { idx ->
+            val tapped = visibleSlots.getOrNull(idx)
+            if (idx != mainPagerState.selectedPage || (tapped == NavSlot.MENU && isInMenuSubview)) {
+                haptic("tick")
+            }
+            if (tapped == NavSlot.MENU) {
+                programmaticMenuTarget = false
+                viewModel.closeMenuSection()
+            }
+            if (idx != mainPagerState.selectedPage) {
+                mainPagerState.animateToPage(idx)
+            }
+        }
+
         CompositionLocalProvider(
             LocalMainPagerState provides mainPagerState
         ) {
             Scaffold(
                 topBar = {
-                    if (!isInChatThread) {
+                    if (!isFullscreenChatThread) {
                         val barTitle = if (isInMenuSubview) uiState.activeMenuSection.title else activeSlot.label
                         GlassTopAppBar(
                             title = barTitle,
@@ -265,7 +293,10 @@ fun MainScreen(
                             progressiveBlur = blurBackdrop != null,
                             navigationIcon = if (isInMenuSubview) {
                                 {
-                                    IconButton(onClick = { viewModel.closeMenuSection() }) {
+                                    IconButton(onClick = {
+                                        haptic("tick")
+                                        viewModel.closeMenuSection()
+                                    }) {
                                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Zpět")
                                     }
                                 }
@@ -281,7 +312,10 @@ fun MainScreen(
                                     Box(
                                         modifier = Modifier
                                             .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))
-                                            .clickable { viewModel.openAccountSwitcher() }
+                                            .clickable {
+                                                haptic("tick")
+                                                viewModel.openAccountSwitcher()
+                                            }
                                             .padding(horizontal = 10.dp, vertical = 6.dp)
                                     ) {
                                         Text(
@@ -307,6 +341,7 @@ fun MainScreen(
                                     } else 0f
                                     IconButton(
                                         onClick = {
+                                            haptic("tick")
                                             when {
                                                 activeSlot == NavSlot.CHAT || (isInMenuSubview && uiState.activeMenuSection == MenuSection.CHAT) ->
                                                     viewModel.qeroManager.refreshAll(showFeedback = true)
@@ -337,20 +372,11 @@ fun MainScreen(
                     }
                 },
                 bottomBar = {
-                    if (!isInChatThread) {
+                    if (!isFullscreenChatThread && !windowLayout.isExpandedWidth) {
                         MainBottomBar(
                             slots = visibleSlots,
                             selectedPage = mainPagerState.selectedPage,
-                            onSelectPage = { idx ->
-                                val tapped = visibleSlots.getOrNull(idx)
-                                if (tapped == NavSlot.MENU) {
-                                    programmaticMenuTarget = false
-                                    viewModel.closeMenuSection()
-                                }
-                                if (idx != mainPagerState.selectedPage) {
-                                    mainPagerState.animateToPage(idx)
-                                }
-                            },
+                            onSelectPage = onSelectNavIndex,
                             pendingHomeworkCount = uiState.pendingHomeworkCount,
                             unreadMessagesCount = uiState.unreadMessagesCount,
                             unreadChatCount = qeroState.unreadTotal + qeroState.incomingCount,
@@ -359,64 +385,85 @@ fun MainScreen(
                     }
                 }
             ) { innerPadding ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(if (blurBackdrop != null) Modifier.layerBackdrop(blurBackdrop) else Modifier)
-                ) {
-                    CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
-                        HorizontalPager(
-                            state = pagerState,
-                            userScrollEnabled = !isInMenuSubview && !isInChatThread,
-                            flingBehavior = deliberateFling,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(top = innerPadding.calculateTopPadding()),
-                            beyondViewportPageCount = beyondCount
-                        ) { page ->
-                            CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
-                                val bottomPad = PaddingValues(bottom = innerPadding.calculateBottomPadding())
-                                when (visibleSlots[page]) {
-                                    NavSlot.TIMETABLE -> TimetablePage(
-                                        uiState = uiState,
-                                        viewModel = viewModel,
-                                        bottomPadding = bottomPad,
-                                        onLoadWeek = { offset, permanent -> viewModel.loadTimetableWeek(offset, permanent) },
-                                        onOpenMarksTab = {
-                                            val idx = visibleSlots.indexOf(NavSlot.MARKS)
-                                            if (idx >= 0) mainPagerState.animateToPage(idx)
-                                        },
-                                        onOpenHomeworksTab = {
-                                            val idx = visibleSlots.indexOf(NavSlot.HOMEWORKS)
-                                            if (idx >= 0) mainPagerState.animateToPage(idx)
-                                        },
-                                        onOpenTransit = { openMenuSectionFromAnywhere(MenuSection.TRANSIT) },
-                                        onTogglePrivacyBlur = { viewModel.setPrivacyBlur(!uiState.privacyBlur) },
-                                        onToast = viewModel::notifyToast
-                                    )
-                                    NavSlot.MARKS -> MarksPage(
-                                        uiState = uiState,
-                                        bottomPadding = bottomPad,
-                                        onToggleExcludeMark = viewModel::toggleExcludeMark,
-                                        onAddSimulatedMark = viewModel::addSimulatedMark,
-                                        onRemoveSimulatedMark = viewModel::removeSimulatedMark,
-                                        onResetSimulation = viewModel::resetSubjectSimulation,
-                                        onSetCustomWeight = viewModel::setCustomMarkWeight
-                                    )
-                                    NavSlot.HOMEWORKS -> HomeworksPage(
-                                        uiState = uiState,
-                                        bottomPadding = bottomPad,
-                                        onToggleHomework = viewModel::toggleHomework
-                                    )
-                                    NavSlot.CHAT -> QeroChatScreen(
-                                        viewModel = viewModel,
-                                        bottomPadding = bottomPad
-                                    )
-                                    NavSlot.MENU -> MenuSlotContainer(
-                                        uiState = uiState,
-                                        viewModel = viewModel,
-                                        bottomPadding = bottomPad
-                                    )
+                val navBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                val contentBottomPad = if (windowLayout.isExpandedWidth) {
+                    PaddingValues(bottom = navBottomInset)
+                } else {
+                    PaddingValues(bottom = innerPadding.calculateBottomPadding())
+                }
+                Row(modifier = Modifier.fillMaxSize()) {
+                    if (windowLayout.isExpandedWidth) {
+                        MainNavigationRail(
+                            slots = visibleSlots,
+                            selectedPage = mainPagerState.selectedPage,
+                            onSelectPage = onSelectNavIndex,
+                            pendingHomeworkCount = uiState.pendingHomeworkCount,
+                            unreadMessagesCount = uiState.unreadMessagesCount,
+                            unreadChatCount = qeroState.unreadTotal + qeroState.incomingCount,
+                            topPadding = innerPadding.calculateTopPadding()
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .then(if (blurBackdrop != null) Modifier.layerBackdrop(blurBackdrop) else Modifier)
+                    ) {
+                        CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
+                            HorizontalPager(
+                                state = pagerState,
+                                userScrollEnabled = !isInMenuSubview && !isFullscreenChatThread,
+                                flingBehavior = deliberateFling,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(top = if (isFullscreenChatThread) 0.dp else innerPadding.calculateTopPadding()),
+                                beyondViewportPageCount = beyondCount
+                            ) { page ->
+                                CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
+                                    when (visibleSlots[page]) {
+                                        NavSlot.TIMETABLE -> TimetablePage(
+                                            uiState = uiState,
+                                            viewModel = viewModel,
+                                            bottomPadding = contentBottomPad,
+                                            onLoadWeek = { offset, permanent -> viewModel.loadTimetableWeek(offset, permanent) },
+                                            onOpenMarksTab = {
+                                                val idx = visibleSlots.indexOf(NavSlot.MARKS)
+                                                if (idx >= 0) mainPagerState.animateToPage(idx)
+                                            },
+                                            onOpenHomeworksTab = {
+                                                val idx = visibleSlots.indexOf(NavSlot.HOMEWORKS)
+                                                if (idx >= 0) mainPagerState.animateToPage(idx)
+                                            },
+                                            onOpenTransit = { openMenuSectionFromAnywhere(MenuSection.TRANSIT) },
+                                            onTogglePrivacyBlur = { viewModel.setPrivacyBlur(!uiState.privacyBlur) },
+                                            onToast = viewModel::notifyToast
+                                        )
+                                        NavSlot.MARKS -> MarksPage(
+                                            uiState = uiState,
+                                            bottomPadding = contentBottomPad,
+                                            onToggleExcludeMark = viewModel::toggleExcludeMark,
+                                            onAddSimulatedMark = viewModel::addSimulatedMark,
+                                            onRemoveSimulatedMark = viewModel::removeSimulatedMark,
+                                            onResetSimulation = viewModel::resetSubjectSimulation,
+                                            onSetCustomWeight = viewModel::setCustomMarkWeight,
+                                            onToast = viewModel::notifyToast
+                                        )
+                                        NavSlot.HOMEWORKS -> HomeworksPage(
+                                            uiState = uiState,
+                                            bottomPadding = contentBottomPad,
+                                            onToggleHomework = viewModel::toggleHomework,
+                                            onToast = viewModel::notifyToast
+                                        )
+                                        NavSlot.CHAT -> QeroChatScreen(
+                                            viewModel = viewModel,
+                                            bottomPadding = contentBottomPad
+                                        )
+                                        NavSlot.MENU -> MenuSlotContainer(
+                                            uiState = uiState,
+                                            viewModel = viewModel,
+                                            bottomPadding = contentBottomPad
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -555,5 +602,91 @@ private fun MainBottomBar(
                 } else null
             )
         }
+    }
+}
+
+@Composable
+private fun MainNavigationRail(
+    slots: List<NavSlot>,
+    selectedPage: Int,
+    onSelectPage: (Int) -> Unit,
+    pendingHomeworkCount: Int,
+    unreadMessagesCount: Int,
+    unreadChatCount: Int,
+    topPadding: androidx.compose.ui.unit.Dp
+) {
+    val activeTint = MiuixTheme.colorScheme.primary
+    val inactiveTint = MiuixTheme.colorScheme.onSurfaceVariantSummary
+    val activeBg = activeTint.copy(alpha = 0.14f)
+
+    Row(modifier = Modifier.fillMaxHeight()) {
+        Column(
+            modifier = Modifier
+                .width(76.dp)
+                .fillMaxHeight()
+                .background(MiuixTheme.colorScheme.surface)
+                .padding(top = topPadding + 10.dp)
+                .navigationBarsPadding()
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
+        ) {
+            slots.forEachIndexed { idx, slot ->
+                val selected = selectedPage == idx
+                val badgeCount = when (slot) {
+                    NavSlot.HOMEWORKS -> pendingHomeworkCount
+                    NavSlot.MENU -> unreadMessagesCount
+                    NavSlot.CHAT -> unreadChatCount
+                    else -> 0
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(if (selected) activeBg else Color.Transparent, RoundedCornerShape(14.dp))
+                        .clickable { onSelectPage(idx) }
+                        .padding(vertical = 10.dp, horizontal = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Box {
+                        Icon(
+                            imageVector = slot.icon,
+                            contentDescription = slot.label,
+                            tint = if (selected) activeTint else inactiveTint,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        if (badgeCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .background(Color(0xFFEF4444), RoundedCornerShape(999.dp))
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = if (badgeCount > 99) "99+" else badgeCount.toString(),
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = slot.label,
+                        fontSize = 10.5.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) activeTint else inactiveTint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .fillMaxHeight()
+                .background(MiuixTheme.colorScheme.outline.copy(alpha = 0.12f))
+        )
     }
 }

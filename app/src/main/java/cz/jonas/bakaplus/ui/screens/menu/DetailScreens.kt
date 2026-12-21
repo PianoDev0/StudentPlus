@@ -3,6 +3,10 @@ package cz.jonas.bakaplus.ui.screens.menu
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,9 +20,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -32,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
@@ -75,10 +82,12 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -92,6 +101,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -107,9 +117,11 @@ import cz.jonas.bakaplus.data.model.StravaMealStatus
 import cz.jonas.bakaplus.data.repository.AppThemeMode
 import cz.jonas.bakaplus.data.repository.MainTab
 import cz.jonas.bakaplus.system.DeviceSupport
+import cz.jonas.bakaplus.system.LocalHaptic
 import cz.jonas.bakaplus.ui.components.CardListSkeleton
 import cz.jonas.bakaplus.ui.components.FastCard
 import cz.jonas.bakaplus.ui.components.HistorySkeleton
+import cz.jonas.bakaplus.ui.components.LocalWindowLayout
 import cz.jonas.bakaplus.ui.components.MeasuresSkeleton
 import cz.jonas.bakaplus.ui.components.StravaSkeleton
 import cz.jonas.bakaplus.ui.components.StudentSearchBar
@@ -165,9 +177,15 @@ import kotlin.math.roundToInt
 
 @Composable
 fun MeasuresScreen(uiState: AppUiState, bottomPadding: PaddingValues) {
+    val windowLayout = LocalWindowLayout.current
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
+    ) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
+            .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
             .overScrollVertical(),
         overscrollEffect = null,
         contentPadding = PaddingValues(
@@ -201,6 +219,7 @@ fun MeasuresScreen(uiState: AppUiState, bottomPadding: PaddingValues) {
                 }
             }
         }
+    }
     }
 }
 
@@ -247,9 +266,42 @@ private fun mealKindMeta(meal: StravaMealItem): Pair<ImageVector, Color> {
     }
 }
 
+@Immutable
+private data class UiStravaMeal(
+    val raw: StravaMealItem,
+    val veta: String,
+    val status: StravaMealStatus,
+    val ordered: Boolean,
+    val staging: Boolean,
+    val clickable: Boolean,
+    val mealIcon: ImageVector,
+    val mealTint: Color,
+    val kindLabel: String,
+    val priceLabel: String,
+    val hasAllergenDetails: Boolean
+)
+
+@Immutable
+private data class UiStravaDay(
+    val datum: String,
+    val dayShort: String,
+    val dayNum: String,
+    val isToday: Boolean,
+    val isPast: Boolean,
+    val meals: List<UiStravaMeal>
+)
+
+@Immutable
+private data class UiStravaWeek(
+    val rangeText: String,
+    val days: List<UiStravaDay>
+)
+
 @Composable
 fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: PaddingValues) {
     val sem = LocalStudentColors.current
+    val haptic = LocalHaptic.current
+    val windowLayout = LocalWindowLayout.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val pickerState = rememberLazyListState()
@@ -261,6 +313,7 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
     var confirmUnlink by remember { mutableStateOf(false) }
     var expandedAllergenVeta by remember { mutableStateOf<String?>(null) }
     var activeDayDatum by remember { mutableStateOf("") }
+    var programmaticScrollActive by remember { mutableStateOf(false) }
     var lastScrolledDataRef by remember { mutableStateOf<Any?>(null) }
 
     LaunchedEffect(Unit) {
@@ -278,52 +331,125 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
     }
 
     val today = remember { LocalDate.now() }
-    val weekGroups = remember(data?.days) {
-        val list = data?.days.orEmpty()
-        if (list.isEmpty()) emptyList()
-        else {
-            val wf = WeekFields.ISO
-            list.groupBy { day ->
-                val d = parseStravaDateSafe(day.datum)
-                if (d != null) "${d.get(wf.weekBasedYear())}-W${d.get(wf.weekOfWeekBasedYear())}" else "other"
-            }.values.toList()
-        }
-    }
 
-    // Index každé položky dne v LazyColumn pro plynulé přeskočení z horního day pickeru
-    val dayLazyIndexMap = remember(weekGroups, data?.source, data?.hasKonto) {
-        val map = mutableMapOf<String, Int>()
+    // Precompute all dates, meal statuses, icons, prices, and week groupings once (zero work during scroll!)
+    val stravaUi = remember(data, uiState.stravaChanges, uiState.stravaStagingVeta, uiState.stravaLoading, activeAccount?.provider) {
+        val rawDays = data?.days.orEmpty()
+        val parsedDays = rawDays.map { day ->
+            val d = parseStravaDateSafe(day.datum)
+            val isToday = d == today
+            val isPast = d != null && d.isBefore(today)
+            val meals = day.meals.map { meal ->
+                val effectivePocet = uiState.stravaChanges[meal.veta] ?: meal.orderedCount
+                val status = viewModel.getStravaMealStatus(meal, effectivePocet)
+                val (icon, tint) = mealKindMeta(meal)
+                UiStravaMeal(
+                    raw = meal,
+                    veta = meal.veta,
+                    status = status,
+                    ordered = effectivePocet > 0,
+                    staging = uiState.stravaStagingVeta == meal.veta,
+                    clickable = status == StravaMealStatus.ORDERABLE && !isPast && !uiState.stravaLoading,
+                    mealIcon = icon,
+                    mealTint = tint,
+                    kindLabel = meal.kind.ifBlank { "Oběd" },
+                    priceLabel = if (meal.price > 0.0) "${meal.price.roundToInt()} Kč" else "",
+                    hasAllergenDetails = meal.allergenDetails.isNotEmpty()
+                )
+            }
+            Triple(
+                d,
+                UiStravaDay(
+                    datum = day.datum,
+                    dayShort = d?.let(::dayShortCz) ?: day.displayTitle.take(2),
+                    dayNum = d?.dayOfMonth?.toString() ?: day.datum.substringBefore("."),
+                    isToday = isToday,
+                    isPast = isPast,
+                    meals = meals
+                ),
+                day
+            )
+        }
+
+        val wf = WeekFields.ISO
+        val weeks = if (parsedDays.isEmpty()) {
+            emptyList()
+        } else {
+            parsedDays.groupBy { (d, _, _) ->
+                if (d != null) "${d.get(wf.weekBasedYear())}-W${d.get(wf.weekOfWeekBasedYear())}" else "other"
+            }.values.map { group ->
+                val firstD = group.first().first
+                val lastD = group.last().first
+                val rangeText = if (firstD != null && lastD != null) {
+                    "${firstD.dayOfMonth}. ${firstD.monthValue}. – ${lastD.dayOfMonth}. ${lastD.monthValue}."
+                } else "${group.first().second.datum} – ${group.last().second.datum}"
+                UiStravaWeek(rangeText = rangeText, days = group.map { it.second })
+            }
+        }
+
+        val dayToLazy = mutableMapOf<String, Int>()
+        val lazyToDay = mutableMapOf<Int, String>()
         var idx = 0
         if (activeAccount?.provider == "edupage" && data?.linked == true) idx++ // source switcher
         idx++ // canteen header
         if (data?.hasKonto != false) idx++ // konto card
-        weekGroups.forEach { wDays ->
+        weeks.forEach { w ->
+            if (w.days.isNotEmpty()) {
+                lazyToDay[idx] = w.days.first().datum
+            }
             idx++ // week divider
-            wDays.forEach { day ->
-                map[day.datum] = idx
+            w.days.forEach { day ->
+                dayToLazy[day.datum] = idx
+                lazyToDay[idx] = day.datum
                 idx++
             }
         }
-        map
+
+        val uiDays = parsedDays.map { it.second }
+        val datumToPicker = uiDays.mapIndexed { i, day -> day.datum to i }.toMap()
+        Triple(uiDays, weeks, Triple(dayToLazy, lazyToDay, datumToPicker))
     }
 
+    val uiDays = stravaUi.first
+    val uiWeeks = stravaUi.second
+    val dayLazyIndexMap = stravaUi.third.first
+    val lazyIndexToDatum = stravaUi.third.second
+    val datumToPickerIdx = stravaUi.third.third
+
     LaunchedEffect(data) {
-        if (data != null && data.days.isNotEmpty() && data !== lastScrolledDataRef) {
+        if (data != null && uiDays.isNotEmpty() && data !== lastScrolledDataRef) {
             lastScrolledDataRef = data
-            val targetDay = data.days.firstOrNull { day ->
-                val d = parseStravaDateSafe(day.datum)
-                d != null && !d.isBefore(today)
-            } ?: data.days.last()
+            val targetDay = uiDays.firstOrNull { !it.isPast } ?: uiDays.last()
             activeDayDatum = targetDay.datum
             val targetIdx = dayLazyIndexMap[targetDay.datum]
             if (targetIdx != null) {
                 listState.scrollToItem(targetIdx)
             }
-            val pickerIdx = data.days.indexOfFirst { it.datum == targetDay.datum }
-            if (pickerIdx >= 0) {
+            val pickerIdx = datumToPickerIdx[targetDay.datum]
+            if (pickerIdx != null) {
                 pickerState.scrollToItem((pickerIdx - 1).coerceAtLeast(0))
             }
         }
+    }
+
+    // Track visible day in the top day-picker bar while scrolling
+    LaunchedEffect(listState, lazyIndexToDatum, datumToPickerIdx) {
+        if (lazyIndexToDatum.isEmpty()) return@LaunchedEffect
+        snapshotFlow { listState.firstVisibleItemIndex }
+            .distinctUntilChanged()
+            .collect { firstIdx ->
+                if (programmaticScrollActive) return@collect
+                val datum = lazyIndexToDatum[firstIdx]
+                    ?: lazyIndexToDatum.entries.firstOrNull { it.key >= firstIdx }?.value
+                    ?: return@collect
+                if (activeDayDatum != datum) {
+                    activeDayDatum = datum
+                    val pIdx = datumToPickerIdx[datum]
+                    if (pIdx != null) {
+                        pickerState.animateScrollToItem((pIdx - 1).coerceAtLeast(0))
+                    }
+                }
+            }
     }
 
     val liveKonto = remember(data, uiState.stravaChanges) {
@@ -344,7 +470,15 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
 
     val needsConnect = showConnectForm || (data == null && !uiState.stravaLoading) || (data != null && !data.linked && !data.available)
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
+        ) {
         if (uiState.stravaLoading && data == null && !showConnectForm) {
             Box(
                 modifier = Modifier
@@ -476,7 +610,7 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
         } else if (data != null) {
             Column(modifier = Modifier.fillMaxSize()) {
                 // Horní posuvný výběr dnů (1:1 se StravaView.svelte)
-                if (data.days.isNotEmpty()) {
+                if (uiDays.isNotEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -491,19 +625,19 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
                             overscrollEffect = null,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            itemsIndexed(data.days, key = { _, d -> d.datum }) { idx, day ->
-                                val d = parseStravaDateSafe(day.datum)
-                                val isToday = d == today
-                                val isPast = d != null && d.isBefore(today)
+                            itemsIndexed(uiDays, key = { _, d -> d.datum }, contentType = { _, _ -> "strava_picker_day" }) { idx, day ->
+                                val isToday = day.isToday
+                                val isPast = day.isPast
                                 val isActive = activeDayDatum == day.datum
                                 val tileBg = when {
-                                    isToday -> sem.accentBlue
-                                    isActive -> if (sem.isDark) Color.White.copy(alpha = 0.14f) else Color(0xFFE2E8F0)
+                                    isToday && isActive -> sem.accentBlue
+                                    isToday -> sem.accentBlue.copy(alpha = 0.80f)
+                                    isActive -> if (sem.isDark) sem.accentBlue.copy(alpha = 0.22f) else Color(0xFFDBEAFE)
                                     else -> if (sem.isDark) Color(0xFF1E1E24) else Color(0xFFF8FAFC)
                                 }
                                 val tileBorder = when {
                                     isToday -> sem.accentBlue
-                                    isActive -> if (sem.isDark) Color.White.copy(alpha = 0.24f) else Color(0xFFCBD5E1)
+                                    isActive -> sem.accentBlue.copy(alpha = 0.65f)
                                     else -> if (sem.isDark) Color.White.copy(alpha = 0.06f) else Color(0xFFE2E8F0)
                                 }
                                 Column(
@@ -512,12 +646,20 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
                                         .height(60.dp)
                                         .alpha(if (isPast && !isActive && !isToday) 0.42f else 1f)
                                         .background(tileBg, RoundedCornerShape(10.dp))
-                                        .border(1.dp, tileBorder, RoundedCornerShape(10.dp))
+                                        .border(if (isActive) 1.5.dp else 1.dp, tileBorder, RoundedCornerShape(10.dp))
                                         .clickable {
+                                            haptic("tick")
                                             activeDayDatum = day.datum
                                             val tIdx = dayLazyIndexMap[day.datum]
                                             if (tIdx != null) {
-                                                scope.launch { listState.animateScrollToItem(tIdx) }
+                                                scope.launch {
+                                                    programmaticScrollActive = true
+                                                    try {
+                                                        listState.animateScrollToItem(tIdx)
+                                                    } finally {
+                                                        programmaticScrollActive = false
+                                                    }
+                                                }
                                             }
                                             scope.launch { pickerState.animateScrollToItem((idx - 1).coerceAtLeast(0)) }
                                         },
@@ -525,16 +667,24 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
                                     verticalArrangement = Arrangement.Center
                                 ) {
                                     Text(
-                                        text = d?.let(::dayShortCz) ?: day.displayTitle.take(2),
+                                        text = day.dayShort,
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (isToday) Color.White.copy(alpha = 0.85f) else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                        color = when {
+                                            isToday -> Color.White.copy(alpha = 0.9f)
+                                            isActive -> if (sem.isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8)
+                                            else -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                        }
                                     )
                                     Text(
-                                        text = d?.dayOfMonth?.toString() ?: day.datum.substringBefore("."),
+                                        text = day.dayNum,
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.Black,
-                                        color = if (isToday) Color.White else MiuixTheme.colorScheme.onSurface
+                                        color = when {
+                                            isToday -> Color.White
+                                            isActive -> if (sem.isDark) Color.White else Color(0xFF1E3A8A)
+                                            else -> MiuixTheme.colorScheme.onSurface
+                                        }
                                     )
                                 }
                             }
@@ -686,29 +836,23 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
                             }
                         }
                     } else {
-                        weekGroups.forEachIndexed { wIdx, wDays ->
-                            val firstD = parseStravaDateSafe(wDays.first().datum)
-                            val lastD = parseStravaDateSafe(wDays.last().datum)
-                            val rangeText = if (firstD != null && lastD != null) {
-                                "${firstD.dayOfMonth}. ${firstD.monthValue}. – ${lastD.dayOfMonth}. ${lastD.monthValue}."
-                            } else "${wDays.first().datum} – ${wDays.last().datum}"
-
-                            item(key = "strava_week_$wIdx") {
+                        uiWeeks.forEachIndexed { wIdx, week ->
+                            item(key = "strava_week_$wIdx", contentType = "strava_week") {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Box(Modifier.weight(1f).height(1.dp).background(MiuixTheme.colorScheme.outline.copy(alpha = 0.22f)))
-                                    Text(rangeText, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                    Text(week.rangeText, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                                     Box(Modifier.weight(1f).height(1.dp).background(MiuixTheme.colorScheme.outline.copy(alpha = 0.22f)))
                                 }
                             }
 
-                            items(wDays, key = { it.datum }) { day ->
-                                val d = parseStravaDateSafe(day.datum)
-                                val isToday = d == today
-                                val isPast = d != null && d.isBefore(today)
+                            items(week.days, key = { it.datum }, contentType = { "strava_day" }) { day ->
+                                val isToday = day.isToday
+                                val isPast = day.isPast
+                                val rawDayMeals = remember(day.meals) { day.meals.map { it.raw } }
 
                                 Row(
                                     modifier = Modifier
@@ -735,13 +879,13 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
                                             verticalArrangement = Arrangement.Center
                                         ) {
                                             Text(
-                                                text = d?.let(::dayShortCz) ?: day.displayTitle.take(2),
+                                                text = day.dayShort,
                                                 fontSize = 10.5.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = if (isToday) Color(0xFF60A5FA) else MiuixTheme.colorScheme.onSurfaceVariantSummary
                                             )
                                             Text(
-                                                text = d?.dayOfMonth?.toString() ?: day.datum.substringBefore("."),
+                                                text = day.dayNum,
                                                 fontSize = 13.sp,
                                                 fontWeight = FontWeight.Black,
                                                 color = if (isToday) Color(0xFF60A5FA) else MiuixTheme.colorScheme.onSurface
@@ -760,13 +904,14 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
 
                                     // Karty jídel pro daný den
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        day.meals.forEach { meal ->
-                                            val effectivePocet = uiState.stravaChanges[meal.veta] ?: meal.orderedCount
-                                            val status = viewModel.getStravaMealStatus(meal, effectivePocet)
-                                            val ordered = effectivePocet > 0
-                                            val staging = uiState.stravaStagingVeta == meal.veta
-                                            val (mealIcon, mealTint) = mealKindMeta(meal)
-                                            val showAllergens = expandedAllergenVeta == meal.veta
+                                        day.meals.forEach { uiMeal ->
+                                            val meal = uiMeal.raw
+                                            val status = uiMeal.status
+                                            val ordered = uiMeal.ordered
+                                            val staging = uiMeal.staging
+                                            val mealIcon = uiMeal.mealIcon
+                                            val mealTint = uiMeal.mealTint
+                                            val showAllergens = expandedAllergenVeta == uiMeal.veta
 
                                             if (status == StravaMealStatus.HOLIDAY) {
                                                 Box(
@@ -787,7 +932,6 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
                                                 }
                                                 val tileBorder = if (ordered) sem.accentBlue.copy(alpha = 0.5f)
                                                 else if (sem.isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.07f)
-                                                val clickableMeal = status == StravaMealStatus.ORDERABLE && !isPast && !uiState.stravaLoading
 
                                                 Column(
                                                     modifier = Modifier
@@ -796,8 +940,9 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
                                                         .clip(RoundedCornerShape(13.dp))
                                                         .background(tileBg)
                                                         .border(1.dp, tileBorder, RoundedCornerShape(13.dp))
-                                                        .clickable(enabled = clickableMeal) {
-                                                            viewModel.toggleStravaMeal(meal, day.meals)
+                                                        .clickable(enabled = uiMeal.clickable) {
+                                                            haptic("tick")
+                                                            viewModel.toggleStravaMeal(meal, rawDayMeals)
                                                         }
                                                         .padding(12.dp),
                                                     verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -848,7 +993,7 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
                                                                         Icon(mealIcon, contentDescription = null, tint = mealTint, modifier = Modifier.size(12.dp))
                                                                     }
                                                                     Text(
-                                                                        text = meal.kind.ifBlank { "Oběd" },
+                                                                        text = uiMeal.kindLabel,
                                                                         fontSize = 11.sp,
                                                                         fontWeight = FontWeight.SemiBold,
                                                                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -863,16 +1008,17 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
                                                                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                                                             modifier = Modifier
                                                                                 .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(5.dp))
-                                                                                .clickable(enabled = meal.allergenDetails.isNotEmpty()) {
-                                                                                    expandedAllergenVeta = if (showAllergens) null else meal.veta
+                                                                                .clickable(enabled = uiMeal.hasAllergenDetails) {
+                                                                                    haptic("tick")
+                                                                                    expandedAllergenVeta = if (showAllergens) null else uiMeal.veta
                                                                                 }
                                                                                 .padding(horizontal = 5.dp, vertical = 1.dp)
                                                                         )
                                                                     }
                                                                 }
-                                                                if (meal.price > 0.0) {
+                                                                if (uiMeal.priceLabel.isNotEmpty()) {
                                                                     Text(
-                                                                        text = "${meal.price.roundToInt()} Kč",
+                                                                        text = uiMeal.priceLabel,
                                                                         fontSize = 11.5.sp,
                                                                         fontWeight = FontWeight.Bold,
                                                                         color = if (ordered) Color(0xFF60A5FA) else MiuixTheme.colorScheme.onSurfaceVariantSummary
@@ -883,7 +1029,7 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
                                                             if (meal.description.isNotBlank()) {
                                                                 Text(meal.description, fontSize = 11.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                                                             }
-                                                            if (showAllergens && meal.allergenDetails.isNotEmpty()) {
+                                                            if (showAllergens && uiMeal.hasAllergenDetails) {
                                                                 Column(
                                                                     modifier = Modifier
                                                                         .fillMaxWidth()
@@ -923,7 +1069,10 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
                     .padding(horizontal = 16.dp, vertical = bottomPadding.calculateBottomPadding() + 12.dp)
             ) {
                 Button(
-                    onClick = { viewModel.saveStravaChanges() },
+                    onClick = {
+                        haptic("confirm")
+                        viewModel.saveStravaChanges()
+                    },
                     enabled = !uiState.stravaSaving,
                     colors = ButtonDefaults.buttonColorsPrimary(),
                     modifier = Modifier.fillMaxWidth()
@@ -935,6 +1084,7 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
                     )
                 }
             }
+        }
         }
     }
 }
@@ -956,9 +1106,15 @@ fun HistoryScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: P
         }
     }
 
+    val windowLayout = LocalWindowLayout.current
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
+    ) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
+            .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
             .overScrollVertical(),
         overscrollEffect = null,
         contentPadding = PaddingValues(
@@ -1079,6 +1235,7 @@ fun HistoryScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: P
             }
         }
     }
+    }
 }
 
 @Composable
@@ -1110,6 +1267,7 @@ fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding:
     }
 
     val innerPadding = bottomPadding
+    val windowLayout = LocalWindowLayout.current
     run {
         Box(modifier = Modifier.fillMaxSize()) {
             HorizontalPager(
@@ -1119,10 +1277,15 @@ fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding:
                 beyondViewportPageCount = 1,
                 modifier = Modifier.fillMaxSize()
             ) { activeTab ->
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
+                ) {
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                                                .overScrollVertical(),
+                        .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
+                        .overScrollVertical(),
                     overscrollEffect = null,
                     contentPadding = PaddingValues(
                         start = 12.dp,
@@ -1263,6 +1426,7 @@ fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding:
                         }
                     }
                 }
+                }
             }
 
             run {
@@ -1345,8 +1509,242 @@ private fun SettingSquircleIcon(
     }
 }
 
+private enum class SettingCardPos { SINGLE, TOP, MIDDLE, BOTTOM }
+
+private val settingShapeSingle = RoundedCornerShape(16.dp)
+private val settingShapeTop = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 0.dp, bottomEnd = 0.dp)
+private val settingShapeMiddle = RoundedCornerShape(0.dp)
+private val settingShapeBottom = RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = 16.dp, bottomEnd = 16.dp)
+
+private fun settingRowShape(pos: SettingCardPos): RoundedCornerShape = when (pos) {
+    SettingCardPos.SINGLE -> settingShapeSingle
+    SettingCardPos.TOP -> settingShapeTop
+    SettingCardPos.MIDDLE -> settingShapeMiddle
+    SettingCardPos.BOTTOM -> settingShapeBottom
+}
+
+@Immutable
+private data class SettingsDropdownState(
+    val title: String,
+    val options: List<String>,
+    val selectedIndex: Int,
+    val onSelect: (Int) -> Unit
+)
+
+@Composable
+private fun FastSettingContainer(
+    pos: SettingCardPos,
+    modifier: Modifier = Modifier,
+    showBottomDivider: Boolean = pos == SettingCardPos.TOP || pos == SettingCardPos.MIDDLE,
+    onClick: (() -> Unit)? = null,
+    content: @Composable () -> Unit
+) {
+    val shape = settingRowShape(pos)
+    val bg = MiuixTheme.colorScheme.surfaceContainer
+    val dividerColor = MiuixTheme.colorScheme.outline.copy(alpha = 0.08f)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(bg, shape)
+            .then(if (onClick != null) Modifier.clip(shape).clickable(onClick = onClick) else Modifier)
+    ) {
+        content()
+        if (showBottomDivider) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 62.dp, end = 14.dp)
+                    .height(0.6.dp)
+                    .background(dividerColor)
+            )
+        }
+    }
+}
+
+@Composable
+private fun FastSwitchRow(
+    pos: SettingCardPos,
+    icon: ImageVector,
+    title: String,
+    summary: String? = null,
+    iconTint: Color? = null,
+    enabled: Boolean = true,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val sem = LocalStudentColors.current
+    val haptic = LocalHaptic.current
+    val trackColor by animateColorAsState(
+        targetValue = if (checked) sem.accentBlue else if (sem.isDark) Color.White.copy(alpha = 0.16f) else Color(0xFFCBD5E1),
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "switchTrack"
+    )
+    val thumbProgress by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
+        label = "switchThumb"
+    )
+    val thumbTravelPx = with(androidx.compose.ui.platform.LocalDensity.current) { 18.dp.toPx() }
+    FastSettingContainer(
+        pos = pos,
+        onClick = if (enabled) {
+            {
+                haptic("tick")
+                onCheckedChange(!checked)
+            }
+        } else null
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(if (enabled) 1f else 0.5f)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SettingSquircleIcon(icon = icon, tint = iconTint)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!summary.isNullOrBlank()) {
+                    Text(
+                        text = summary,
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .width(44.dp)
+                    .height(26.dp)
+                    .background(trackColor, RoundedCornerShape(999.dp))
+                    .padding(3.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .graphicsLayer { translationX = thumbTravelPx * thumbProgress }
+                        .background(Color.White, CircleShape)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FastDropdownRow(
+    pos: SettingCardPos,
+    icon: ImageVector,
+    title: String,
+    summary: String? = null,
+    valueLabel: String,
+    iconTint: Color? = null,
+    onClick: () -> Unit
+) {
+    val haptic = LocalHaptic.current
+    FastSettingContainer(
+        pos = pos,
+        onClick = {
+            haptic("tick")
+            onClick()
+        }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SettingSquircleIcon(icon = icon, tint = iconTint)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!summary.isNullOrBlank()) {
+                    Text(
+                        text = summary,
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = valueLabel,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Icon(
+                    imageVector = Icons.Rounded.UnfoldMore,
+                    contentDescription = null,
+                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FastArrowRow(
+    pos: SettingCardPos,
+    icon: ImageVector,
+    title: String,
+    summary: String? = null,
+    iconTint: Color? = null,
+    onClick: () -> Unit
+) {
+    val haptic = LocalHaptic.current
+    FastSettingContainer(
+        pos = pos,
+        onClick = {
+            haptic("tick")
+            onClick()
+        }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SettingSquircleIcon(icon = icon, tint = iconTint)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!summary.isNullOrBlank()) {
+                    Text(
+                        text = summary,
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+    }
+}
+
 @Composable
 private fun SettingsStepperRow(
+    pos: SettingCardPos = SettingCardPos.BOTTOM,
     icon: ImageVector,
     title: String,
     summary: String,
@@ -1357,10 +1755,13 @@ private fun SettingsStepperRow(
     enabled: Boolean = true,
     onValueChange: (Int) -> Unit
 ) {
+    val haptic = LocalHaptic.current
+    FastSettingContainer(pos = pos) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .alpha(if (enabled) 1f else 0.5f)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1385,6 +1786,7 @@ private fun SettingsStepperRow(
                 modifier = Modifier
                     .size(30.dp, 34.dp)
                     .clickable(enabled = enabled && value > minValue) {
+                        haptic("tick")
                         onValueChange((value - 1).coerceAtLeast(minValue))
                     },
                 contentAlignment = Alignment.Center
@@ -1406,6 +1808,7 @@ private fun SettingsStepperRow(
                 modifier = Modifier
                     .size(30.dp, 34.dp)
                     .clickable(enabled = enabled && value < maxValue) {
+                        haptic("tick")
                         onValueChange((value + 1).coerceAtMost(maxValue))
                     },
                 contentAlignment = Alignment.Center
@@ -1419,6 +1822,7 @@ private fun SettingsStepperRow(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -1430,8 +1834,16 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val sem = LocalStudentColors.current
+    val haptic = LocalHaptic.current
+    val windowLayout = LocalWindowLayout.current
     val themeModes = AppThemeMode.entries
+    val themeLabels = remember { AppThemeMode.entries.map { it.label } }
     val tabs = MainTab.entries
+    val tabLabels = remember { MainTab.entries.map { it.label } }
+    val chatLabels = remember { listOf("V dolní liště", "V menu", "Skrytý") }
+    val chatKeys = remember { listOf("navbar", "menu", "hidden") }
+    val marksViewLabels = remember { listOf("Předměty", "Nejnovější") }
+    var activeDropdown by remember { mutableStateOf<SettingsDropdownState?>(null) }
     val notif = uiState.notifConfig
     val biometricAvailable = remember { DeviceSupport.isBiometricAvailable(context) }
     val shaderSupported = remember { isRuntimeShaderSupported() }
@@ -1502,10 +1914,15 @@ fun SettingsScreen(
     }
 
     val innerPadding = bottomPadding
-    run {
+    val sectionGap = Modifier.height(14.dp)
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
+    ) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
                 .overScrollVertical(),
             overscrollEffect = null,
             contentPadding = PaddingValues(
@@ -1513,824 +1930,958 @@ fun SettingsScreen(
                 end = 12.dp,
                 top = 8.dp,
                 bottom = innerPadding.calculateBottomPadding() + 28.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            )
         ) {
             // 1. Centrální účet Student+ / Jednorázový režim
-            item(key = "sec_central") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(key = "hdr_central", contentType = "header") {
+                Column {
                     SettingsSectionHeader(
                         if (uiState.isGuest) "Jednorázový režim (Host)" else "Centrální účet Student+"
                     )
-                    FastCard(Modifier.fillMaxWidth()) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            if (uiState.isGuest) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    verticalAlignment = Alignment.Top
-                                ) {
-                                    SettingSquircleIcon(icon = Icons.Rounded.AccountCircle, tint = sem.accentBlue)
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
+            item(key = "card_central", contentType = "card") {
+                FastSettingContainer(
+                    pos = if (uiState.isGuest) SettingCardPos.SINGLE else SettingCardPos.TOP,
+                    showBottomDivider = !uiState.isGuest
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (uiState.isGuest) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                SettingSquircleIcon(icon = Icons.Rounded.AccountCircle, tint = sem.accentBlue)
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = uiState.studentDisplayName.ifBlank { "Host" },
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = if (uiState.blurName) Modifier.blur(6.dp) else Modifier
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = sem.warning.copy(alpha = 0.15f)
                                         ) {
                                             Text(
-                                                text = uiState.studentDisplayName.ifBlank { "Host" },
+                                                text = "Dočasná relace",
+                                                fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                fontSize = 15.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = if (uiState.blurName) Modifier.blur(6.dp) else Modifier
+                                                color = sem.warning,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                             )
+                                        }
+                                    }
+                                    Text(
+                                        text = "Relace se po odhlášení automaticky smaže. Integrace Strava.cz, notifikací i synchronizace nastavení jsou dostupné až s účtem Student+.",
+                                        fontSize = 12.sp,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = {
+                                    haptic("tick")
+                                    viewModel.logout { onOpenRegister() }
+                                },
+                                colors = ButtonDefaults.buttonColorsPrimary(),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Vytvořit účet Student+", color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                SettingSquircleIcon(icon = Icons.Rounded.AccountCircle, tint = sem.accentBlue)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = uiState.centralUser?.displayName?.ifBlank { null }
+                                                ?: uiState.centralUser?.username
+                                                ?: uiState.studentDisplayName,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = if (uiState.blurName) Modifier.blur(6.dp) else Modifier
+                                        )
+                                        uiState.centralUser?.let { cu ->
                                             Surface(
                                                 shape = RoundedCornerShape(10.dp),
-                                                color = sem.warning.copy(alpha = 0.15f)
+                                                color = (if (cu.emailVerified) sem.positive else sem.warning).copy(alpha = 0.15f)
                                             ) {
                                                 Text(
-                                                    text = "Dočasná relace",
+                                                    text = if (cu.emailVerified) "✓ Ověřený e-mail" else "Neověřený e-mail",
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = sem.warning,
+                                                    color = if (cu.emailVerified) sem.positive else sem.warning,
                                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                                 )
                                             }
                                         }
-                                        Text(
-                                            text = "Relace se po odhlášení automaticky smaže. Integrace Strava.cz, notifikací i synchronizace nastavení jsou dostupné až s účtem Student+.",
-                                            fontSize = 12.sp,
-                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    }
+                                    Text(
+                                        text = listOfNotNull(
+                                            uiState.centralUser?.username?.takeIf { it.isNotBlank() }?.let { "@$it" },
+                                            uiState.centralUser?.email?.takeIf { it.isNotBlank() }
+                                        ).joinToString(" · ").ifBlank { "Student+ účet" },
+                                        fontSize = 12.sp,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (uiState.centralUser != null) {
+                                    Button(
+                                        onClick = {
+                                            haptic("tick")
+                                            if (showEditProfile) {
+                                                showEditProfile = false
+                                                editProfileError = null
+                                                editCurrentPassword = ""
+                                            } else {
+                                                editDisplayName = uiState.centralUser.displayName.orEmpty()
+                                                editUsername = uiState.centralUser.username.orEmpty()
+                                                editEmail = uiState.centralUser.email.orEmpty()
+                                                editCurrentPassword = ""
+                                                editProfileError = null
+                                                showEditProfile = true
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (showEditProfile) Icons.Rounded.Close else Icons.Rounded.Edit,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp)
                                         )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(if (showEditProfile) "Zavřít" else "Upravit", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
                                 Button(
                                     onClick = {
-                                        viewModel.logout {
-                                            onOpenRegister()
-                                        }
+                                        haptic("tick")
+                                        viewModel.logout()
                                     },
-                                    colors = ButtonDefaults.buttonColorsPrimary(),
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Text("Vytvořit účet Student+", color = Color.White, fontWeight = FontWeight.Bold)
+                                    Text("Odhlásit se", color = sem.danger, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                                 }
-                            } else {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                            }
+
+                            AnimatedVisibility(visible = showEditProfile && uiState.centralUser != null) {
+                                val emailChanged = editEmail.trim().lowercase() !=
+                                    uiState.centralUser?.email?.trim()?.lowercase().orEmpty()
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MiuixTheme.colorScheme.surfaceContainerHigh)
+                                        .border(1.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    SettingSquircleIcon(icon = Icons.Rounded.AccountCircle, tint = sem.accentBlue)
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Text(
-                                                text = uiState.centralUser?.displayName?.ifBlank { null }
-                                                    ?: uiState.centralUser?.username
-                                                    ?: uiState.studentDisplayName,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 15.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = if (uiState.blurName) Modifier.blur(6.dp) else Modifier
-                                            )
-                                            uiState.centralUser?.let { cu ->
-                                                Surface(
-                                                    shape = RoundedCornerShape(10.dp),
-                                                    color = (if (cu.emailVerified) sem.positive else sem.warning).copy(alpha = 0.15f)
-                                                ) {
-                                                    Text(
-                                                        text = if (cu.emailVerified) "✓ Ověřený e-mail" else "Neověřený e-mail",
-                                                        fontSize = 10.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = if (cu.emailVerified) sem.positive else sem.warning,
-                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        Text(
-                                            text = listOfNotNull(
-                                                uiState.centralUser?.username?.takeIf { it.isNotBlank() }?.let { "@$it" },
-                                                uiState.centralUser?.email?.takeIf { it.isNotBlank() }
-                                            ).joinToString(" · ").ifBlank { "Student+ účet" },
-                                            fontSize = 12.sp,
-                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                    TextField(
+                                        value = editDisplayName,
+                                        onValueChange = { editDisplayName = it },
+                                        label = "Zobrazované jméno",
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    TextField(
+                                        value = editUsername,
+                                        onValueChange = { editUsername = it },
+                                        label = "Uživatelské jméno (3–32 znaků)",
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    TextField(
+                                        value = editEmail,
+                                        onValueChange = { editEmail = it },
+                                        label = "E-mail",
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    if (emailChanged) {
+                                        TextField(
+                                            value = editCurrentPassword,
+                                            onValueChange = { editCurrentPassword = it },
+                                            label = "Současné heslo Student+ (pro změnu e-mailu)",
+                                            visualTransformation = PasswordVisualTransformation(),
+                                            modifier = Modifier.fillMaxWidth()
                                         )
                                     }
-                                }
-
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (uiState.centralUser != null) {
+                                    if (!editProfileError.isNullOrBlank()) {
+                                        Text(editProfileError!!, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = sem.danger)
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Button(
                                             onClick = {
-                                                if (showEditProfile) {
-                                                    showEditProfile = false
-                                                    editProfileError = null
-                                                    editCurrentPassword = ""
-                                                } else {
-                                                    editDisplayName = uiState.centralUser.displayName.orEmpty()
-                                                    editUsername = uiState.centralUser.username.orEmpty()
-                                                    editEmail = uiState.centralUser.email.orEmpty()
-                                                    editCurrentPassword = ""
-                                                    editProfileError = null
-                                                    showEditProfile = true
-                                                }
+                                                showEditProfile = false
+                                                editCurrentPassword = ""
+                                                editProfileError = null
                                             },
+                                            enabled = !isSavingProfile,
                                             modifier = Modifier.weight(1f)
                                         ) {
-                                            Icon(
-                                                imageVector = if (showEditProfile) Icons.Rounded.Close else Icons.Rounded.Edit,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                            Spacer(Modifier.width(5.dp))
-                                            Text(if (showEditProfile) "Zavřít" else "Upravit", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                            Text("Zrušit", fontSize = 12.5.sp)
                                         }
-                                    }
-                                    Button(
-                                        onClick = {
-                                            viewModel.logout()
-                                        },
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Text("Odhlásit se", color = sem.danger, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-
-                                AnimatedVisibility(visible = showEditProfile && uiState.centralUser != null) {
-                                    val emailChanged = editEmail.trim().lowercase() !=
-                                        uiState.centralUser?.email?.trim()?.lowercase().orEmpty()
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(MiuixTheme.colorScheme.surfaceContainerHigh)
-                                            .border(1.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
-                                            .padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        TextField(
-                                            value = editDisplayName,
-                                            onValueChange = { editDisplayName = it },
-                                            label = "Zobrazované jméno",
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                        TextField(
-                                            value = editUsername,
-                                            onValueChange = { editUsername = it },
-                                            label = "Uživatelské jméno (3–32 znaků)",
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                        TextField(
-                                            value = editEmail,
-                                            onValueChange = { editEmail = it },
-                                            label = "E-mail",
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                        if (emailChanged) {
-                                            TextField(
-                                                value = editCurrentPassword,
-                                                onValueChange = { editCurrentPassword = it },
-                                                label = "Současné heslo Student+ (pro změnu e-mailu)",
-                                                visualTransformation = PasswordVisualTransformation(),
-                                                modifier = Modifier.fillMaxWidth()
-                                            )
-                                        }
-                                        if (!editProfileError.isNullOrBlank()) {
-                                            Text(editProfileError!!, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = sem.danger)
-                                        }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Button(
-                                                onClick = {
-                                                    showEditProfile = false
-                                                    editCurrentPassword = ""
-                                                    editProfileError = null
-                                                },
-                                                enabled = !isSavingProfile,
-                                                modifier = Modifier.weight(1f)
-                                            ) {
-                                                Text("Zrušit", fontSize = 12.5.sp)
-                                            }
-                                            Button(
-                                                onClick = {
-                                                    val cleanName = editDisplayName.trim()
-                                                    val cleanUser = editUsername.trim()
-                                                    val cleanMail = editEmail.trim().lowercase()
-                                                    if (cleanName.isEmpty() || cleanName.length > 64) {
-                                                        editProfileError = "Zobrazované jméno musí mít 1–64 znaků."
-                                                        return@Button
-                                                    }
-                                                    if (!Regex("^[a-zA-Z0-9._-]{3,32}$").matches(cleanUser)) {
-                                                        editProfileError = "Uživatelské jméno musí mít 3–32 znaků (písmena, čísla, ., _, -)."
-                                                        return@Button
-                                                    }
-                                                    if (!Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$").matches(cleanMail)) {
-                                                        editProfileError = "Zadej platný e-mail."
-                                                        return@Button
-                                                    }
-                                                    if (emailChanged && editCurrentPassword.isEmpty()) {
-                                                        editProfileError = "Pro změnu e-mailu zadej své současné heslo."
-                                                        return@Button
-                                                    }
-                                                    isSavingProfile = true
-                                                    editProfileError = null
-                                                    viewModel.updateCentralProfile(
-                                                        displayName = cleanName,
-                                                        username = cleanUser,
-                                                        email = cleanMail,
-                                                        currentPassword = if (emailChanged) editCurrentPassword else null
-                                                    ) { ok, err ->
-                                                        isSavingProfile = false
-                                                        if (ok) {
-                                                            showEditProfile = false
-                                                            editCurrentPassword = ""
-                                                        } else {
-                                                            editProfileError = err
-                                                        }
-                                                    }
-                                                },
-                                                enabled = !isSavingProfile,
-                                                colors = ButtonDefaults.buttonColorsPrimary(),
-                                                modifier = Modifier.weight(1f)
-                                            ) {
-                                                Text(
-                                                    if (isSavingProfile) "Ukládám…" else "Uložit změny",
-                                                    color = Color.White,
-                                                    fontSize = 12.5.sp,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                if (uiState.centralUser != null && !uiState.centralUser.emailVerified) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(sem.warning.copy(alpha = 0.08f))
-                                            .border(1.dp, sem.warning.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
-                                            .padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text("Ověření e-mailu", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = sem.warning)
-                                            Text(
-                                                text = if (resendCooldown > 0) "Znovu za ${resendCooldown}s" else "Poslat znovu",
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (resendCooldown > 0) MiuixTheme.colorScheme.onSurfaceVariantSummary else sem.warning,
-                                                modifier = Modifier.clickable(enabled = resendCooldown == 0) {
-                                                    verifyEmailError = null
-                                                    viewModel.resendVerificationEmail { ok, err ->
-                                                        if (ok) resendCooldown = 60 else verifyEmailError = err
+                                        Button(
+                                            onClick = {
+                                                val cleanName = editDisplayName.trim()
+                                                val cleanUser = editUsername.trim()
+                                                val cleanMail = editEmail.trim().lowercase()
+                                                if (cleanName.isEmpty() || cleanName.length > 64) {
+                                                    editProfileError = "Zobrazované jméno musí mít 1–64 znaků."
+                                                    return@Button
+                                                }
+                                                if (!Regex("^[a-zA-Z0-9._-]{3,32}$").matches(cleanUser)) {
+                                                    editProfileError = "Uživatelské jméno musí mít 3–32 znaků (písmena, čísla, ., _, -)."
+                                                    return@Button
+                                                }
+                                                if (!Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$").matches(cleanMail)) {
+                                                    editProfileError = "Zadej platný e-mail."
+                                                    return@Button
+                                                }
+                                                if (emailChanged && editCurrentPassword.isEmpty()) {
+                                                    editProfileError = "Pro změnu e-mailu zadej své současné heslo."
+                                                    return@Button
+                                                }
+                                                isSavingProfile = true
+                                                editProfileError = null
+                                                viewModel.updateCentralProfile(
+                                                    displayName = cleanName,
+                                                    username = cleanUser,
+                                                    email = cleanMail,
+                                                    currentPassword = if (emailChanged) editCurrentPassword else null
+                                                ) { ok, err ->
+                                                    isSavingProfile = false
+                                                    if (ok) {
+                                                        showEditProfile = false
+                                                        editCurrentPassword = ""
+                                                    } else {
+                                                        editProfileError = err
                                                     }
                                                 }
+                                            },
+                                            enabled = !isSavingProfile,
+                                            colors = ButtonDefaults.buttonColorsPrimary(),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(
+                                                if (isSavingProfile) "Ukládám…" else "Uložit změny",
+                                                color = Color.White,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Bold
                                             )
-                                        }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            TextField(
-                                                value = verifyCodeInput,
-                                                onValueChange = { verifyCodeInput = it.filter(Char::isDigit).take(6) },
-                                                label = "6místný kód",
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            Button(
-                                                onClick = {
-                                                    isVerifyingEmail = true
-                                                    verifyEmailError = null
-                                                    viewModel.verifyEmailCode(verifyCodeInput) { ok, err ->
-                                                        isVerifyingEmail = false
-                                                        if (ok) verifyCodeInput = "" else verifyEmailError = err
-                                                    }
-                                                },
-                                                enabled = !isVerifyingEmail && verifyCodeInput.length == 6,
-                                                colors = ButtonDefaults.buttonColorsPrimary()
-                                            ) {
-                                                Text(if (isVerifyingEmail) "Ověřuji…" else "Ověřit", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                            }
-                                        }
-                                        if (!uiState.devVerificationCode.isNullOrBlank()) {
-                                            Text("Dev kód: ${uiState.devVerificationCode}", fontSize = 11.sp, color = sem.warning)
-                                        }
-                                        if (!verifyEmailError.isNullOrBlank()) {
-                                            Text(verifyEmailError!!, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = sem.danger)
                                         }
                                     }
                                 }
+                            }
 
-                                Box(
-                                    Modifier
+                            if (uiState.centralUser != null && !uiState.centralUser.emailVerified) {
+                                Column(
+                                    modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(1.dp)
-                                        .background(MiuixTheme.colorScheme.outline.copy(alpha = 0.14f))
-                                )
-
-                                ArrowPreference(
-                                    title = "Účty na tomto zařízení (${uiState.savedCentralAccounts.size.coerceAtLeast(1)})",
-                                    summary = "Přepínání účtů Student+ a školních profilů",
-                                    startAction = { SettingSquircleIcon(Icons.Rounded.School, Color(0xFF06B6D4)) },
-                                    onClick = { viewModel.openAccountSwitcher() }
-                                )
-                                SwitchPreference(
-                                    startAction = { SettingSquircleIcon(Icons.Rounded.Lock, sem.accentBlue) },
-                                    title = "Automatické přihlášení",
-                                    summary = if (uiState.savedCentralAccounts.size > 1 && uiState.primaryCentralUserId.isBlank())
-                                        "Nejdřív zvol primární účet v přepínači účtů"
-                                    else "Přihlásit automaticky po spuštění aplikace",
-                                    checked = uiState.autoLoginEnabled,
-                                    onCheckedChange = viewModel::setAutoLoginEnabled
-                                )
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(sem.warning.copy(alpha = 0.08f))
+                                        .border(1.dp, sem.warning.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Ověření e-mailu", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = sem.warning)
+                                        Text(
+                                            text = if (resendCooldown > 0) "Znovu za ${resendCooldown}s" else "Poslat znovu",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (resendCooldown > 0) MiuixTheme.colorScheme.onSurfaceVariantSummary else sem.warning,
+                                            modifier = Modifier.clickable(enabled = resendCooldown == 0) {
+                                                verifyEmailError = null
+                                                viewModel.resendVerificationEmail { ok, err ->
+                                                    if (ok) resendCooldown = 60 else verifyEmailError = err
+                                                }
+                                            }
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        TextField(
+                                            value = verifyCodeInput,
+                                            onValueChange = { verifyCodeInput = it.filter(Char::isDigit).take(6) },
+                                            label = "6místný kód",
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Button(
+                                            onClick = {
+                                                isVerifyingEmail = true
+                                                verifyEmailError = null
+                                                viewModel.verifyEmailCode(verifyCodeInput) { ok, err ->
+                                                    isVerifyingEmail = false
+                                                    if (ok) verifyCodeInput = "" else verifyEmailError = err
+                                                }
+                                            },
+                                            enabled = !isVerifyingEmail && verifyCodeInput.length == 6,
+                                            colors = ButtonDefaults.buttonColorsPrimary()
+                                        ) {
+                                            Text(if (isVerifyingEmail) "Ověřuji…" else "Ověřit", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    if (!uiState.devVerificationCode.isNullOrBlank()) {
+                                        Text("Dev kód: ${uiState.devVerificationCode}", fontSize = 11.sp, color = sem.warning)
+                                    }
+                                    if (!verifyEmailError.isNullOrBlank()) {
+                                        Text(verifyEmailError!!, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = sem.danger)
+                                    }
+                                }
                             }
                         }
                     }
+                }
+            }
+            if (!uiState.isGuest) {
+                item(key = "row_accounts", contentType = "arrow") {
+                    FastArrowRow(
+                        pos = SettingCardPos.MIDDLE,
+                        icon = Icons.Rounded.School,
+                        iconTint = Color(0xFF06B6D4),
+                        title = "Účty na tomto zařízení (${uiState.savedCentralAccounts.size.coerceAtLeast(1)})",
+                        summary = "Přepínání účtů Student+ a školních profilů",
+                        onClick = { viewModel.openAccountSwitcher() }
+                    )
+                }
+                item(key = "row_autologin", contentType = "switch") {
+                    FastSwitchRow(
+                        pos = SettingCardPos.BOTTOM,
+                        icon = Icons.Rounded.Lock,
+                        iconTint = sem.accentBlue,
+                        title = "Automatické přihlášení",
+                        summary = if (uiState.savedCentralAccounts.size > 1 && uiState.primaryCentralUserId.isBlank())
+                            "Nejdřív zvol primární účet v přepínači účtů"
+                        else "Přihlásit automaticky po spuštění aplikace",
+                        checked = uiState.autoLoginEnabled,
+                        onCheckedChange = viewModel::setAutoLoginEnabled
+                    )
                 }
             }
 
             // 2. Vzhled a chování
-            item(key = "sec_appearance") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(key = "hdr_appearance", contentType = "header") {
+                Column {
+                    Spacer(sectionGap)
                     SettingsSectionHeader("Vzhled a chování")
-                    FastCard(Modifier.fillMaxWidth()) {
-                        WindowDropdownPreference(
-                            startAction = { SettingSquircleIcon(Icons.Rounded.DarkMode) },
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
+            item(key = "row_theme", contentType = "dropdown") {
+                val selIdx = themeModes.indexOf(uiState.themeMode).coerceAtLeast(0)
+                FastDropdownRow(
+                    pos = SettingCardPos.TOP,
+                    icon = Icons.Rounded.DarkMode,
+                    title = "Motiv vzhledu",
+                    summary = "Vzhled a barevný režim aplikace",
+                    valueLabel = themeLabels.getOrElse(selIdx) { "" },
+                    onClick = {
+                        activeDropdown = SettingsDropdownState(
                             title = "Motiv vzhledu",
-                            summary = "Vzhled a barevný režim aplikace",
-                            items = themeModes.map { it.label },
-                            selectedIndex = themeModes.indexOf(uiState.themeMode).coerceAtLeast(0),
-                            onSelectedIndexChange = { idx -> viewModel.updateTheme(themeModes[idx]) }
-                        )
-                        if (!uiState.isGuest) {
-                            val chatItems = listOf("V dolní liště", "V menu", "Skrytý")
-                            val chatKeys = listOf("navbar", "menu", "hidden")
-                            WindowDropdownPreference(
-                                startAction = { SettingSquircleIcon(Icons.AutoMirrored.Rounded.Chat, Color(0xFF8B5CF6)) },
-                                title = "Qero Chat",
-                                summary = "Kde zobrazit chat v aplikaci",
-                                items = chatItems,
-                                selectedIndex = chatKeys.indexOf(uiState.chatPlacement).coerceAtLeast(0),
-                                onSelectedIndexChange = { idx -> viewModel.setChatPlacement(chatKeys[idx]) }
-                            )
-                        }
-                        WindowDropdownPreference(
-                            startAction = { SettingSquircleIcon(Icons.Rounded.Home) },
-                            title = "Výchozí obrazovka",
-                            summary = "Co se otevře po spuštění",
-                            items = tabs.map { it.label },
-                            selectedIndex = tabs.indexOf(uiState.defaultTab).coerceAtLeast(0),
-                            onSelectedIndexChange = { idx -> viewModel.updateDefaultTab(tabs[idx]) }
-                        )
-                        WindowDropdownPreference(
-                            startAction = { SettingSquircleIcon(Icons.AutoMirrored.Rounded.FormatListBulleted) },
-                            title = "Výchozí rozložení známek",
-                            summary = "První zobrazení po otevření známek",
-                            items = listOf("Předměty", "Nejnovější"),
-                            selectedIndex = if (uiState.defaultMarksView == "recent") 1 else 0,
-                            onSelectedIndexChange = { idx ->
-                                viewModel.updateDefaultMarksView(if (idx == 1) "recent" else "subjects")
-                            }
-                        )
-                        SwitchPreference(
-                            startAction = { SettingSquircleIcon(Icons.Rounded.BlurOn) },
-                            title = "Blur",
-                            summary = if (shaderSupported) null else "Vyžaduje Android 13+",
-                            enabled = shaderSupported,
-                            checked = uiState.enableBlur && shaderSupported,
-                            onCheckedChange = viewModel::setEnableBlur
-                        )
-                        SwitchPreference(
-                            startAction = { SettingSquircleIcon(Icons.Rounded.Palette) },
-                            title = "Barevné známky",
-                            summary = "Zvýrazní známky barvou podle hodnoty",
-                            checked = uiState.colorMarks,
-                            onCheckedChange = viewModel::setColorMarks
-                        )
-                        SwitchPreference(
-                            startAction = { SettingSquircleIcon(Icons.Rounded.Schedule) },
-                            title = "Zvýraznit zapsané hodiny",
-                            summary = "Obarví hodiny s vyplněným tématem výuky",
-                            checked = uiState.showRecordedHighlight,
-                            onCheckedChange = viewModel::setShowRecordedHighlight
-                        )
-                        SwitchPreference(
-                            startAction = { SettingSquircleIcon(Icons.Rounded.TouchApp) },
-                            title = "Haptická odezva (vibrace)",
-                            summary = "Jemné vibrace při podržení, splnění úkolu a důležitých akcích",
-                            checked = uiState.hapticsEnabled,
-                            onCheckedChange = viewModel::setHapticsEnabled
+                            options = themeLabels,
+                            selectedIndex = selIdx,
+                            onSelect = { idx -> viewModel.updateTheme(themeModes[idx]) }
                         )
                     }
+                )
+            }
+            if (!uiState.isGuest) {
+                item(key = "row_chat_placement", contentType = "dropdown") {
+                    val selIdx = chatKeys.indexOf(uiState.chatPlacement).coerceAtLeast(0)
+                    FastDropdownRow(
+                        pos = SettingCardPos.MIDDLE,
+                        icon = Icons.AutoMirrored.Rounded.Chat,
+                        iconTint = Color(0xFF8B5CF6),
+                        title = "Qero Chat",
+                        summary = "Kde zobrazit chat v aplikaci",
+                        valueLabel = chatLabels.getOrElse(selIdx) { "" },
+                        onClick = {
+                            activeDropdown = SettingsDropdownState(
+                                title = "Qero Chat",
+                                options = chatLabels,
+                                selectedIndex = selIdx,
+                                onSelect = { idx -> viewModel.setChatPlacement(chatKeys[idx]) }
+                            )
+                        }
+                    )
                 }
+            }
+            item(key = "row_default_tab", contentType = "dropdown") {
+                val selIdx = tabs.indexOf(uiState.defaultTab).coerceAtLeast(0)
+                FastDropdownRow(
+                    pos = SettingCardPos.MIDDLE,
+                    icon = Icons.Rounded.Home,
+                    title = "Výchozí obrazovka",
+                    summary = "Co se otevře po spuštění",
+                    valueLabel = tabLabels.getOrElse(selIdx) { "" },
+                    onClick = {
+                        activeDropdown = SettingsDropdownState(
+                            title = "Výchozí obrazovka",
+                            options = tabLabels,
+                            selectedIndex = selIdx,
+                            onSelect = { idx -> viewModel.updateDefaultTab(tabs[idx]) }
+                        )
+                    }
+                )
+            }
+            item(key = "row_default_marks", contentType = "dropdown") {
+                val selIdx = if (uiState.defaultMarksView == "recent") 1 else 0
+                FastDropdownRow(
+                    pos = SettingCardPos.MIDDLE,
+                    icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                    title = "Výchozí rozložení známek",
+                    summary = "První zobrazení po otevření známek",
+                    valueLabel = marksViewLabels[selIdx],
+                    onClick = {
+                        activeDropdown = SettingsDropdownState(
+                            title = "Výchozí rozložení známek",
+                            options = marksViewLabels,
+                            selectedIndex = selIdx,
+                            onSelect = { idx -> viewModel.updateDefaultMarksView(if (idx == 1) "recent" else "subjects") }
+                        )
+                    }
+                )
+            }
+            item(key = "row_blur", contentType = "switch") {
+                FastSwitchRow(
+                    pos = SettingCardPos.MIDDLE,
+                    icon = Icons.Rounded.BlurOn,
+                    title = "Blur",
+                    summary = if (shaderSupported) null else "Vyžaduje Android 13+",
+                    enabled = shaderSupported,
+                    checked = uiState.enableBlur && shaderSupported,
+                    onCheckedChange = viewModel::setEnableBlur
+                )
+            }
+            item(key = "row_color_marks", contentType = "switch") {
+                FastSwitchRow(
+                    pos = SettingCardPos.MIDDLE,
+                    icon = Icons.Rounded.Palette,
+                    title = "Barevné známky",
+                    summary = "Zvýrazní známky barvou podle hodnoty",
+                    checked = uiState.colorMarks,
+                    onCheckedChange = viewModel::setColorMarks
+                )
+            }
+            item(key = "row_recorded", contentType = "switch") {
+                FastSwitchRow(
+                    pos = SettingCardPos.MIDDLE,
+                    icon = Icons.Rounded.Schedule,
+                    title = "Zvýraznit zapsané hodiny",
+                    summary = "Obarví hodiny s vyplněným tématem výuky",
+                    checked = uiState.showRecordedHighlight,
+                    onCheckedChange = viewModel::setShowRecordedHighlight
+                )
+            }
+            item(key = "row_haptics", contentType = "switch") {
+                FastSwitchRow(
+                    pos = SettingCardPos.BOTTOM,
+                    icon = Icons.Rounded.TouchApp,
+                    title = "Haptická odezva (vibrace)",
+                    summary = "Jemné vibrace při podržení, splnění úkolu a důležitých akcích",
+                    checked = uiState.hapticsEnabled,
+                    onCheckedChange = viewModel::setHapticsEnabled
+                )
             }
 
             // 3. Widgety a prvky na stránce
-            item(key = "sec_widgets") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(key = "hdr_widgets", contentType = "header") {
+                Column {
+                    Spacer(sectionGap)
                     SettingsSectionHeader("Widgety a prvky na stránce")
-                    FastCard(Modifier.fillMaxWidth()) {
-                        SwitchPreference(
-                            startAction = { SettingSquircleIcon(Icons.Rounded.BarChart) },
-                            title = "Průměr na Přehledu",
-                            summary = "Dlaždice celkového průměru známek",
-                            checked = uiState.widgetsPrefs.showAverage,
-                            onCheckedChange = { next ->
-                                viewModel.setWidgetsPrefs(
-                                    uiState.widgetsPrefs.copy(showAverage = next),
-                                    if (next) "Widget Průměr zobrazen" else "Widget Průměr skryt"
-                                )
-                            }
-                        )
-                        SwitchPreference(
-                            startAction = { SettingSquircleIcon(Icons.Rounded.CheckBox) },
-                            title = "Úkoly na Přehledu",
-                            summary = "Dlaždice s počtem nesplněných úkolů",
-                            checked = uiState.widgetsPrefs.showHomeworks,
-                            onCheckedChange = { next ->
-                                viewModel.setWidgetsPrefs(
-                                    uiState.widgetsPrefs.copy(showHomeworks = next),
-                                    if (next) "Widget Úkoly zobrazen" else "Widget Úkoly skryt"
-                                )
-                            }
-                        )
-                        SwitchPreference(
-                            startAction = { SettingSquircleIcon(Icons.Rounded.CalendarMonth) },
-                            title = "Tlačítko „Stálý rozvrh“",
-                            summary = "Přepínání mezi aktuálním týdnem a stálým rozvrhem",
-                            checked = uiState.widgetsPrefs.showPermanentBtn,
-                            onCheckedChange = { next ->
-                                viewModel.setWidgetsPrefs(
-                                    uiState.widgetsPrefs.copy(showPermanentBtn = next),
-                                    if (next) "Tlačítko Stálý rozvrh zobrazeno" else "Tlačítko Stálý rozvrh skryto"
-                                )
-                            }
-                        )
-                        SwitchPreference(
-                            startAction = { SettingSquircleIcon(Icons.Rounded.Download) },
-                            title = "Tlačítko „Stáhnout rozvrh“",
-                            summary = "Export rozvrhu jako obrázek přímo z Přehledu",
-                            checked = uiState.widgetsPrefs.showDownloadBtn,
-                            onCheckedChange = { next ->
-                                viewModel.setWidgetsPrefs(
-                                    uiState.widgetsPrefs.copy(showDownloadBtn = next),
-                                    if (next) "Tlačítko Stáhnout rozvrh zobrazeno" else "Tlačítko Stáhnout rozvrh skryto"
-                                )
-                            }
-                        )
-                        SwitchPreference(
-                            startAction = { SettingSquircleIcon(Icons.Rounded.DirectionsBus, Color(0xFF06B6D4)) },
-                            title = "Widget „Spoje“",
-                            summary = "Rychlý odkaz na odjezdy pod rozvrhem",
-                            checked = uiState.widgetsPrefs.showTransit,
-                            onCheckedChange = { next ->
-                                viewModel.setWidgetsPrefs(
-                                    uiState.widgetsPrefs.copy(showTransit = next),
-                                    if (next) "Widget Spoje zobrazen" else "Widget Spoje skryt"
-                                )
-                            }
-                        )
-                        SwitchPreference(
-                            startAction = { SettingSquircleIcon(Icons.Rounded.Lightbulb) },
-                            title = "Karta tipů „Víš, že…?“",
-                            summary = "Zobrazovat tipy a průvodce v Menu",
-                            checked = !uiState.hideTips,
-                            onCheckedChange = { show -> viewModel.setHideTips(!show) }
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
+            item(key = "row_w_avg", contentType = "switch") {
+                FastSwitchRow(
+                    pos = SettingCardPos.TOP,
+                    icon = Icons.Rounded.BarChart,
+                    title = "Průměr na Přehledu",
+                    summary = "Dlaždice celkového průměru známek",
+                    checked = uiState.widgetsPrefs.showAverage,
+                    onCheckedChange = { next ->
+                        viewModel.setWidgetsPrefs(
+                            uiState.widgetsPrefs.copy(showAverage = next),
+                            if (next) "Widget Průměr zobrazen" else "Widget Průměr skryt"
                         )
                     }
-                }
+                )
+            }
+            item(key = "row_w_hw", contentType = "switch") {
+                FastSwitchRow(
+                    pos = SettingCardPos.MIDDLE,
+                    icon = Icons.Rounded.CheckBox,
+                    title = "Úkoly na Přehledu",
+                    summary = "Dlaždice s počtem nesplněných úkolů",
+                    checked = uiState.widgetsPrefs.showHomeworks,
+                    onCheckedChange = { next ->
+                        viewModel.setWidgetsPrefs(
+                            uiState.widgetsPrefs.copy(showHomeworks = next),
+                            if (next) "Widget Úkoly zobrazen" else "Widget Úkoly skryt"
+                        )
+                    }
+                )
+            }
+            item(key = "row_w_perm", contentType = "switch") {
+                FastSwitchRow(
+                    pos = SettingCardPos.MIDDLE,
+                    icon = Icons.Rounded.CalendarMonth,
+                    title = "Tlačítko „Stálý rozvrh“",
+                    summary = "Přepínání mezi aktuálním týdnem a stálým rozvrhem",
+                    checked = uiState.widgetsPrefs.showPermanentBtn,
+                    onCheckedChange = { next ->
+                        viewModel.setWidgetsPrefs(
+                            uiState.widgetsPrefs.copy(showPermanentBtn = next),
+                            if (next) "Tlačítko Stálý rozvrh zobrazeno" else "Tlačítko Stálý rozvrh skryto"
+                        )
+                    }
+                )
+            }
+            item(key = "row_w_dl", contentType = "switch") {
+                FastSwitchRow(
+                    pos = SettingCardPos.MIDDLE,
+                    icon = Icons.Rounded.Download,
+                    title = "Tlačítko „Stáhnout rozvrh“",
+                    summary = "Export rozvrhu jako obrázek přímo z Přehledu",
+                    checked = uiState.widgetsPrefs.showDownloadBtn,
+                    onCheckedChange = { next ->
+                        viewModel.setWidgetsPrefs(
+                            uiState.widgetsPrefs.copy(showDownloadBtn = next),
+                            if (next) "Tlačítko Stáhnout rozvrh zobrazeno" else "Tlačítko Stáhnout rozvrh skryto"
+                        )
+                    }
+                )
+            }
+            item(key = "row_w_transit", contentType = "switch") {
+                FastSwitchRow(
+                    pos = SettingCardPos.MIDDLE,
+                    icon = Icons.Rounded.DirectionsBus,
+                    iconTint = Color(0xFF06B6D4),
+                    title = "Widget „Spoje“",
+                    summary = "Rychlý odkaz na odjezdy pod rozvrhem",
+                    checked = uiState.widgetsPrefs.showTransit,
+                    onCheckedChange = { next ->
+                        viewModel.setWidgetsPrefs(
+                            uiState.widgetsPrefs.copy(showTransit = next),
+                            if (next) "Widget Spoje zobrazen" else "Widget Spoje skryt"
+                        )
+                    }
+                )
+            }
+            item(key = "row_w_tips", contentType = "switch") {
+                FastSwitchRow(
+                    pos = SettingCardPos.BOTTOM,
+                    icon = Icons.Rounded.Lightbulb,
+                    title = "Karta tipů „Víš, že…?“",
+                    summary = "Zobrazovat tipy a průvodce v Menu",
+                    checked = !uiState.hideTips,
+                    onCheckedChange = { show -> viewModel.setHideTips(!show) }
+                )
             }
 
             // 4. Výpočty a Simulátor
-            item(key = "sec_calc") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(key = "hdr_calc", contentType = "header") {
+                Column {
+                    Spacer(sectionGap)
                     SettingsSectionHeader("Výpočty a Simulátor")
-                    FastCard(Modifier.fillMaxWidth()) {
-                        SwitchPreference(
-                            startAction = { SettingSquircleIcon(Icons.Rounded.Percent) },
-                            title = "Bodové známky v průměru",
-                            summary = "Zahrnout testy v % do celkového průměru",
-                            checked = uiState.includePointMarks,
-                            onCheckedChange = viewModel::setIncludePointMarks
-                        )
-                        SettingsStepperRow(
-                            icon = Icons.Rounded.Calculate,
-                            title = "Výchozí váha simulátoru",
-                            summary = "Váha nově přidané simulované známky",
-                            value = uiState.defaultSimWeight,
-                            minValue = 1,
-                            maxValue = 100,
-                            onValueChange = viewModel::setDefaultSimWeight
-                        )
-                    }
+                    Spacer(Modifier.height(8.dp))
                 }
+            }
+            item(key = "row_point_marks", contentType = "switch") {
+                FastSwitchRow(
+                    pos = SettingCardPos.TOP,
+                    icon = Icons.Rounded.Percent,
+                    title = "Bodové známky v průměru",
+                    summary = "Zahrnout testy v % do celkového průměru",
+                    checked = uiState.includePointMarks,
+                    onCheckedChange = viewModel::setIncludePointMarks
+                )
+            }
+            item(key = "row_sim_weight", contentType = "stepper") {
+                SettingsStepperRow(
+                    pos = SettingCardPos.BOTTOM,
+                    icon = Icons.Rounded.Calculate,
+                    title = "Výchozí váha simulátoru",
+                    summary = "Váha nově přidané simulované známky",
+                    value = uiState.defaultSimWeight,
+                    minValue = 1,
+                    maxValue = 100,
+                    onValueChange = viewModel::setDefaultSimWeight
+                )
             }
 
             // 5. Soukromí a zabezpečení
-            item(key = "sec_privacy") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(key = "hdr_privacy", contentType = "header") {
+                Column {
+                    Spacer(sectionGap)
                     SettingsSectionHeader("Soukromí a zabezpečení")
-                    FastCard(Modifier.fillMaxWidth()) {
-                        SwitchPreference(
-                            startAction = { SettingSquircleIcon(Icons.Rounded.VisibilityOff) },
-                            title = "Skrýt jméno uživatele",
-                            summary = "Rozmaže jméno v hlavičce proti nechtěným pohledům",
-                            checked = uiState.blurName,
-                            onCheckedChange = viewModel::setBlurName
-                        )
-                        SwitchPreference(
-                            startAction = { SettingSquircleIcon(Icons.Rounded.VisibilityOff) },
-                            title = "Rozostření známek",
-                            summary = "Skryje hodnotu známek a průměrů na obrazovce",
-                            checked = uiState.privacyBlur,
-                            onCheckedChange = viewModel::setPrivacyBlur
-                        )
-                        if (biometricAvailable) {
-                            SwitchPreference(
-                                startAction = { SettingSquircleIcon(Icons.Rounded.Lock) },
-                                title = "Zamykání aplikace",
-                                summary = "Vyžadovat biometriku při startu",
-                                checked = uiState.biometricLock,
-                                onCheckedChange = viewModel::setBiometricLock
-                            )
-                        }
-                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
+            item(key = "row_blur_name", contentType = "switch") {
+                FastSwitchRow(
+                    pos = SettingCardPos.TOP,
+                    icon = Icons.Rounded.VisibilityOff,
+                    title = "Skrýt jméno uživatele",
+                    summary = "Rozmaže jméno v hlavičce proti nechtěným pohledům",
+                    checked = uiState.blurName,
+                    onCheckedChange = viewModel::setBlurName
+                )
+            }
+            item(key = "row_blur_marks", contentType = "switch") {
+                FastSwitchRow(
+                    pos = if (biometricAvailable) SettingCardPos.MIDDLE else SettingCardPos.BOTTOM,
+                    icon = Icons.Rounded.VisibilityOff,
+                    title = "Rozostření známek",
+                    summary = "Skryje hodnotu známek a průměrů na obrazovce",
+                    checked = uiState.privacyBlur,
+                    onCheckedChange = viewModel::setPrivacyBlur
+                )
+            }
+            if (biometricAvailable) {
+                item(key = "row_biometric", contentType = "switch") {
+                    FastSwitchRow(
+                        pos = SettingCardPos.BOTTOM,
+                        icon = Icons.Rounded.Lock,
+                        title = "Zamykání aplikace",
+                        summary = "Vyžadovat biometriku při startu",
+                        checked = uiState.biometricLock,
+                        onCheckedChange = viewModel::setBiometricLock
+                    )
                 }
             }
 
             // 6. Notifikace účtu na tomto zařízení
             if (!uiState.isGuest) {
-                item(key = "sec_notif") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item(key = "hdr_notif", contentType = "header") {
+                    Column {
+                        Spacer(sectionGap)
                         val badgeName = uiState.centralUser?.username?.takeIf { it.isNotBlank() }?.let { "@$it" }
                             ?: activeSchool?.name?.takeIf { it.isNotBlank() }
                         SettingsSectionHeader("Notifikace účtu na tomto zařízení", badge = badgeName)
-                        FastCard(Modifier.fillMaxWidth()) {
-                            SwitchPreference(
-                                startAction = { SettingSquircleIcon(Icons.Rounded.Notifications) },
-                                title = "Povolit notifikace pro tento účet",
-                                summary = "Ztlumí nebo povolí všechna oznámení tohoto účtu jen na tomto zařízení",
-                                checked = notif.enabled,
-                                onCheckedChange = {
-                                    viewModel.updateNotifConfig(
-                                        notif.copy(enabled = it),
-                                        if (it) "Notifikace účtu zapnuty" else "Notifikace účtu ztlumeny"
-                                    )
-                                }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+                item(key = "row_n_enabled", contentType = "switch") {
+                    FastSwitchRow(
+                        pos = SettingCardPos.TOP,
+                        icon = Icons.Rounded.Notifications,
+                        title = "Povolit notifikace pro tento účet",
+                        summary = "Ztlumí nebo povolí všechna oznámení tohoto účtu jen na tomto zařízení",
+                        checked = notif.enabled,
+                        onCheckedChange = {
+                            viewModel.updateNotifConfig(
+                                notif.copy(enabled = it),
+                                if (it) "Notifikace účtu zapnuty" else "Notifikace účtu ztlumeny"
                             )
-                            SwitchPreference(
-                                startAction = { SettingSquircleIcon(Icons.Rounded.Star) },
-                                title = "Nové známky",
-                                enabled = notif.enabled,
-                                checked = notif.notifMarks,
-                                onCheckedChange = {
-                                    viewModel.updateNotifConfig(
-                                        notif.copy(notifMarks = it),
-                                        if (it) "Upozornění na nové známky zapnuta" else "Upozornění na nové známky vypnuta"
-                                    )
-                                }
+                        }
+                    )
+                }
+                item(key = "row_n_marks", contentType = "switch") {
+                    FastSwitchRow(
+                        pos = SettingCardPos.MIDDLE,
+                        icon = Icons.Rounded.Star,
+                        title = "Nové známky",
+                        enabled = notif.enabled,
+                        checked = notif.notifMarks,
+                        onCheckedChange = {
+                            viewModel.updateNotifConfig(
+                                notif.copy(notifMarks = it),
+                                if (it) "Upozornění na nové známky zapnuta" else "Upozornění na nové známky vypnuta"
                             )
-                            SwitchPreference(
-                                startAction = { SettingSquircleIcon(Icons.Rounded.CheckBox) },
-                                title = "Domácí úkoly",
-                                enabled = notif.enabled,
-                                checked = notif.notifTasks,
-                                onCheckedChange = {
-                                    viewModel.updateNotifConfig(
-                                        notif.copy(notifTasks = it),
-                                        if (it) "Upozornění na úkoly zapnuta" else "Upozornění na úkoly vypnuta"
-                                    )
-                                }
+                        }
+                    )
+                }
+                item(key = "row_n_tasks", contentType = "switch") {
+                    FastSwitchRow(
+                        pos = SettingCardPos.MIDDLE,
+                        icon = Icons.Rounded.CheckBox,
+                        title = "Domácí úkoly",
+                        enabled = notif.enabled,
+                        checked = notif.notifTasks,
+                        onCheckedChange = {
+                            viewModel.updateNotifConfig(
+                                notif.copy(notifTasks = it),
+                                if (it) "Upozornění na úkoly zapnuta" else "Upozornění na úkoly vypnuta"
                             )
-                            SwitchPreference(
-                                startAction = { SettingSquircleIcon(Icons.Rounded.Email) },
-                                title = "Zprávy v Komens",
-                                enabled = notif.enabled,
-                                checked = notif.notifMessages,
-                                onCheckedChange = {
-                                    viewModel.updateNotifConfig(
-                                        notif.copy(notifMessages = it),
-                                        if (it) "Upozornění na zprávy Komens zapnuta" else "Upozornění na zprávy Komens vypnuta"
-                                    )
-                                }
+                        }
+                    )
+                }
+                item(key = "row_n_msg", contentType = "switch") {
+                    FastSwitchRow(
+                        pos = SettingCardPos.MIDDLE,
+                        icon = Icons.Rounded.Email,
+                        title = "Zprávy v Komens",
+                        enabled = notif.enabled,
+                        checked = notif.notifMessages,
+                        onCheckedChange = {
+                            viewModel.updateNotifConfig(
+                                notif.copy(notifMessages = it),
+                                if (it) "Upozornění na zprávy Komens zapnuta" else "Upozornění na zprávy Komens vypnuta"
                             )
-                            SwitchPreference(
-                                startAction = { SettingSquircleIcon(Icons.Rounded.Alarm) },
-                                title = "Oznámení o další hodině",
-                                summary = "Upozornění ${notif.notifNextLessonMinutes} min před začátkem hodiny s učebnou a předmětem",
-                                enabled = notif.enabled,
-                                checked = notif.notifNextLesson,
-                                onCheckedChange = {
-                                    viewModel.updateNotifConfig(
-                                        notif.copy(notifNextLesson = it),
-                                        if (it) "Oznámení o další hodině zapnuto" else "Oznámení o další hodině vypnuto"
-                                    )
-                                }
+                        }
+                    )
+                }
+                item(key = "row_n_lesson", contentType = "switch") {
+                    FastSwitchRow(
+                        pos = SettingCardPos.MIDDLE,
+                        icon = Icons.Rounded.Alarm,
+                        title = "Oznámení o další hodině",
+                        summary = "Upozornění ${notif.notifNextLessonMinutes} min před začátkem hodiny s učebnou a předmětem",
+                        enabled = notif.enabled,
+                        checked = notif.notifNextLesson,
+                        onCheckedChange = {
+                            viewModel.updateNotifConfig(
+                                notif.copy(notifNextLesson = it),
+                                if (it) "Oznámení o další hodině zapnuto" else "Oznámení o další hodině vypnuto"
                             )
-                            if (notif.enabled && notif.notifNextLesson) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        "Předstih:",
-                                        fontSize = 12.sp,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                    )
-                                    listOf(5, 10, 15, 20, 30).forEach { mins ->
-                                        val active = notif.notifNextLessonMinutes == mins
-                                        Surface(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .clickable {
-                                                    viewModel.updateNotifConfig(
-                                                        notif.copy(notifNextLessonMinutes = mins),
-                                                        "Předstih upozornění: $mins min"
-                                                    )
-                                                },
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = if (active) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh
-                                        ) {
-                                            Text(
-                                                "$mins min",
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (active) Color.White else MiuixTheme.colorScheme.onSurface,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                                            )
-                                        }
+                        }
+                    )
+                }
+                if (notif.enabled && notif.notifNextLesson) {
+                    item(key = "row_n_lesson_mins", contentType = "chips") {
+                        FastSettingContainer(pos = SettingCardPos.MIDDLE) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "Předstih:",
+                                    fontSize = 12.sp,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                )
+                                listOf(5, 10, 15, 20, 30).forEach { mins ->
+                                    val active = notif.notifNextLessonMinutes == mins
+                                    Surface(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                haptic("tick")
+                                                viewModel.updateNotifConfig(
+                                                    notif.copy(notifNextLessonMinutes = mins),
+                                                    "Předstih upozornění: $mins min"
+                                                )
+                                            },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (active) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh
+                                    ) {
+                                        Text(
+                                            "$mins min",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (active) Color.White else MiuixTheme.colorScheme.onSurface,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                        )
                                     }
                                 }
                             }
-                            SettingsStepperRow(
-                                icon = Icons.Rounded.BarChart,
-                                title = "Minimální váha",
-                                summary = "Upozornit pouze na známky s touto nebo vyšší váhou",
-                                value = notif.notifWeightThreshold.roundToInt().coerceIn(1, 100),
-                                minValue = 1,
-                                maxValue = 100,
-                                enabled = notif.enabled,
-                                onValueChange = { w ->
-                                    viewModel.updateNotifConfig(
-                                        notif.copy(notifWeightThreshold = w.toFloat()),
-                                        "Minimální váha oznámení: $w"
-                                    )
-                                }
-                            )
-                            SwitchPreference(
-                                startAction = { SettingSquircleIcon(Icons.Rounded.Bedtime) },
-                                title = "Noční klid",
-                                summary = "Ztišit upozornění mezi 22:00 a 06:00",
-                                enabled = notif.enabled,
-                                checked = notif.notifQuietHours,
-                                onCheckedChange = {
-                                    viewModel.updateNotifConfig(
-                                        notif.copy(notifQuietHours = it),
-                                        if (it) "Noční klid zapnut (22:00–06:00)" else "Noční klid vypnut"
-                                    )
-                                }
-                            )
                         }
                     }
                 }
+                item(key = "row_n_weight", contentType = "stepper") {
+                    SettingsStepperRow(
+                        pos = SettingCardPos.MIDDLE,
+                        icon = Icons.Rounded.BarChart,
+                        title = "Minimální váha",
+                        summary = "Upozornit pouze na známky s touto nebo vyšší váhou",
+                        value = notif.notifWeightThreshold.roundToInt().coerceIn(1, 100),
+                        minValue = 1,
+                        maxValue = 100,
+                        enabled = notif.enabled,
+                        onValueChange = { w ->
+                            viewModel.updateNotifConfig(
+                                notif.copy(notifWeightThreshold = w.toFloat()),
+                                "Minimální váha oznámení: $w"
+                            )
+                        }
+                    )
+                }
+                item(key = "row_n_quiet", contentType = "switch") {
+                    FastSwitchRow(
+                        pos = SettingCardPos.BOTTOM,
+                        icon = Icons.Rounded.Bedtime,
+                        title = "Noční klid",
+                        summary = "Ztišit upozornění mezi 22:00 a 06:00",
+                        enabled = notif.enabled,
+                        checked = notif.notifQuietHours,
+                        onCheckedChange = {
+                            viewModel.updateNotifConfig(
+                                notif.copy(notifQuietHours = it),
+                                if (it) "Noční klid zapnut (22:00–06:00)" else "Noční klid vypnut"
+                            )
+                        }
+                    )
+                }
 
                 // 7. Integrace
-                item(key = "sec_integrations") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item(key = "hdr_integrations", contentType = "header") {
+                    Column {
+                        Spacer(sectionGap)
                         SettingsSectionHeader("Integrace")
-                        FastCard(Modifier.fillMaxWidth()) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+                item(key = "card_school_int", contentType = "card") {
+                    FastSettingContainer(pos = SettingCardPos.TOP) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        SettingSquircleIcon(Icons.Rounded.School, sem.accentBlue)
-                                        Column {
-                                            Text("Škola (Bakaláři / EduPage)", fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
-                                            Text(
-                                                "Rozvrh, známky, absence a zprávy",
-                                                fontSize = 12.sp,
-                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                            )
-                                        }
-                                    }
-                                    if (activeSchool != null) {
-                                        Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = sem.accentBlue.copy(alpha = 0.14f)
-                                        ) {
-                                            Text(
-                                                text = if (activeSchool.provider == "edupage") "EDUPAGE" else "BAKALÁŘI",
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = sem.accentBlue,
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                            )
-                                        }
+                                    SettingSquircleIcon(Icons.Rounded.School, sem.accentBlue)
+                                    Column {
+                                        Text("Škola (Bakaláři / EduPage)", fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                                        Text(
+                                            "Rozvrh, známky, absence a zprávy",
+                                            fontSize = 12.sp,
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                        )
                                     }
                                 }
                                 if (activeSchool != null) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(sem.accentBlue.copy(alpha = 0.08f))
-                                            .border(1.dp, sem.accentBlue.copy(alpha = 0.2f), RoundedCornerShape(10.dp))
-                                            .padding(12.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = sem.accentBlue.copy(alpha = 0.14f)
                                     ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = activeSchool.name.ifBlank { activeSchool.username },
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 13.5.sp,
-                                                modifier = if (uiState.blurName) Modifier.blur(6.dp) else Modifier
-                                            )
-                                            Text(
-                                                text = listOfNotNull(
-                                                    activeSchool.username.takeIf { it.isNotBlank() },
-                                                    activeSchool.className.takeIf { it.isNotBlank() }
-                                                ).joinToString(" · "),
-                                                fontSize = 11.5.sp,
-                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                            )
-                                        }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Button(onClick = { viewModel.openAccountSwitcher() }) {
-                                                Text("Změnit", fontSize = 11.5.sp)
-                                            }
-                                            Button(onClick = { viewModel.removeSchoolAccount(activeSchool.id) }) {
-                                                Text("Odpojit", fontSize = 11.5.sp, color = sem.danger)
-                                            }
-                                        }
-                                    }
-                                    SwitchPreference(
-                                        startAction = { SettingSquircleIcon(Icons.Rounded.Sync) },
-                                        title = "Sync nastavení",
-                                        summary = "Synchronizovat vzhled a widgety na tento školní účet",
-                                        checked = activeSchool.syncSettingsEnabled,
-                                        onCheckedChange = { viewModel.toggleAccountSync(activeSchool.id) }
-                                    )
-                                } else {
-                                    Button(
-                                        onClick = { viewModel.openAccountSwitcher() },
-                                        colors = ButtonDefaults.buttonColorsPrimary(),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text("Připojit Bakaláři / EduPage", color = Color.White, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = if (activeSchool.provider == "edupage") "EDUPAGE" else "BAKALÁŘI",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = sem.accentBlue,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                        )
                                     }
                                 }
                             }
-                            ArrowPreference(
-                                startAction = { SettingSquircleIcon(Icons.Rounded.Restaurant, Color(0xFFF97316)) },
-                                title = "Strava.cz",
-                                summary = if (uiState.stravaSummary.isLinked) {
-                                    "${uiState.stravaSummary.jmeno} · č. ${uiState.stravaSummary.cislo}".trim(' ', '·')
-                                } else {
-                                    "Přihlášení a správa jídelny"
-                                },
-                                onClick = { viewModel.openMenuSection(MenuSection.STRAVA) }
-                            )
+                            if (activeSchool != null) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(sem.accentBlue.copy(alpha = 0.08f))
+                                        .border(1.dp, sem.accentBlue.copy(alpha = 0.2f), RoundedCornerShape(10.dp))
+                                        .padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = activeSchool.name.ifBlank { activeSchool.username },
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.5.sp,
+                                            modifier = if (uiState.blurName) Modifier.blur(6.dp) else Modifier
+                                        )
+                                        Text(
+                                            text = listOfNotNull(
+                                                activeSchool.username.takeIf { it.isNotBlank() },
+                                                activeSchool.className.takeIf { it.isNotBlank() }
+                                            ).joinToString(" · "),
+                                            fontSize = 11.5.sp,
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Button(onClick = { viewModel.openAccountSwitcher() }) {
+                                            Text("Změnit", fontSize = 11.5.sp)
+                                        }
+                                        Button(onClick = { viewModel.removeSchoolAccount(activeSchool.id) }) {
+                                            Text("Odpojit", fontSize = 11.5.sp, color = sem.danger)
+                                        }
+                                    }
+                                }
+                            } else {
+                                Button(
+                                    onClick = { viewModel.openAccountSwitcher() },
+                                    colors = ButtonDefaults.buttonColorsPrimary(),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Připojit Bakaláři / EduPage", color = Color.White, fontWeight = FontWeight.Bold)
+                                }
+                            }
                         }
                     }
+                }
+                if (activeSchool != null) {
+                    item(key = "row_int_sync", contentType = "switch") {
+                        FastSwitchRow(
+                            pos = SettingCardPos.MIDDLE,
+                            icon = Icons.Rounded.Sync,
+                            title = "Sync nastavení",
+                            summary = "Synchronizovat vzhled a widgety na tento školní účet",
+                            checked = activeSchool.syncSettingsEnabled,
+                            onCheckedChange = { viewModel.toggleAccountSync(activeSchool.id) }
+                        )
+                    }
+                }
+                item(key = "row_int_strava", contentType = "arrow") {
+                    FastArrowRow(
+                        pos = SettingCardPos.BOTTOM,
+                        icon = Icons.Rounded.Restaurant,
+                        iconTint = Color(0xFFF97316),
+                        title = "Strava.cz",
+                        summary = if (uiState.stravaSummary.isLinked) {
+                            "${uiState.stravaSummary.jmeno} · č. ${uiState.stravaSummary.cislo}".trim(' ', '·')
+                        } else {
+                            "Přihlášení a správa jídelny"
+                        },
+                        onClick = { viewModel.openMenuSection(MenuSection.STRAVA) }
+                    )
                 }
             }
 
             // 8. Data a Záloha
-            item(key = "sec_backup") {
+            item(key = "sec_backup", contentType = "card") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Spacer(sectionGap)
                     SettingsSectionHeader("Data a Záloha")
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Button(
-                            onClick = { createBackupLauncher.launch("studentplus-zaloha.json") },
+                            onClick = {
+                                haptic("tick")
+                                createBackupLauncher.launch("studentplus-zaloha.json")
+                            },
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -2338,7 +2889,10 @@ fun SettingsScreen(
                             Text("Exportovat", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                         Button(
-                            onClick = { openBackupLauncher.launch(arrayOf("application/json", "*/*")) },
+                            onClick = {
+                                haptic("tick")
+                                openBackupLauncher.launch(arrayOf("application/json", "*/*"))
+                            },
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Rounded.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -2348,6 +2902,7 @@ fun SettingsScreen(
                     }
                     Button(
                         onClick = {
+                            haptic("medium")
                             viewModel.clearLocalCache()
                             viewModel.refreshAll(silent = false)
                         },
@@ -2361,33 +2916,42 @@ fun SettingsScreen(
             }
 
             // Aplikace (APK update)
-            item(key = "sec_app") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(key = "hdr_app", contentType = "header") {
+                Column {
+                    Spacer(sectionGap)
                     SettingsSectionHeader("Aplikace")
-                    FastCard(Modifier.fillMaxWidth()) {
-                        ArrowPreference(
-                            startAction = { SettingSquircleIcon(Icons.Rounded.SystemUpdate) },
-                            title = "Zkontrolovat aktualizace APK",
-                            summary = uiState.updateProgress?.let { "Stahuji aktualizaci ($it %)…" }
-                                ?: "Aktuální verze ${BuildConfig.VERSION_NAME}",
-                            onClick = viewModel::checkForUpdates
-                        )
-                        if (uiState.latestRelease?.apkUrl != null || uiState.latestRelease?.downloadUrl != null) {
-                            ArrowPreference(
-                                startAction = { SettingSquircleIcon(Icons.Rounded.Download, sem.positive) },
-                                title = "Stáhnout a nainstalovat aktualizaci",
-                                summary = "Verze ${uiState.latestRelease.version.ifBlank { uiState.latestRelease.tag }}",
-                                onClick = viewModel::installLatestRelease
-                            )
-                        }
-                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
+            val hasApkUpdate = uiState.latestRelease?.apkUrl != null || uiState.latestRelease?.downloadUrl != null
+            item(key = "row_app_check", contentType = "arrow") {
+                FastArrowRow(
+                    pos = if (hasApkUpdate) SettingCardPos.TOP else SettingCardPos.SINGLE,
+                    icon = Icons.Rounded.SystemUpdate,
+                    title = "Zkontrolovat aktualizace APK",
+                    summary = uiState.updateProgress?.let { "Stahuji aktualizaci ($it %)…" }
+                        ?: "Aktuální verze ${BuildConfig.VERSION_NAME}",
+                    onClick = viewModel::checkForUpdates
+                )
+            }
+            if (hasApkUpdate) {
+                item(key = "row_app_install", contentType = "arrow") {
+                    FastArrowRow(
+                        pos = SettingCardPos.BOTTOM,
+                        icon = Icons.Rounded.Download,
+                        iconTint = sem.positive,
+                        title = "Stáhnout a nainstalovat aktualizaci",
+                        summary = "Verze ${uiState.latestRelease?.version?.ifBlank { uiState.latestRelease.tag }.orEmpty()}",
+                        onClick = viewModel::installLatestRelease
+                    )
                 }
             }
 
             // 9. Kontrola nad daty
             if (!uiState.isGuest) {
-                item(key = "sec_data_control") {
+                item(key = "sec_data_control", contentType = "card") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Spacer(sectionGap)
                         SettingsSectionHeader("Kontrola nad daty")
                         Column(
                             modifier = Modifier
@@ -2486,6 +3050,70 @@ fun SettingsScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Sdílený spodní dropdown picker (0 eager overlayů během scrollu!)
+    val sheetBg = if (sem.isDark) Color.Black else Color.White
+    OverlayBottomSheet(
+        show = activeDropdown != null,
+        title = activeDropdown?.title ?: "",
+        backgroundColor = sheetBg,
+        onDismissRequest = { activeDropdown = null }
+    ) {
+        val dd = activeDropdown
+        if (dd != null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                dd.options.forEachIndexed { idx, label ->
+                    val selected = idx == dd.selectedIndex
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                if (selected) sem.accentBlue.copy(alpha = 0.16f)
+                                else if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer
+                                else Color(0xFFF8FAFC)
+                            )
+                            .border(
+                                width = 0.8.dp,
+                                color = if (selected) sem.accentBlue.copy(alpha = 0.45f)
+                                else if (sem.isDark) Color.White.copy(alpha = 0.08f)
+                                else Color.Black.copy(alpha = 0.06f),
+                                shape = RoundedCornerShape(14.dp)
+                            )
+                            .clickable {
+                                haptic("tick")
+                                activeDropdown = null
+                                dd.onSelect(idx)
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 14.5.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) sem.accentBlue else MiuixTheme.colorScheme.onSurface
+                        )
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = sem.accentBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }

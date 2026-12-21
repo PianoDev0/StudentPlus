@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -52,6 +53,7 @@ import cz.jonas.bakaplus.data.model.AbsenceDaySummary
 import cz.jonas.bakaplus.data.model.AbsenceLessonDetail
 import cz.jonas.bakaplus.ui.components.AbsenceSkeleton
 import cz.jonas.bakaplus.ui.components.FastCard
+import cz.jonas.bakaplus.ui.components.LocalWindowLayout
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.SubjectIconBadge
@@ -169,6 +171,7 @@ fun AbsenceScreen(
         else absence.dailyDetails.sortedByDescending { it.date }
     }
 
+    val windowLayout = LocalWindowLayout.current
     Box(modifier = Modifier.fillMaxSize()) {
         HorizontalPager(
             state = pagerState,
@@ -177,9 +180,14 @@ fun AbsenceScreen(
             beyondViewportPageCount = 1,
             modifier = Modifier.fillMaxSize()
         ) { activeTab ->
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
+            ) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
+                    .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
                     .overScrollVertical(),
                 overscrollEffect = null,
                 contentPadding = PaddingValues(
@@ -533,6 +541,7 @@ fun AbsenceScreen(
                         }
                     }
                 }
+            }
             }
         }
 

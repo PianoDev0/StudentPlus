@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,11 +30,13 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -45,6 +48,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -59,10 +63,12 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -110,8 +116,13 @@ import cz.jonas.bakaplus.data.qero.QeroMessage
 import cz.jonas.bakaplus.data.qero.QeroStatus
 import cz.jonas.bakaplus.data.qero.QeroUiState
 import cz.jonas.bakaplus.data.qero.QeroWsState
+import cz.jonas.bakaplus.system.LocalHaptic
+import cz.jonas.bakaplus.ui.components.ContextMenuAction
+import cz.jonas.bakaplus.ui.components.ContextMenuState
 import cz.jonas.bakaplus.ui.components.FastCard
+import cz.jonas.bakaplus.ui.components.LocalWindowLayout
 import cz.jonas.bakaplus.ui.components.RemoteImage
+import cz.jonas.bakaplus.ui.components.StudentContextMenuSheet
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppViewModel
 import kotlinx.coroutines.launch
@@ -250,6 +261,7 @@ fun QeroChatScreen(
         manager.closeChat()
     }
 
+    val windowLayout = LocalWindowLayout.current
     var showProfileSheet by remember { mutableStateOf(false) }
     var showChannelSheet by remember { mutableStateOf(false) }
     var editingChannel by remember { mutableStateOf<QeroChat?>(null) }
@@ -263,11 +275,96 @@ fun QeroChatScreen(
                 manager = manager,
                 bottomPadding = bottomPadding
             )
+        } else if (windowLayout.isExpandedWidth) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .width(if (windowLayout.isTabletWidth) 330.dp else 268.dp)
+                        .fillMaxHeight()
+                ) {
+                    QeroHubView(
+                        qero = qero,
+                        manager = manager,
+                        bottomPadding = bottomPadding,
+                        onOpenFriends = { manager.setShowFriendsPanel(true) },
+                        onOpenProfile = {
+                            manager.loadSessions()
+                            showProfileSheet = true
+                        },
+                        onOpenContactProfile = { cid -> profileContactId = cid },
+                        onCreateChannel = {
+                            editingChannel = null
+                            showChannelSheet = true
+                        },
+                        onEditChannel = { ch ->
+                            editingChannel = ch
+                            showChannelSheet = true
+                        },
+                        onNotify = viewModel::notifyToast
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .fillMaxHeight()
+                        .background(MiuixTheme.colorScheme.outline.copy(alpha = 0.14f))
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                ) {
+                    if (qero.activeChatId != null) {
+                        QeroThreadView(
+                            qero = qero,
+                            manager = manager,
+                            bottomPadding = bottomPadding,
+                            applyStatusBarPadding = false,
+                            showBackButton = false,
+                            onNotify = viewModel::notifyToast,
+                            onOpenContactProfile = { cid -> profileContactId = cid },
+                            onCreateChannel = {
+                                editingChannel = null
+                                showChannelSheet = true
+                            },
+                            onEditChannel = { ch ->
+                                editingChannel = ch
+                                showChannelSheet = true
+                            }
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier.fillMaxSize().padding(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Chat,
+                                    contentDescription = null,
+                                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.45f),
+                                    modifier = Modifier.size(36.dp)
+                                )
+                                Text(
+                                    text = "Vyber konverzaci nebo kanál vlevo",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         } else if (qero.activeChatId != null) {
             QeroThreadView(
                 qero = qero,
                 manager = manager,
                 bottomPadding = bottomPadding,
+                applyStatusBarPadding = true,
+                showBackButton = true,
                 onNotify = viewModel::notifyToast,
                 onOpenContactProfile = { cid -> profileContactId = cid },
                 onCreateChannel = {
@@ -293,7 +390,12 @@ fun QeroChatScreen(
                 onCreateChannel = {
                     editingChannel = null
                     showChannelSheet = true
-                }
+                },
+                onEditChannel = { ch ->
+                    editingChannel = ch
+                    showChannelSheet = true
+                },
+                onNotify = viewModel::notifyToast
             )
         }
     }
@@ -398,9 +500,15 @@ private fun QeroAuthView(
     var infoMsg by remember { mutableStateOf<String?>(null) }
     var localErr by remember { mutableStateOf<String?>(null) }
 
+    val windowLayout = LocalWindowLayout.current
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
+    ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 460.dp) else Modifier)
             .verticalScroll(rememberScrollState())
             .padding(
                 start = 12.dp,
@@ -590,6 +698,7 @@ private fun QeroAuthView(
             }
         }
     }
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -601,9 +710,14 @@ private fun QeroHubView(
     onOpenFriends: () -> Unit,
     onOpenProfile: () -> Unit,
     onOpenContactProfile: (String) -> Unit,
-    onCreateChannel: () -> Unit
+    onCreateChannel: () -> Unit,
+    onEditChannel: (QeroChat) -> Unit = {},
+    onNotify: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     val sem = LocalStudentColors.current
+    val haptic = LocalHaptic.current
+    val clipboard = LocalClipboardManager.current
+    var contextMenuState by remember { mutableStateOf<ContextMenuState?>(null) }
     val me = qero.user ?: return
     val live = qero.wsState == QeroWsState.CONNECTED
     val selectedContact = remember(qero.contacts, qero.selectedContactId) {
@@ -724,8 +838,51 @@ private fun QeroHubView(
                                     RoundedCornerShape(14.dp)
                                 )
                                 .combinedClickable(
-                                    onClick = { manager.selectContact(contact.id) },
-                                    onLongClick = { onOpenContactProfile(contact.id) }
+                                    onClick = {
+                                        haptic("tick")
+                                        manager.selectContact(contact.id)
+                                    },
+                                    onLongClick = {
+                                        haptic("medium")
+                                        val globalChat = qero.chats.firstOrNull { it.contactId == contact.id && it.global }
+                                            ?: qero.chats.firstOrNull { it.contactId == contact.id }
+                                        val actions = buildList {
+                                            if (globalChat != null) {
+                                                add(
+                                                    ContextMenuAction(
+                                                        label = "Otevřít hlavní chat",
+                                                        icon = Icons.AutoMirrored.Rounded.Chat,
+                                                        primary = true,
+                                                        onSelect = { manager.openChat(globalChat.id) }
+                                                    )
+                                                )
+                                            }
+                                            add(
+                                                ContextMenuAction(
+                                                    label = "Profil kontaktu",
+                                                    icon = Icons.Rounded.Person,
+                                                    onSelect = { onOpenContactProfile(contact.id) }
+                                                )
+                                            )
+                                            if (!contact.isDisabled) {
+                                                add(
+                                                    ContextMenuAction(
+                                                        label = "Nový kanál",
+                                                        icon = Icons.Rounded.Add,
+                                                        onSelect = {
+                                                            manager.selectContact(contact.id)
+                                                            onCreateChannel()
+                                                        }
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        contextMenuState = ContextMenuState(
+                                            title = contact.name,
+                                            subtitle = contact.statusText.orEmpty(),
+                                            actions = actions
+                                        )
+                                    }
                                 )
                                 .padding(horizontal = 11.dp, vertical = 9.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -824,7 +981,47 @@ private fun QeroHubView(
                 val contact = qero.contacts.firstOrNull { it.id == chat.contactId }
                 FastCard(
                     modifier = Modifier.fillMaxWidth(),
-                    onClick = { manager.openChat(chat.id) }
+                    onClick = {
+                        haptic("tick")
+                        manager.openChat(chat.id)
+                    },
+                    onLongClick = {
+                        haptic("medium")
+                        val actions = buildList {
+                            add(
+                                ContextMenuAction(
+                                    label = "Otevřít kanál",
+                                    icon = Icons.AutoMirrored.Rounded.Chat,
+                                    primary = true,
+                                    onSelect = { manager.openChat(chat.id) }
+                                )
+                            )
+                            add(
+                                ContextMenuAction(
+                                    label = "Zkopírovat #${chat.name}",
+                                    icon = Icons.Rounded.ContentCopy,
+                                    onSelect = {
+                                        clipboard.setText(AnnotatedString("#${chat.name}"))
+                                        onNotify("Název kanálu zkopírován", false)
+                                    }
+                                )
+                            )
+                            if (!chat.global) {
+                                add(
+                                    ContextMenuAction(
+                                        label = "Upravit kanál",
+                                        icon = Icons.Rounded.Edit,
+                                        onSelect = { onEditChannel(chat) }
+                                    )
+                                )
+                            }
+                        }
+                        contextMenuState = ContextMenuState(
+                            title = "#${chat.name}",
+                            subtitle = contact?.name.orEmpty(),
+                            actions = actions
+                        )
+                    }
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(13.dp),
@@ -876,6 +1073,42 @@ private fun QeroHubView(
             }
         }
     }
+
+    StudentContextMenuSheet(
+        state = contextMenuState,
+        onDismiss = { contextMenuState = null }
+    )
+}
+
+@Immutable
+private data class UiQeroMessageRow(
+    val msg: QeroMessage,
+    val isMine: Boolean,
+    val showDayDivider: Boolean,
+    val dayLabel: String,
+    val groupedWithPrev: Boolean,
+    val metaLabel: String,
+    val formattedText: AnnotatedString,
+    val replyPreview: String?,
+    val bubbleShape: RoundedCornerShape
+)
+
+private val qeroMineBubbleShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp)
+private val qeroOtherBubbleShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 16.dp)
+
+@Composable
+private fun QeroImeAutoScrollEffect(
+    listState: LazyListState,
+    targetIdx: Int,
+    shouldAutoScroll: () -> Boolean
+) {
+    val density = LocalDensity.current
+    val imeBottom = WindowInsets.ime.getBottom(density)
+    LaunchedEffect(imeBottom, targetIdx) {
+        if (imeBottom > 0 && targetIdx >= 0 && shouldAutoScroll()) {
+            listState.scrollToItem(targetIdx)
+        }
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -884,12 +1117,15 @@ private fun QeroThreadView(
     qero: QeroUiState,
     manager: QeroManager,
     bottomPadding: PaddingValues,
+    applyStatusBarPadding: Boolean = true,
+    showBackButton: Boolean = true,
     onNotify: (String, Boolean) -> Unit,
     onOpenContactProfile: (String) -> Unit,
     onCreateChannel: () -> Unit,
     onEditChannel: (QeroChat) -> Unit
 ) {
     val sem = LocalStudentColors.current
+    val haptic = LocalHaptic.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val chat = qero.activeChat ?: return
@@ -908,10 +1144,40 @@ private fun QeroThreadView(
     var replyTarget by remember(chatId) { mutableStateOf<QeroMessage?>(null) }
     var editTarget by remember(chatId) { mutableStateOf<QeroMessage?>(null) }
     var actionMessage by remember(chatId) { mutableStateOf<QeroMessage?>(null) }
+    var contextMenuState by remember(chatId) { mutableStateOf<ContextMenuState?>(null) }
     var showChannelBar by remember(chatId) { mutableStateOf(false) }
     val listState = rememberLazyListState()
-    val density = LocalDensity.current
     val isLoadingOlder = qero.loadingOlderByChat[chatId] == true
+
+    // Precompute day keys, labels, formatted times, markdown, reply previews, and bubble shapes once!
+    val uiRows = remember(messages, myId, sem.isDark) {
+        var prevDayKey = ""
+        var prevAuthorId = ""
+        messages.map { msg ->
+            val curDay = qeroDayKey(msg.createdAt)
+            val showDivider = prevDayKey.isEmpty() || prevDayKey != curDay
+            val isMine = msg.authorId == myId
+            val grouped = !showDivider && prevAuthorId == msg.authorId
+            prevDayKey = curDay
+            prevAuthorId = msg.authorId
+            val dayLbl = if (showDivider && curDay.isNotEmpty()) qeroDayLabel(msg.createdAt) else ""
+            val meta = buildString {
+                if (msg.edited) append("upraveno · ")
+                append(formatQeroTime(msg.createdAt))
+            }
+            UiQeroMessageRow(
+                msg = msg,
+                isMine = isMine,
+                showDayDivider = showDivider && curDay.isNotEmpty(),
+                dayLabel = dayLbl,
+                groupedWithPrev = grouped,
+                metaLabel = meta,
+                formattedText = formatQeroMarkdown(msg.text, isMine),
+                replyPreview = if (msg.replyTo != null && !msg.replyTo.deleted) msg.replyTo.text.orEmpty().take(80) else null,
+                bubbleShape = if (isMine) qeroMineBubbleShape else qeroOtherBubbleShape
+            )
+        }
+    }
 
     var initialScrolledChatId by remember(chatId) { mutableStateOf<String?>(null) }
     var lastNewestMsgId by remember(chatId) { mutableStateOf<String?>(null) }
@@ -982,14 +1248,15 @@ private fun QeroThreadView(
             }
     }
 
-    // Při otevření klávesnice posuň na poslední zprávu, pokud byl uživatel dole
-    val imeBottom = WindowInsets.ime.getBottom(density)
-    LaunchedEffect(imeBottom) {
-        if (imeBottom > 0 && messages.isNotEmpty() && !showScrollDown) {
-            val targetIdx = messages.lastIndex + (if (hasMore) 1 else 0) + (if (typingUsers.isNotEmpty()) 1 else 0)
-            listState.scrollToItem(targetIdx)
-        }
-    }
+    // Při otevření klávesnice posuň na poslední zprávu (izolovaný composable, aby IME nerekomponoval celý chat!)
+    val imeTargetIdx = if (messages.isNotEmpty()) {
+        messages.lastIndex + (if (hasMore) 1 else 0) + (if (typingUsers.isNotEmpty()) 1 else 0)
+    } else -1
+    QeroImeAutoScrollEffect(
+        listState = listState,
+        targetIdx = imeTargetIdx,
+        shouldAutoScroll = { !showScrollDown }
+    )
 
     val barBg = if (sem.isDark) Color(0xFF0C0C10) else Color.White
     val barBorder = if (sem.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f)
@@ -1004,11 +1271,12 @@ private fun QeroThreadView(
             .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Thread header s profilovkou a přepínačem kanálů (barvy 1:1 se Svelte)
+            // Thread header s profilovkou a přepínačem kanálů (barvy 1:1 se Svelte, vždy pod status barem!)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(barBg)
+                    .then(if (applyStatusBarPadding) Modifier.statusBarsPadding() else Modifier)
             ) {
                 Row(
                     modifier = Modifier
@@ -1017,15 +1285,20 @@ private fun QeroThreadView(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))
-                            .border(1.dp, barBorder, RoundedCornerShape(10.dp))
-                            .clickable { manager.closeChat() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Zpět", modifier = Modifier.size(18.dp))
+                    if (showBackButton) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))
+                                .border(1.dp, barBorder, RoundedCornerShape(10.dp))
+                                .clickable {
+                                    haptic("tick")
+                                    manager.closeChat()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Zpět", modifier = Modifier.size(18.dp))
+                        }
                     }
                     if (contact != null) {
                         QeroAvatar(
@@ -1112,10 +1385,56 @@ private fun QeroThreadView(
                                         if (active) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh,
                                         RoundedCornerShape(8.dp)
                                     )
-                                    .clickable {
-                                        showChannelBar = false
-                                        if (!active) manager.openChat(ch.id)
-                                    }
+                                    .combinedClickable(
+                                        onClick = {
+                                            haptic("tick")
+                                            showChannelBar = false
+                                            if (!active) manager.openChat(ch.id)
+                                        },
+                                        onLongClick = {
+                                            haptic("medium")
+                                            val actions = buildList {
+                                                add(
+                                                    ContextMenuAction(
+                                                        label = "Otevřít kanál",
+                                                        icon = Icons.AutoMirrored.Rounded.Chat,
+                                                        primary = true,
+                                                        onSelect = {
+                                                            showChannelBar = false
+                                                            if (!active) manager.openChat(ch.id)
+                                                        }
+                                                    )
+                                                )
+                                                add(
+                                                    ContextMenuAction(
+                                                        label = "Zkopírovat #${ch.name}",
+                                                        icon = Icons.Rounded.ContentCopy,
+                                                        onSelect = {
+                                                            clipboard.setText(AnnotatedString("#${ch.name}"))
+                                                            onNotify("Název kanálu zkopírován", false)
+                                                        }
+                                                    )
+                                                )
+                                                if (!ch.global) {
+                                                    add(
+                                                        ContextMenuAction(
+                                                            label = "Upravit kanál",
+                                                            icon = Icons.Rounded.Edit,
+                                                            onSelect = {
+                                                                showChannelBar = false
+                                                                onEditChannel(ch)
+                                                            }
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                            contextMenuState = ContextMenuState(
+                                                title = "#${ch.name}",
+                                                subtitle = contact?.name.orEmpty(),
+                                                actions = actions
+                                            )
+                                        }
+                                    )
                                     .padding(horizontal = 10.dp, vertical = 6.dp)
                             ) {
                                 Text(
@@ -1180,20 +1499,17 @@ private fun QeroThreadView(
                     }
                 }
 
-                itemsIndexed(messages, key = { _, m -> m.id }) { idx, msg ->
-                    val prev = messages.getOrNull(idx - 1)
-                    val curDay = qeroDayKey(msg.createdAt)
-                    val showDayDivider = prev == null || qeroDayKey(prev.createdAt) != curDay
-                    val isMine = msg.authorId == myId
-                    val groupedWithPrev = !showDayDivider && prev != null && prev.authorId == msg.authorId
-                    val bubbleShape = if (isMine) {
-                        RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp)
-                    } else {
-                        RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 16.dp)
-                    }
+                items(
+                    items = uiRows,
+                    key = { it.msg.id },
+                    contentType = { if (it.isMine) "msg_mine" else "msg_other" }
+                ) { row ->
+                    val msg = row.msg
+                    val isMine = row.isMine
+                    val groupedWithPrev = row.groupedWithPrev
 
                     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (showDayDivider && curDay.isNotEmpty()) {
+                        if (row.showDayDivider) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1201,7 +1517,7 @@ private fun QeroThreadView(
                             ) {
                                 Box(Modifier.weight(1f).height(1.dp).background(barBorder))
                                 Text(
-                                    text = qeroDayLabel(msg.createdAt),
+                                    text = row.dayLabel,
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -1237,16 +1553,19 @@ private fun QeroThreadView(
                             Box(
                                 modifier = Modifier
                                     .widthIn(max = 290.dp)
-                                    .background(if (isMine) outgoingBg else incomingBg, bubbleShape)
-                                    .then(if (!isMine) Modifier.border(1.dp, incomingBorder, bubbleShape) else Modifier)
+                                    .background(if (isMine) outgoingBg else incomingBg, row.bubbleShape)
+                                    .then(if (!isMine) Modifier.border(1.dp, incomingBorder, row.bubbleShape) else Modifier)
                                     .combinedClickable(
                                         onClick = {},
-                                        onLongClick = { actionMessage = msg }
+                                        onLongClick = {
+                                            haptic("medium")
+                                            actionMessage = msg
+                                        }
                                     )
                                     .padding(horizontal = 13.dp, vertical = 9.dp)
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    if (msg.replyTo != null && !msg.replyTo.deleted) {
+                                    if (row.replyPreview != null) {
                                         Row(
                                             modifier = Modifier
                                                 .background(
@@ -1267,7 +1586,7 @@ private fun QeroThreadView(
                                                     )
                                             )
                                             Text(
-                                                text = msg.replyTo.text.orEmpty().take(80),
+                                                text = row.replyPreview,
                                                 fontSize = 11.sp,
                                                 color = if (isMine) Color.White.copy(alpha = 0.88f) else MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                                 maxLines = 2,
@@ -1279,15 +1598,12 @@ private fun QeroThreadView(
                                         Text(contact?.name ?: "Uživatel", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF60A5FA))
                                     }
                                     Text(
-                                        text = formatQeroMarkdown(msg.text, isMine),
+                                        text = row.formattedText,
                                         fontSize = 13.5.sp,
                                         color = if (isMine) Color.White else MiuixTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = buildString {
-                                            if (msg.edited) append("upraveno · ")
-                                            append(formatQeroTime(msg.createdAt))
-                                        },
+                                        text = row.metaLabel,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = if (isMine) Color.White.copy(alpha = 0.75f) else MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f),
@@ -1429,6 +1745,7 @@ private fun QeroThreadView(
                             .size(40.dp)
                             .background(if (draft.isNotBlank()) outgoingBg else MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp))
                             .clickable(enabled = draft.isNotBlank() && !qero.sendingMessage) {
+                                haptic("tick")
                                 val textToSend = draft.trim()
                                 val editing = editTarget
                                 if (editing != null) {
@@ -1501,6 +1818,11 @@ private fun QeroThreadView(
             }
         }
     }
+
+    StudentContextMenuSheet(
+        state = contextMenuState,
+        onDismiss = { contextMenuState = null }
+    )
 }
 
 @Composable

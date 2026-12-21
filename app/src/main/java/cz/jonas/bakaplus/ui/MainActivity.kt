@@ -26,9 +26,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,8 +44,12 @@ import com.google.firebase.messaging.FirebaseMessaging
 import cz.jonas.bakaplus.data.repository.SettingsRepositoryImpl
 import cz.jonas.bakaplus.notifications.LessonAlarmScheduler
 import cz.jonas.bakaplus.system.DeviceSupport
+import cz.jonas.bakaplus.system.LocalHaptic
+import cz.jonas.bakaplus.ui.components.LocalWindowLayout
 import cz.jonas.bakaplus.ui.components.StudentLoadingScreen
 import cz.jonas.bakaplus.ui.components.StudentToastHost
+import cz.jonas.bakaplus.ui.components.ToastTone
+import cz.jonas.bakaplus.ui.components.WindowLayoutInfo
 import cz.jonas.bakaplus.ui.navigation.LocalNavigator
 import cz.jonas.bakaplus.ui.navigation.Route
 import cz.jonas.bakaplus.ui.navigation.rememberNavigator
@@ -142,6 +149,23 @@ class MainActivity : AppCompatActivity() {
             }
 
             val darkMode = isThemeDark(uiState.themeMode)
+            val context = LocalContext.current
+            val config = LocalConfiguration.current
+            val windowLayout = remember(config.screenWidthDp, config.screenHeightDp) {
+                WindowLayoutInfo(config.screenWidthDp, config.screenHeightDp)
+            }
+            val hapticsEnabledState = rememberUpdatedState(uiState.hapticsEnabled)
+            val triggerHaptic: (String) -> Unit = remember(context) {
+                { kind: String ->
+                    DeviceSupport.performHaptic(context, hapticsEnabledState.value, kind)
+                }
+            }
+            LaunchedEffect(toasts.lastOrNull()?.id) {
+                val latest = toasts.lastOrNull()
+                if (latest != null && latest.tone == ToastTone.ERROR) {
+                    triggerHaptic("error")
+                }
+            }
             DisposableEffect(darkMode) {
                 enableEdgeToEdge(
                     statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { darkMode },
@@ -154,6 +178,10 @@ class MainActivity : AppCompatActivity() {
             }
 
             StudentNativeTheme(themeMode = uiState.themeMode) {
+                CompositionLocalProvider(
+                    LocalWindowLayout provides windowLayout,
+                    LocalHaptic provides triggerHaptic
+                ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     if (!uiState.isBootstrapped) {
                         StudentLoadingScreen()
@@ -236,6 +264,7 @@ class MainActivity : AppCompatActivity() {
                         onDismiss = viewModel::dismissToast,
                         modifier = Modifier.align(Alignment.TopCenter)
                     )
+                }
                 }
                 SideEffect { contentReady = true }
             }

@@ -14,9 +14,16 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import java.io.File
+
+/**
+ * CompositionLocal for triggering device haptics respecting the user's setting.
+ * Supported kinds: "tick", "medium", "confirm", "error".
+ */
+val LocalHaptic = staticCompositionLocalOf<(String) -> Unit> { {} }
 
 object DeviceSupport {
 
@@ -58,25 +65,52 @@ object DeviceSupport {
 
     fun performHaptic(context: Context, enabled: Boolean, kind: String = "tick") {
         if (!enabled) return
-        val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
-        } else {
-            @Suppress("DEPRECATION")
-            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-        } ?: return
+        runCatching {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            } ?: return
 
-        if (!vibrator.hasVibrator()) return
-        val effect = when (kind) {
-            "medium" -> VibrationEffect.createOneShot(14, 110)
-            "confirm" -> VibrationEffect.createWaveform(longArrayOf(0, 10, 28, 14), intArrayOf(0, 90, 0, 120), -1)
-            "error" -> VibrationEffect.createWaveform(longArrayOf(0, 16, 36, 16), intArrayOf(0, 140, 0, 140), -1)
-            else -> VibrationEffect.createOneShot(6, 70)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            vibrator.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH))
-        } else {
-            @Suppress("DEPRECATION")
-            vibrator.vibrate(effect)
+            if (!vibrator.hasVibrator()) return
+
+            val effect = when (kind) {
+                "medium", "long_press" -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                        vibrator.areAllEffectsSupported(VibrationEffect.EFFECT_HEAVY_CLICK) == Vibrator.VIBRATION_EFFECT_SUPPORT_YES
+                    ) {
+                        VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
+                    } else {
+                        VibrationEffect.createOneShot(20L, 175)
+                    }
+                }
+                "confirm", "success" -> {
+                    VibrationEffect.createWaveform(longArrayOf(0, 14, 42, 18), intArrayOf(0, 130, 0, 200), -1)
+                }
+                "error" -> {
+                    VibrationEffect.createWaveform(longArrayOf(0, 22, 45, 28), intArrayOf(0, 190, 0, 220), -1)
+                }
+                else -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                        vibrator.areAllEffectsSupported(VibrationEffect.EFFECT_TICK) == Vibrator.VIBRATION_EFFECT_SUPPORT_YES
+                    ) {
+                        VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+                    } else {
+                        VibrationEffect.createOneShot(10L, 95)
+                    }
+                }
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val attrs = VibrationAttributes.Builder()
+                    .setUsage(VibrationAttributes.USAGE_TOUCH)
+                    .build()
+                vibrator.vibrate(effect, attrs)
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(effect)
+            }
         }
     }
 

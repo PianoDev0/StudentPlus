@@ -43,6 +43,7 @@ fun RemoteImage(
     fallback: @Composable () -> Unit = {}
 ) {
     val cleanUrl = remember(url) { url?.trim().orEmpty() }
+    val wasInitiallyCached = remember(cleanUrl) { cleanUrl.isNotEmpty() && RemoteImageCache.get(cleanUrl) != null }
     var bitmap by remember(cleanUrl) { mutableStateOf(if (cleanUrl.isNotEmpty()) RemoteImageCache.get(cleanUrl) else null) }
 
     LaunchedEffect(cleanUrl) {
@@ -73,13 +74,22 @@ fun RemoteImage(
 
     val bmp = bitmap
     if (bmp != null) {
-        val alpha by animateFloatAsState(targetValue = 1f, animationSpec = tween(160), label = "imgFade")
-        Image(
-            bitmap = bmp,
-            contentDescription = contentDescription,
-            contentScale = contentScale,
-            modifier = modifier.graphicsLayer { this.alpha = alpha }
-        )
+        if (wasInitiallyCached) {
+            Image(
+                bitmap = bmp,
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                modifier = modifier
+            )
+        } else {
+            val alpha by animateFloatAsState(targetValue = 1f, animationSpec = tween(150), label = "imgFade")
+            Image(
+                bitmap = bmp,
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                modifier = modifier.graphicsLayer { this.alpha = alpha }
+            )
+        }
     } else {
         Box(modifier = modifier) {
             fallback()

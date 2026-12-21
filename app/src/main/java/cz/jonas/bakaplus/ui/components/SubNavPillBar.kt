@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cz.jonas.bakaplus.system.LocalHaptic
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
@@ -59,6 +60,7 @@ fun SubNavPillBar(
 ) {
     if (items.isEmpty()) return
     val sem = LocalStudentColors.current
+    val haptic = LocalHaptic.current
     val safeIdx = selectedIndex.coerceIn(0, items.lastIndex)
     val shape = RoundedCornerShape(24.dp)
 
@@ -118,9 +120,10 @@ fun SubNavPillBar(
                             .weight(1f)
                             .fillMaxHeight()
                             .clip(RoundedCornerShape(18.dp))
-                            .pointerInput(idx) {
+                            .pointerInput(idx, safeIdx) {
                                 awaitEachGesture {
                                     awaitFirstDown(requireUnconsumed = false)
+                                    if (idx != safeIdx) haptic("tick")
                                     onSelect(idx)
                                 }
                             },

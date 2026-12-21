@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -54,6 +55,7 @@ import cz.jonas.bakaplus.data.model.TransitConnection
 import cz.jonas.bakaplus.data.model.TransitLeg
 import cz.jonas.bakaplus.data.model.TransitStop
 import cz.jonas.bakaplus.ui.components.FastCard
+import cz.jonas.bakaplus.ui.components.LocalWindowLayout
 import cz.jonas.bakaplus.ui.components.StudentSearchBar
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
@@ -197,14 +199,20 @@ private fun TransitDeparturesTab(
     bottomPadding: PaddingValues
 ) {
     val sem = LocalStudentColors.current
+    val windowLayout = LocalWindowLayout.current
     val cfg = uiState.transitConfig
     val isMorning = uiState.transitMode == "morning"
     val from = if (isMorning) cfg.toStop else cfg.fromStop
     val to = if (isMorning) cfg.fromStop else cfg.toStop
 
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
+    ) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
+            .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
             .overScrollVertical(),
         overscrollEffect = null,
         contentPadding = PaddingValues(
@@ -382,6 +390,7 @@ private fun TransitDeparturesTab(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -546,9 +555,15 @@ private fun TransitSettingsTab(
         searchingTo = false
     }
 
+    val windowLayout = LocalWindowLayout.current
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
+    ) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
+            .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
             .overScrollVertical(),
         overscrollEffect = null,
         contentPadding = PaddingValues(
@@ -687,6 +702,7 @@ private fun TransitSettingsTab(
                 }
             }
         }
+    }
     }
 }
 

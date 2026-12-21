@@ -4,6 +4,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -34,7 +37,10 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Refresh
@@ -67,8 +73,15 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
+import cz.jonas.bakaplus.system.LocalHaptic
+import cz.jonas.bakaplus.ui.components.ContextMenuAction
+import cz.jonas.bakaplus.ui.components.ContextMenuState
+import cz.jonas.bakaplus.ui.components.LocalWindowLayout
+import cz.jonas.bakaplus.ui.components.StudentContextMenuSheet
 import cz.jonas.bakaplus.ui.components.SubjectIconBadge
 import cz.jonas.bakaplus.data.model.CertificateTerm
 import cz.jonas.bakaplus.data.model.MarkItem
@@ -160,9 +173,14 @@ fun MarksPage(
     onAddSimulatedMark: (subjectName: String, grade: Double, weight: Double) -> Unit,
     onRemoveSimulatedMark: (subjectName: String, simIndex: Int) -> Unit,
     onResetSimulation: (subjectName: String) -> Unit,
-    onSetCustomWeight: (subjectName: String, mark: MarkItem, weight: Double?) -> Unit = { _, _, _ -> }
+    onSetCustomWeight: (subjectName: String, mark: MarkItem, weight: Double?) -> Unit = { _, _, _ -> },
+    onToast: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     val sem = LocalStudentColors.current
+    val haptic = LocalHaptic.current
+    val clipboard = LocalClipboardManager.current
+    val windowLayout = LocalWindowLayout.current
+    var contextMenuState by remember { mutableStateOf<ContextMenuState?>(null) }
     val initialSubTab = remember(uiState.defaultMarksView) {
         if (uiState.defaultMarksView == "recent") 1 else 0
     }
@@ -226,9 +244,14 @@ fun MarksPage(
             key = { it },
             modifier = Modifier.fillMaxSize()
         ) { mode ->
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
+            ) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
+                    .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
                     .overScrollVertical(),
                 overscrollEffect = null,
                 contentPadding = PaddingValues(
@@ -251,20 +274,119 @@ fun MarksPage(
                             }
                         } else {
                             items(uiState.subjects, key = { it.subjectName }, contentType = { "subject_card" }) { subject ->
+                                val isExp = expandedSubject == subject.subjectName
+                                val hasEdits = subject.entries.any { it.isExcluded || it.isSimulated }
                                 SubjectMarksCard(
                                     subject = subject,
-                                    expanded = expandedSubject == subject.subjectName,
+                                    expanded = isExp,
                                     privacyBlur = uiState.privacyBlur,
                                     colorMarks = uiState.colorMarks,
                                     defaultSimWeight = uiState.defaultSimWeight,
                                     onToggleExpand = {
-                                        expandedSubject = if (expandedSubject == subject.subjectName) null else subject.subjectName
+                                        haptic("tick")
+                                        expandedSubject = if (isExp) null else subject.subjectName
                                     },
-                                    onToggleExclude = { idx -> onToggleExcludeMark(subject.subjectName, idx) },
-                                    onOpenMarkDetail = { entry -> selectedMark = subject.subjectName to entry },
-                                    onAddSimulated = { grade, weight -> onAddSimulatedMark(subject.subjectName, grade, weight) },
-                                    onRemoveSimulated = { simIdx -> onRemoveSimulatedMark(subject.subjectName, simIdx) },
-                                    onReset = { onResetSimulation(subject.subjectName) }
+                                    onLongClickSubject = {
+                                        haptic("medium")
+                                        val avg = subject.computedAverage
+                                        val realCount = subject.entries.count { !it.isSimulated }
+                                        val actions = buildList {
+                                            add(
+                                                ContextMenuAction(
+                                                    label = if (isExp) "Sbalit předmět" else "Rozbalit předmět",
+                                                    icon = if (isExp) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                                    primary = true,
+                                                    onSelect = { expandedSubject = if (isExp) null else subject.subjectName }
+                                                )
+                                            )
+                                            if (hasEdits) {
+                                                add(
+                                                    ContextMenuAction(
+                                                        label = "Resetovat simulaci",
+                                                        icon = Icons.Rounded.Refresh,
+                                                        destructive = true,
+                                                        onSelect = { onResetSimulation(subject.subjectName) }
+                                                    )
+                                                )
+                                            }
+                                            add(
+                                                ContextMenuAction(
+                                                    label = "Zkopírovat průměr předmětu",
+                                                    sublabel = "${subject.subjectName}: $avg",
+                                                    icon = Icons.Rounded.ContentCopy,
+                                                    onSelect = {
+                                                        clipboard.setText(AnnotatedString("${subject.subjectName}: průměr $avg"))
+                                                        onToast("Průměr zkopírován", false)
+                                                    }
+                                                )
+                                            )
+                                        }
+                                        contextMenuState = ContextMenuState(
+                                            title = subject.subjectName,
+                                            subtitle = "Průměr $avg · $realCount hodnocení",
+                                            actions = actions
+                                        )
+                                    },
+                                    onToggleExclude = { idx ->
+                                        haptic("tick")
+                                        onToggleExcludeMark(subject.subjectName, idx)
+                                    },
+                                    onOpenMarkDetail = { entry ->
+                                        haptic("tick")
+                                        selectedMark = subject.subjectName to entry
+                                    },
+                                    onLongClickMark = { idx, entry ->
+                                        haptic("medium")
+                                        val gradeLabel = if (entry.raw.isPoints) "${entry.displayGrade}%" else entry.displayGrade
+                                        val caption = entry.raw.caption.ifBlank { entry.raw.theme.ifBlank { entry.raw.desc.ifBlank { "Hodnocení" } } }
+                                        val actions = buildList {
+                                            add(
+                                                ContextMenuAction(
+                                                    label = "Otevřít detail známky",
+                                                    icon = Icons.Rounded.Info,
+                                                    primary = true,
+                                                    onSelect = { selectedMark = subject.subjectName to entry }
+                                                )
+                                            )
+                                            if (!subject.isPointsOnly) {
+                                                add(
+                                                    ContextMenuAction(
+                                                        label = if (entry.isExcluded) "Vrátit do průměru" else "Vyškrtat z průměru",
+                                                        icon = if (entry.isExcluded) Icons.Rounded.Check else Icons.Rounded.Close,
+                                                        onSelect = { onToggleExcludeMark(subject.subjectName, idx) }
+                                                    )
+                                                )
+                                            }
+                                            add(
+                                                ContextMenuAction(
+                                                    label = "Zkopírovat známku",
+                                                    sublabel = "${subject.subjectName}: $gradeLabel ($caption)",
+                                                    icon = Icons.Rounded.ContentCopy,
+                                                    onSelect = {
+                                                        clipboard.setText(AnnotatedString("${subject.subjectName}: $gradeLabel – $caption"))
+                                                        onToast("Známka zkopírována", false)
+                                                    }
+                                                )
+                                            )
+                                        }
+                                        contextMenuState = ContextMenuState(
+                                            title = "$gradeLabel · ${subject.subjectName}",
+                                            subtitle = "$caption • ${formatMarkDate(entry.raw.date)}",
+                                            actions = actions
+                                        )
+                                    },
+                                    onAddSimulated = { grade, weight ->
+                                        haptic("tick")
+                                        onAddSimulatedMark(subject.subjectName, grade, weight)
+                                    },
+                                    onRemoveSimulated = { simIdx ->
+                                        haptic("tick")
+                                        onRemoveSimulatedMark(subject.subjectName, simIdx)
+                                    },
+                                    onReset = {
+                                        haptic("tick")
+                                        onResetSimulation(subject.subjectName)
+                                    }
                                 )
                             }
                         }
@@ -297,7 +419,36 @@ fun MarksPage(
                                 )
                                 FastCard(
                                     modifier = Modifier.fillMaxWidth(),
-                                    onClick = { selectedMark = subName to entry }
+                                    onClick = {
+                                        haptic("tick")
+                                        selectedMark = subName to entry
+                                    },
+                                    onLongClick = {
+                                        haptic("medium")
+                                        val gradeLabel = if (entry.raw.isPoints) "${entry.displayGrade}%" else entry.displayGrade
+                                        val caption = entry.raw.caption.ifBlank { entry.raw.theme.ifBlank { entry.raw.desc.ifBlank { "Hodnocení" } } }
+                                        contextMenuState = ContextMenuState(
+                                            title = "$gradeLabel · $subName",
+                                            subtitle = "$caption • ${formatMarkDate(entry.raw.date)}",
+                                            actions = listOf(
+                                                ContextMenuAction(
+                                                    label = "Otevřít detail známky",
+                                                    icon = Icons.Rounded.Info,
+                                                    primary = true,
+                                                    onSelect = { selectedMark = subName to entry }
+                                                ),
+                                                ContextMenuAction(
+                                                    label = "Zkopírovat známku",
+                                                    sublabel = "$subName: $gradeLabel ($caption)",
+                                                    icon = Icons.Rounded.ContentCopy,
+                                                    onSelect = {
+                                                        clipboard.setText(AnnotatedString("$subName: $gradeLabel – $caption"))
+                                                        onToast("Známka zkopírována", false)
+                                                    }
+                                                )
+                                            )
+                                        )
+                                    }
                                 ) {
                                     Row(
                                         modifier = Modifier
@@ -378,6 +529,7 @@ fun MarksPage(
                     }
                 }
             }
+            }
         }
 
         SubNavPillBar(
@@ -410,9 +562,14 @@ fun MarksPage(
         colorMarks = uiState.colorMarks,
         onDismiss = { selectedCertificate = null }
     )
+
+    StudentContextMenuSheet(
+        state = contextMenuState,
+        onDismiss = { contextMenuState = null }
+    )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun SubjectMarksCard(
     subject: UiMarkSubject,
@@ -421,8 +578,10 @@ private fun SubjectMarksCard(
     colorMarks: Boolean,
     defaultSimWeight: Int,
     onToggleExpand: () -> Unit,
+    onLongClickSubject: () -> Unit = {},
     onToggleExclude: (Int) -> Unit,
     onOpenMarkDetail: (UiMarkEntry) -> Unit,
+    onLongClickMark: (Int, UiMarkEntry) -> Unit = { _, _ -> },
     onAddSimulated: (Double, Double) -> Unit,
     onRemoveSimulated: (Int) -> Unit,
     onReset: () -> Unit
@@ -453,7 +612,8 @@ private fun SubjectMarksCard(
 
     FastCard(
         modifier = Modifier.fillMaxWidth(),
-        onClick = onToggleExpand
+        onClick = onToggleExpand,
+        onLongClick = onLongClickSubject
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -760,10 +920,13 @@ private fun SubjectMarksCard(
                                 .alpha(if (entry.isExcluded) 0.45f else 1f)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(MiuixTheme.colorScheme.surfaceContainerHigh)
-                                .clickable {
-                                    if (excludeMode && !subject.isPointsOnly) onToggleExclude(idx)
-                                    else onOpenMarkDetail(entry)
-                                }
+                                .combinedClickable(
+                                    onClick = {
+                                        if (excludeMode && !subject.isPointsOnly) onToggleExclude(idx)
+                                        else onOpenMarkDetail(entry)
+                                    },
+                                    onLongClick = { onLongClickMark(idx, entry) }
+                                )
                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically

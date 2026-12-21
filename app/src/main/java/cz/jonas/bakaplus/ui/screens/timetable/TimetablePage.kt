@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,15 +32,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Train
 import androidx.compose.material.icons.rounded.Tram
@@ -54,6 +60,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
@@ -65,7 +72,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,7 +85,12 @@ import cz.jonas.bakaplus.data.model.TimetableDay
 import cz.jonas.bakaplus.data.model.TimetableHour
 import cz.jonas.bakaplus.data.model.TransitConnection
 import cz.jonas.bakaplus.data.model.TransitLeg
+import cz.jonas.bakaplus.system.LocalHaptic
+import cz.jonas.bakaplus.ui.components.ContextMenuAction
+import cz.jonas.bakaplus.ui.components.ContextMenuState
+import cz.jonas.bakaplus.ui.components.LocalWindowLayout
 import cz.jonas.bakaplus.ui.components.ShimmerBox
+import cz.jonas.bakaplus.ui.components.StudentContextMenuSheet
 import cz.jonas.bakaplus.ui.components.TimetableGridSkeleton
 import cz.jonas.bakaplus.ui.components.TransitSkeleton
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
@@ -91,7 +105,6 @@ import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.utils.overScrollHorizontal
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import java.time.DayOfWeek
 import java.time.Instant
@@ -163,8 +176,11 @@ fun TimetablePage(
     val nowMinutesState = remember { mutableFloatStateOf(currentMinutesFloat()) }
     var selectedLesson by remember { mutableStateOf<Pair<TimetableDay, TimetableHour>?>(null) }
     var showTransitSheet by remember { mutableStateOf(false) }
-    var showTransitQuickMenu by remember { mutableStateOf(false) }
+    var contextMenuState by remember { mutableStateOf<ContextMenuState?>(null) }
     var exporting by remember { mutableStateOf(false) }
+    val haptic = LocalHaptic.current
+    val clipboard = LocalClipboardManager.current
+    val windowLayout = LocalWindowLayout.current
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -289,18 +305,129 @@ fun TimetablePage(
         uiState.transitConfig.fromStop != null &&
         uiState.transitConfig.toStop != null
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(
-                start = 12.dp,
-                end = 12.dp,
-                top = 8.dp,
-                bottom = bottomPadding.calculateBottomPadding() + 8.dp
-            ),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        // 1. Horní přepínač týdne
+    val openLessonContextMenu: (PrecomputedLessonTile) -> Unit = { tile ->
+        haptic("medium")
+        val h = tile.hour
+        val subjTitle = if (tile.canceled) "Odpadá (${tile.displaySubject})"
+        else h.subjectName.ifBlank { h.subject.ifBlank { "Hodina ${h.hour}" } }
+        val subtitle = listOfNotNull(
+            h.beginTime.takeIf { it.isNotBlank() }?.let { bt -> if (h.endTime.isNotBlank()) "$bt–${h.endTime}" else bt },
+            h.room.takeIf { it.isNotBlank() && it != "?" && !tile.canceled }?.let { "Učebna $it" },
+            h.teacherName.ifBlank { h.teacher }.takeIf { it.isNotBlank() && !tile.canceled }
+        ).joinToString(" · ")
+        val actions = buildList {
+            add(
+                ContextMenuAction(
+                    label = "Detail hodiny",
+                    icon = Icons.Rounded.Info,
+                    primary = true,
+                    onSelect = { selectedLesson = tile.day to h }
+                )
+            )
+            add(
+                ContextMenuAction(
+                    label = "Známky z předmětu",
+                    sublabel = subjTitle,
+                    icon = Icons.Rounded.School,
+                    onSelect = { onOpenMarksTab() }
+                )
+            )
+            if (tile.hasTask) {
+                add(
+                    ContextMenuAction(
+                        label = "Přejít na úkoly",
+                        sublabel = "V tento den je zadán úkol",
+                        icon = Icons.Rounded.CheckBox,
+                        onSelect = { onOpenHomeworksTab() }
+                    )
+                )
+            }
+            add(
+                ContextMenuAction(
+                    label = "Zkopírovat informace o hodině",
+                    sublabel = subtitle.ifBlank { null },
+                    icon = Icons.Rounded.ContentCopy,
+                    onSelect = {
+                        val copyText = listOfNotNull(
+                            subjTitle,
+                            subtitle.takeIf { it.isNotBlank() }
+                        ).joinToString(" • ")
+                        clipboard.setText(AnnotatedString(copyText))
+                        onToast("Informace o hodině zkopírovány", false)
+                    }
+                )
+            )
+        }
+        contextMenuState = ContextMenuState(
+            title = subjTitle,
+            subtitle = subtitle,
+            actions = actions
+        )
+    }
+
+    val openTransitContextMenu: () -> Unit = {
+        haptic("medium")
+        val actions = buildList {
+            if (uiState.transitConfig.morningEnabled) {
+                add(
+                    ContextMenuAction(
+                        label = "Ranní spoje do školy",
+                        icon = Icons.Rounded.DirectionsBus,
+                        primary = uiState.transitMode == "morning",
+                        onSelect = {
+                            viewModel.toggleTransitMode("morning")
+                            showTransitSheet = true
+                        }
+                    )
+                )
+            }
+            add(
+                ContextMenuAction(
+                    label = "Spoje po škole",
+                    icon = Icons.Rounded.DirectionsBus,
+                    primary = uiState.transitMode == "after_school",
+                    onSelect = {
+                        viewModel.toggleTransitMode("after_school")
+                        showTransitSheet = true
+                    }
+                )
+            )
+            add(
+                ContextMenuAction(
+                    label = "Odjezdy teď",
+                    icon = Icons.Rounded.Schedule,
+                    primary = uiState.transitMode == "now",
+                    onSelect = {
+                        viewModel.toggleTransitMode("now")
+                        showTransitSheet = true
+                    }
+                )
+            )
+            add(
+                ContextMenuAction(
+                    label = "Aktualizovat spoje",
+                    icon = Icons.Rounded.Refresh,
+                    onSelect = { viewModel.loadTransitConnections(showFeedback = true) }
+                )
+            )
+            add(
+                ContextMenuAction(
+                    label = "Nastavit zastávky",
+                    icon = Icons.Rounded.Settings,
+                    onSelect = { onOpenTransit() }
+                )
+            )
+        }
+        val fromName = uiState.transitConfig.fromStop?.name.orEmpty()
+        val toName = uiState.transitConfig.toStop?.name.orEmpty()
+        contextMenuState = ContextMenuState(
+            title = "Autobusy a spoje",
+            subtitle = if (fromName.isNotBlank() && toName.isNotBlank()) "$fromName ↔ $toName" else "",
+            actions = actions
+        )
+    }
+
+    val weekBarContent: @Composable () -> Unit = {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -313,7 +440,10 @@ fun TimetablePage(
                     modifier = Modifier
                         .width(58.dp)
                         .fillMaxHeight()
-                        .clickable { onLoadWeek(uiState.weekOffset - 1, false) },
+                        .clickable {
+                            haptic("tick")
+                            onLoadWeek(uiState.weekOffset - 1, false)
+                        },
                     shape = RoundedCornerShape(12.dp),
                     color = MiuixTheme.colorScheme.surfaceContainerHigh
                 ) {
@@ -331,7 +461,10 @@ fun TimetablePage(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clickable(enabled = !isCurrentWeek) { onLoadWeek(0, false) },
+                        .clickable(enabled = !isCurrentWeek) {
+                            haptic("tick")
+                            onLoadWeek(0, false)
+                        },
                     shape = RoundedCornerShape(12.dp),
                     color = if (isCurrentWeek) {
                         if (sem.isDark) Color.White.copy(alpha = 0.05f) else Color.White
@@ -375,7 +508,10 @@ fun TimetablePage(
                     modifier = Modifier
                         .width(58.dp)
                         .fillMaxHeight()
-                        .clickable { onLoadWeek(uiState.weekOffset + 1, false) },
+                        .clickable {
+                            haptic("tick")
+                            onLoadWeek(uiState.weekOffset + 1, false)
+                        },
                     shape = RoundedCornerShape(12.dp),
                     color = MiuixTheme.colorScheme.surfaceContainerHigh
                 ) {
@@ -417,13 +553,10 @@ fun TimetablePage(
                 }
             }
         }
+    }
 
-        // 2. Matice rozvrhu — GPU horizontalScroll (žádné LazyRow lagy, swipuje CELÝ rozvrh včetně prázdninových řádků!)
-        BoxWithConstraints(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-        ) {
+    val gridContent: @Composable (Modifier) -> Unit = { gridModifier ->
+        BoxWithConstraints(modifier = gridModifier) {
             val rowCount = precomputedRows.size.coerceAtLeast(1)
             val gapDp = 6.dp
             val headerHeight = 34.dp
@@ -434,6 +567,8 @@ fun TimetablePage(
 
             val hScrollState = rememberScrollState()
             val vScrollState = rememberScrollState()
+            val hOverscroll = rememberOverscrollEffect()
+            val vOverscroll = rememberOverscrollEffect()
 
             val cardBg = if (!sem.isDark) Color.White else MiuixTheme.colorScheme.surfaceContainer
             val cardBorder = if (sem.isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFE2E8F0)
@@ -484,8 +619,9 @@ fun TimetablePage(
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(
-                                if (needsVerticalScroll) Modifier.overScrollVertical().verticalScroll(vScrollState, overscrollEffect = null)
-                                else Modifier
+                                if (needsVerticalScroll) {
+                                    Modifier.clipToBounds().verticalScroll(vScrollState, overscrollEffect = vOverscroll)
+                                } else Modifier
                             ),
                         horizontalArrangement = Arrangement.spacedBy(gapDp)
                     ) {
@@ -558,13 +694,13 @@ fun TimetablePage(
                             }
                         }
 
-                        // Pravá horizontálně posuvná mřížka (stejný Miuix rubber-band overscroll jako vertikálně!)
+                        // Pravá horizontálně posuvná mřížka — nativní MiuixOverscrollEffect na fling i drag!
                         Box(
                             modifier = Modifier
                                 .weight(1f)
+                                .clipToBounds()
                                 .nestedScroll(blockPagerHorizontalSwipe)
-                                .overScrollHorizontal()
-                                .horizontalScroll(hScrollState, overscrollEffect = null)
+                                .horizontalScroll(hScrollState, overscrollEffect = hOverscroll)
                         ) {
                             Column(
                                 modifier = Modifier
@@ -628,7 +764,7 @@ fun TimetablePage(
                                     }
                                 }
 
-                                // Řádky dní (včetně prázdninových/ředitelských uvnitř horizontalScroll, takže swipuje CELÝ rozvrh!)
+                                // Řádky dní (včetně prázdninových/ředitelských uvnitř horizontalScroll)
                                 precomputedRows.forEach { row ->
                                     if (row.isFreeDay) {
                                         val freeBg = if (row.isReditelske) Color(0xFF22C55E).copy(alpha = 0.14f)
@@ -672,7 +808,11 @@ fun TimetablePage(
                                                         tile = tile,
                                                         compact = false,
                                                         modifier = Modifier.size(cellSizeDp),
-                                                        onClick = { selectedLesson = tile.day to tile.hour }
+                                                        onClick = {
+                                                            haptic("tick")
+                                                            selectedLesson = tile.day to tile.hour
+                                                        },
+                                                        onLongClick = { openLessonContextMenu(tile) }
                                                     )
                                                 } else {
                                                     Column(
@@ -686,7 +826,11 @@ fun TimetablePage(
                                                                 modifier = Modifier
                                                                     .weight(1f)
                                                                     .fillMaxWidth(),
-                                                                onClick = { selectedLesson = tile.day to tile.hour }
+                                                                onClick = {
+                                                                    haptic("tick")
+                                                                    selectedLesson = tile.day to tile.hour
+                                                                },
+                                                                onLongClick = { openLessonContextMenu(tile) }
                                                             )
                                                         }
                                                     }
@@ -701,220 +845,287 @@ fun TimetablePage(
                 }
             }
         }
+    }
 
-        // 3. Spodní stat karty (Průměr + Úkoly + Bus widget 1:1 se Svelte Dashboard.svelte)
-        val upcomingConnections = remember(uiState.transitConnections) { viewModel.getUpcomingTransitConnections() }
-        val nextBus = upcomingConnections.firstOrNull()
-        val statCount = (if (showAverage) 1 else 0) + (if (showHomeworks) 1 else 0) + (if (showTransitBanner) 1 else 0)
-        val compactStats = statCount >= 3
+    val upcomingConnections = remember(uiState.transitConnections) { viewModel.getUpcomingTransitConnections() }
+    val nextBus = upcomingConnections.firstOrNull()
+    val statCount = (if (showAverage) 1 else 0) + (if (showHomeworks) 1 else 0) + (if (showTransitBanner) 1 else 0)
+    val compactStats = statCount >= 3
 
-        if (statCount > 0) {
+    val avgCard: @Composable (Modifier) -> Unit = { m ->
+        Surface(
+            modifier = m
+                .height(44.dp)
+                .clickable {
+                    haptic("tick")
+                    if (uiState.privacyBlur) onTogglePrivacyBlur()
+                    else onOpenMarksTab()
+                },
+            shape = RoundedCornerShape(12.dp),
+            color = MiuixTheme.colorScheme.surfaceContainer
+        ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(if (compactStats) 6.dp else 8.dp)
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = if (compactStats && !windowLayout.isExpandedWidth) 10.dp else 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                if (showAverage) {
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                            .clickable {
-                                if (uiState.privacyBlur) onTogglePrivacyBlur()
-                                else onOpenMarksTab()
-                            },
-                        shape = RoundedCornerShape(12.dp),
-                        color = MiuixTheme.colorScheme.surfaceContainer
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = if (compactStats) 10.dp else 14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Průměr",
-                                fontSize = if (compactStats) 11.5.sp else 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                maxLines = 1
-                            )
-                            Text(
-                                text = if (uiState.privacyBlur) "•••" else uiState.overallAverage,
-                                fontSize = if (compactStats) 15.sp else 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MiuixTheme.colorScheme.onSurface,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-                if (showHomeworks) {
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                            .clickable(onClick = onOpenHomeworksTab),
-                        shape = RoundedCornerShape(12.dp),
-                        color = MiuixTheme.colorScheme.surfaceContainer
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = if (compactStats) 10.dp else 14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Úkoly",
-                                fontSize = if (compactStats) 11.5.sp else 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                maxLines = 1
-                            )
-                            Text(
-                                text = uiState.pendingHomeworkCount.toString(),
-                                fontSize = if (compactStats) 15.sp else 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (uiState.pendingHomeworkCount > 0) Color(0xFFEF4444) else MiuixTheme.colorScheme.onSurface,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-                if (showTransitBanner) {
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                            .combinedClickable(
-                                onClick = {
-                                    showTransitSheet = true
-                                    viewModel.loadTransitConnections()
-                                },
-                                onLongClick = { showTransitQuickMenu = true }
-                            ),
-                        shape = RoundedCornerShape(12.dp),
-                        color = MiuixTheme.colorScheme.surfaceContainer
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = if (compactStats) 10.dp else 14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (uiState.transitMode == "morning") "Ráno" else "Domů",
-                                fontSize = if (compactStats) 11.5.sp else 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                maxLines = 1
-                            )
-                            if (uiState.transitLoading && nextBus == null) {
-                                ShimmerBox(Modifier.width(38.dp).height(16.dp), 5.dp)
-                            } else {
-                                Text(
-                                    text = nextBus?.let { formatBusClock(it.firstBoardTime.ifBlank { it.startTime }) } ?: "--:--",
-                                    fontSize = if (compactStats) 14.5.sp else 17.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF38BDF8),
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
+                Text(
+                    text = "Průměr",
+                    fontSize = if (compactStats && !windowLayout.isExpandedWidth) 11.5.sp else 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 1
+                )
+                Text(
+                    text = if (uiState.privacyBlur) "•••" else uiState.overallAverage,
+                    fontSize = if (compactStats && !windowLayout.isExpandedWidth) 15.sp else 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MiuixTheme.colorScheme.onSurface,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+
+    val hwCard: @Composable (Modifier) -> Unit = { m ->
+        Surface(
+            modifier = m
+                .height(44.dp)
+                .clickable {
+                    haptic("tick")
+                    onOpenHomeworksTab()
+                },
+            shape = RoundedCornerShape(12.dp),
+            color = MiuixTheme.colorScheme.surfaceContainer
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = if (compactStats && !windowLayout.isExpandedWidth) 10.dp else 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Úkoly",
+                    fontSize = if (compactStats && !windowLayout.isExpandedWidth) 11.5.sp else 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 1
+                )
+                Text(
+                    text = uiState.pendingHomeworkCount.toString(),
+                    fontSize = if (compactStats && !windowLayout.isExpandedWidth) 15.sp else 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (uiState.pendingHomeworkCount > 0) Color(0xFFEF4444) else MiuixTheme.colorScheme.onSurface,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+
+    val transitCard: @Composable (Modifier) -> Unit = { m ->
+        Surface(
+            modifier = m
+                .height(44.dp)
+                .combinedClickable(
+                    onClick = {
+                        haptic("tick")
+                        showTransitSheet = true
+                        viewModel.loadTransitConnections()
+                    },
+                    onLongClick = openTransitContextMenu
+                ),
+            shape = RoundedCornerShape(12.dp),
+            color = MiuixTheme.colorScheme.surfaceContainer
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = if (compactStats && !windowLayout.isExpandedWidth) 10.dp else 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (uiState.transitMode == "morning") "Ráno" else "Domů",
+                    fontSize = if (compactStats && !windowLayout.isExpandedWidth) 11.5.sp else 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 1
+                )
+                if (uiState.transitLoading && nextBus == null) {
+                    ShimmerBox(Modifier.width(38.dp).height(16.dp), 5.dp)
+                } else {
+                    Text(
+                        text = nextBus?.let { formatBusClock(it.firstBoardTime.ifBlank { it.startTime }) } ?: "--:--",
+                        fontSize = if (compactStats && !windowLayout.isExpandedWidth) 14.5.sp else 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF38BDF8),
+                        maxLines = 1
+                    )
                 }
             }
         }
+    }
 
-        // Tlačítka Stálý rozvrh + Stáhnout rozvrh
-        if (showPermanentBtn || showDownloadBtn) {
+    val permanentBtn: @Composable (Modifier) -> Unit = { m ->
+        Surface(
+            modifier = m
+                .height(42.dp)
+                .clickable {
+                    haptic("tick")
+                    onLoadWeek(0, !uiState.isPermanentTimetable)
+                },
+            shape = RoundedCornerShape(12.dp),
+            color = if (uiState.isPermanentTimetable) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh
+        ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                if (showPermanentBtn) {
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp)
-                            .clickable { onLoadWeek(0, !uiState.isPermanentTimetable) },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (uiState.isPermanentTimetable) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = if (uiState.isPermanentTimetable) Icons.Rounded.Home else Icons.Rounded.CalendarMonth,
-                                contentDescription = null,
-                                tint = if (uiState.isPermanentTimetable) Color.White else MiuixTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (uiState.isPermanentTimetable) "Aktuální týden" else "Stálý rozvrh",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (uiState.isPermanentTimetable) Color.White else MiuixTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                Icon(
+                    imageVector = if (uiState.isPermanentTimetable) Icons.Rounded.Home else Icons.Rounded.CalendarMonth,
+                    contentDescription = null,
+                    tint = if (uiState.isPermanentTimetable) Color.White else MiuixTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (uiState.isPermanentTimetable) "Aktuální týden" else "Stálý rozvrh",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (uiState.isPermanentTimetable) Color.White else MiuixTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+
+    val downloadBtn: @Composable (Modifier) -> Unit = { m ->
+        val hasGrid = grid.columns.isNotEmpty() && precomputedRows.isNotEmpty()
+        Surface(
+            modifier = m
+                .height(42.dp)
+                .clickable(enabled = !exporting && hasGrid) {
+                    haptic("tick")
+                    exporting = true
+                    val title = if (uiState.isPermanentTimetable) "Stálý rozvrh" else weekRangeLabel.ifBlank { "Rozvrh" }
+                    scope.launch {
+                        TimetableExporter.saveTimetablePng(
+                            context = context,
+                            days = uiState.timetableDays,
+                            weekTitle = title,
+                            isDark = sem.isDark,
+                            isAmoled = sem.isAmoled
+                        ).onSuccess {
+                            haptic("confirm")
+                            onToast("Rozvrh uložen do Galerie (Pictures/StudentPlus)", false)
+                        }.onFailure { err ->
+                            onToast(err.message ?: "Export rozvrhu selhal", true)
                         }
+                        exporting = false
                     }
+                },
+            shape = RoundedCornerShape(12.dp),
+            color = MiuixTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Row(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Download,
+                    contentDescription = null,
+                    tint = MiuixTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (exporting) "Ukládám…" else "Stáhnout rozvrh",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MiuixTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+
+    if (windowLayout.isExpandedWidth) {
+        // Landscape / tablet 2-column layout (1:1 s Dashboard.svelte lg:)
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = 8.dp,
+                    bottom = bottomPadding.calculateBottomPadding() + 8.dp
+                ),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                weekBarContent()
+                gridContent(Modifier.weight(1f).fillMaxWidth())
+            }
+            if (statCount > 0 || showPermanentBtn || showDownloadBtn) {
+                Column(
+                    modifier = Modifier
+                        .width(if (windowLayout.isTabletWidth) 230.dp else 196.dp)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (showAverage) avgCard(Modifier.fillMaxWidth())
+                    if (showHomeworks) hwCard(Modifier.fillMaxWidth())
+                    if (showTransitBanner) transitCard(Modifier.fillMaxWidth())
+                    if (showPermanentBtn || showDownloadBtn) {
+                        Spacer(Modifier.height(4.dp))
+                    }
+                    if (showPermanentBtn) permanentBtn(Modifier.fillMaxWidth())
+                    if (showDownloadBtn) downloadBtn(Modifier.fillMaxWidth())
                 }
-                if (showDownloadBtn) {
-                    val hasGrid = grid.columns.isNotEmpty() && precomputedRows.isNotEmpty()
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp)
-                            .clickable(enabled = !exporting && hasGrid) {
-                                exporting = true
-                                val title = if (uiState.isPermanentTimetable) "Stálý rozvrh" else weekRangeLabel.ifBlank { "Rozvrh" }
-                                scope.launch {
-                                    TimetableExporter.saveTimetablePng(
-                                        context = context,
-                                        days = uiState.timetableDays,
-                                        weekTitle = title,
-                                        isDark = sem.isDark,
-                                        isAmoled = sem.isAmoled
-                                    ).onSuccess {
-                                        onToast("Rozvrh uložen do Galerie (Pictures/StudentPlus)", false)
-                                    }.onFailure { err ->
-                                        onToast(err.message ?: "Export rozvrhu selhal", true)
-                                    }
-                                    exporting = false
-                                }
-                            },
-                        shape = RoundedCornerShape(12.dp),
-                        color = MiuixTheme.colorScheme.surfaceContainerHigh
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Download,
-                                contentDescription = null,
-                                tint = MiuixTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (exporting) "Ukládám…" else "Stáhnout rozvrh",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MiuixTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+            }
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = 8.dp,
+                    bottom = bottomPadding.calculateBottomPadding() + 8.dp
+                ),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            weekBarContent()
+            gridContent(Modifier.weight(1f).fillMaxWidth())
+            if (statCount > 0) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(if (compactStats) 6.dp else 8.dp)
+                ) {
+                    if (showAverage) avgCard(Modifier.weight(1f))
+                    if (showHomeworks) hwCard(Modifier.weight(1f))
+                    if (showTransitBanner) transitCard(Modifier.weight(1f))
+                }
+            }
+            if (showPermanentBtn || showDownloadBtn) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (showPermanentBtn) permanentBtn(Modifier.weight(1f))
+                    if (showDownloadBtn) downloadBtn(Modifier.weight(1f))
                 }
             }
         }
@@ -1150,64 +1361,11 @@ fun TimetablePage(
         }
     }
 
-    // Rychlé menu módů spojů (long-press na bus widget)
-    OverlayBottomSheet(
-        show = showTransitQuickMenu,
-        backgroundColor = sem.sheetBackground,
-        onDismissRequest = { showTransitQuickMenu = false }
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text("Rychlá volba spojů", fontSize = 17.sp, fontWeight = FontWeight.Black)
-            if (uiState.transitConfig.morningEnabled) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth().clickable {
-                        showTransitQuickMenu = false
-                        viewModel.toggleTransitMode("morning")
-                        showTransitSheet = true
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (uiState.transitMode == "morning") sem.accentBlue.copy(alpha = 0.16f) else MiuixTheme.colorScheme.surfaceContainer
-                ) {
-                    Text("Ranní spoje do školy", modifier = Modifier.padding(14.dp), fontWeight = FontWeight.SemiBold)
-                }
-            }
-            Surface(
-                modifier = Modifier.fillMaxWidth().clickable {
-                    showTransitQuickMenu = false
-                    viewModel.toggleTransitMode("after_school")
-                    showTransitSheet = true
-                },
-                shape = RoundedCornerShape(12.dp),
-                color = if (uiState.transitMode == "after_school") sem.accentBlue.copy(alpha = 0.16f) else MiuixTheme.colorScheme.surfaceContainer
-            ) {
-                Text("Spoje po škole", modifier = Modifier.padding(14.dp), fontWeight = FontWeight.SemiBold)
-            }
-            Surface(
-                modifier = Modifier.fillMaxWidth().clickable {
-                    showTransitQuickMenu = false
-                    viewModel.toggleTransitMode("now")
-                    showTransitSheet = true
-                },
-                shape = RoundedCornerShape(12.dp),
-                color = if (uiState.transitMode == "now") sem.accentBlue.copy(alpha = 0.16f) else MiuixTheme.colorScheme.surfaceContainer
-            ) {
-                Text("Odjezd teď", modifier = Modifier.padding(14.dp), fontWeight = FontWeight.SemiBold)
-            }
-            Surface(
-                modifier = Modifier.fillMaxWidth().clickable {
-                    showTransitQuickMenu = false
-                    onOpenTransit()
-                },
-                shape = RoundedCornerShape(12.dp),
-                color = MiuixTheme.colorScheme.surfaceContainer
-            ) {
-                Text("Otevřít nastavení spojů", modifier = Modifier.padding(14.dp), fontWeight = FontWeight.SemiBold, color = sem.accentBlue)
-            }
-        }
-    }
+    // Sdílený kontextový list pro podržení na hodině nebo widgetu spojů
+    StudentContextMenuSheet(
+        state = contextMenuState,
+        onDismiss = { contextMenuState = null }
+    )
 
     // Plnohodnotný modal spojů 1:1 podle TransitCard.svelte
     TransitBottomSheet(
@@ -1669,12 +1827,14 @@ private fun TransitSheetConnectionCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MatrixLessonTileFast(
     tile: PrecomputedLessonTile,
     compact: Boolean,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: () -> Unit = {}
 ) {
     Box(
         modifier = modifier
@@ -1683,7 +1843,7 @@ private fun MatrixLessonTileFast(
                 drawRoundRect(color = tile.bg, cornerRadius = cr, size = Size(size.width, size.height))
                 drawRoundRect(color = tile.borderColor, cornerRadius = cr, style = Stroke(width = 1.dp.toPx()))
             }
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
         if (tile.hasNotice || tile.hasTask) {
             Row(
