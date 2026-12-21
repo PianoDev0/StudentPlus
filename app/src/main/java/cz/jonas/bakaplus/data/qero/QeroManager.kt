@@ -452,43 +452,6 @@ class QeroManager(
         }
     }
 
-    fun acceptInvite(inviteToken: String, name: String, password: String) {
-        val cleanTok = inviteToken.trim()
-        val cleanName = name.trim()
-        val pwErr = validateQeroPassword(password)
-        val err = when {
-            cleanTok.isBlank() || cleanName.isBlank() || password.isBlank() -> "Vyplň token pozvánky, jméno i heslo."
-            cleanName.length !in 3..20 -> "Jméno musí mít 3 až 20 znaků."
-            pwErr != null -> pwErr
-            else -> null
-        }
-        if (err != null) {
-            _state.update { it.copy(authError = err) }
-            return
-        }
-
-        scope.launch {
-            _state.update { it.copy(authLoading = true, authError = null) }
-            try {
-                val payload = JSONObject()
-                    .put("token", cleanTok)
-                    .put("name", cleanName)
-                    .put("password", password)
-                    .put("remember", true)
-                    .toString()
-                val res = request("/auth/accept-invite", QeroAuthResponse.serializer(), method = "POST", bodyJson = payload, auth = false)
-                val resolvedUser = res.user ?: request("/users/me", QeroUserWrapper.serializer(), tokenOverride = res.token).user
-                    ?: throw QeroApiError(500, "Chybí profil uživatele.")
-                completeAuthSession(res.token, resolvedUser)
-                onToast("Pozvánka přijata, účet připraven!", false)
-            } catch (e: Exception) {
-                _state.update { it.copy(authError = e.message ?: "Přijetí pozvánky selhalo.") }
-            } finally {
-                _state.update { it.copy(authLoading = false) }
-            }
-        }
-    }
-
     fun forgotPassword(email: String, onDone: (Boolean, String) -> Unit) {
         val clean = email.trim().lowercase()
         if (clean.isBlank()) {
@@ -920,7 +883,7 @@ class QeroManager(
         scope.launch {
             try {
                 val url = withContext(Dispatchers.IO) {
-                    val host = _state.value.apiHost.trimEnd('/')
+                    val host = normalizeQeroHost(_state.value.apiHost)
                     val mediaType = mimeType.ifBlank { "image/jpeg" }.toMediaType()
                     val body = MultipartBody.Builder()
                         .setType(MultipartBody.FORM)
@@ -928,7 +891,7 @@ class QeroManager(
                         .addFormDataPart("fileType", fileType)
                         .build()
                     val req = Request.Builder()
-                        .url("$host/upload")
+                        .url("$host/v1/upload")
                         .header("Authorization", "Bearer $tok")
                         .post(body)
                         .build()

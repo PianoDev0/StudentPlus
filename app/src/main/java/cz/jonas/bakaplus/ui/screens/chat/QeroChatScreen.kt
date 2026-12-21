@@ -586,7 +586,7 @@ private fun QeroAuthView(
     bottomPadding: PaddingValues
 ) {
     val sem = LocalStudentColors.current
-    var mode by remember { mutableIntStateOf(0) } // 0=Login, 1=Register, 2=Pozvánka, 3=Token, 4=Obnova
+    var mode by remember { mutableIntStateOf(0) } // 0=Login, 1=Register, 2=Token, 3=Obnova
     var showAdvanced by remember { mutableStateOf(false) }
     var hostInput by remember(qero.apiHost) { mutableStateOf(qero.apiHost) }
 
@@ -596,7 +596,6 @@ private fun QeroAuthView(
     var confirmPw by remember { mutableStateOf("") }
     var agreeTerms by remember { mutableStateOf(false) }
     var ageConfirmed by remember { mutableStateOf(false) }
-    var inviteToken by remember { mutableStateOf("") }
     var tokenInput by remember { mutableStateOf("") }
     var forgotStep by remember { mutableIntStateOf(0) }
     var resetToken by remember { mutableStateOf("") }
@@ -634,9 +633,8 @@ private fun QeroAuthView(
                         Text(
                             text = when (mode) {
                                 1 -> "Vytvoř si účet v Qero"
-                                2 -> "Přijetí pozvánky"
-                                3 -> "Přihlášení tokenem"
-                                4 -> "Obnovení hesla"
+                                2 -> "Přihlášení tokenem"
+                                3 -> "Obnovení hesla"
                                 else -> "Přihlas se ke svému účtu"
                             },
                             fontSize = 12.sp,
@@ -654,7 +652,7 @@ private fun QeroAuthView(
 
                 // Scrollable mode tabs
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val labels = listOf("Přihlásit", "Registrace", "Pozvánka", "Token", "Obnova")
+                    val labels = listOf("Přihlásit", "Registrace", "Token", "Obnova")
                     itemsIndexed(labels) { idx, label ->
                         val sel = mode == idx
                         Box(
@@ -711,11 +709,6 @@ private fun QeroAuthView(
                         }
                     }
                     2 -> {
-                        QeroInput(inviteToken, { inviteToken = it }, "Token pozvánky")
-                        QeroInput(name, { name = it }, "Zobrazované jméno")
-                        QeroInput(password, { password = it }, "Nové heslo", isPassword = true)
-                    }
-                    3 -> {
                         QeroInput(tokenInput, { tokenInput = it }, "JWT token")
                     }
                     else -> {
@@ -761,8 +754,7 @@ private fun QeroAuthView(
                                 if (password != confirmPw) localErr = "Hesla se neshodují."
                                 else manager.register(name, email, password, agreeTerms, ageConfirmed)
                             }
-                            2 -> manager.acceptInvite(inviteToken, name, password)
-                            3 -> manager.loginWithToken(tokenInput)
+                            2 -> manager.loginWithToken(tokenInput)
                             else -> {
                                 if (forgotStep == 0) {
                                     manager.forgotPassword(email) { ok, msg ->
@@ -786,8 +778,7 @@ private fun QeroAuthView(
                         text = if (qero.authLoading) "Pracuji…" else when (mode) {
                             0 -> "Přihlásit se"
                             1 -> "Vytvořit účet"
-                            2 -> "Přijmout pozvánku"
-                            3 -> "Připojit tokenem"
+                            2 -> "Připojit tokenem"
                             else -> if (forgotStep == 0) "Poslat odkaz" else "Obnovit heslo"
                         },
                         color = Color.White,

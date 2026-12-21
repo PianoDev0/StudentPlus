@@ -3075,14 +3075,15 @@ fun SettingsScreen(
                     Spacer(Modifier.height(8.dp))
                 }
             }
-            val hasApkUpdate = uiState.latestRelease?.apkUrl != null || uiState.latestRelease?.downloadUrl != null
+            val hasApkUpdate = uiState.latestRelease != null &&
+                (!uiState.latestRelease.apkUrl.isNullOrBlank() || !uiState.latestRelease.downloadUrl.isNullOrBlank())
             item(key = "row_app_check", contentType = "arrow") {
                 FastArrowRow(
                     pos = if (hasApkUpdate) SettingCardPos.TOP else SettingCardPos.SINGLE,
                     icon = Icons.Rounded.SystemUpdate,
                     title = "Zkontrolovat aktualizace APK",
                     summary = uiState.updateProgress?.let { "Stahuji aktualizaci ($it %)…" }
-                        ?: "Aktuální verze ${BuildConfig.VERSION_NAME}",
+                        ?: "Aktuální verze ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                     onClick = viewModel::checkForUpdates
                 )
             }

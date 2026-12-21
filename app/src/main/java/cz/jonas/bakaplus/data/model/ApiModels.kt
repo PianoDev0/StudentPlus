@@ -491,5 +491,7 @@ data class LatestReleaseInfo(
     val version: String = "",
     val apkUrl: String? = null,
     val downloadUrl: String? = null,
-    val notes: String = ""
+    val notes: String = "",
+    val changelog: String = "",
+    val releaseUrl: String? = null
 )

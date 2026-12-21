@@ -2521,19 +2521,43 @@ class AppViewModel(
         }
     }
 
+    private fun isRemoteVersionNewer(remoteRaw: String, localRaw: String): Boolean {
+        val remoteClean = remoteRaw.trim().removePrefix("v").removePrefix("V")
+            .substringBefore('-').substringBefore('+').trim()
+        val localClean = localRaw.trim().removePrefix("v").removePrefix("V")
+            .substringBefore('-').substringBefore('+').trim()
+        if (remoteClean.isBlank()) return false
+        if (!remoteClean.contains('.')) {
+            val remoteCode = remoteClean.toIntOrNull() ?: return false
+            return remoteCode > BuildConfig.VERSION_CODE
+        }
+        val rParts = remoteClean.split('.').map { it.toIntOrNull() ?: 0 }
+        val lParts = localClean.split('.').map { it.toIntOrNull() ?: 0 }
+        val maxLen = maxOf(rParts.size, lParts.size)
+        for (i in 0 until maxLen) {
+            val r = rParts.getOrElse(i) { 0 }
+            val l = lParts.getOrElse(i) { 0 }
+            if (r != l) return r > l
+        }
+        return false
+    }
+
     fun checkForUpdates() {
+        if (!studentApp.networkMonitor.checkOnlineNow()) {
+            notifyToast("Jsi offline — nelze zkontrolovat aktualizace", true)
+            return
+        }
         viewModelScope.launch {
             repo.checkLatestRelease()
                 .onSuccess { rel ->
-                    _uiState.update { it.copy(latestRelease = rel) }
                     val apk = rel.apkUrl ?: rel.downloadUrl
-                    if (rel.ok && !apk.isNullOrBlank()) {
-                        val remoteDigits = rel.version.ifBlank { rel.tag }.removePrefix("v")
-                        if (remoteDigits.isNotBlank() && remoteDigits != BuildConfig.VERSION_NAME) {
-                            notifyToast("Dostupná aktualizace $remoteDigits")
-                        } else {
-                            notifyToast("Používáte nejnovější verzi")
-                        }
+                    val remoteVer = rel.version.ifBlank { rel.tag }.trim().removePrefix("v").removePrefix("V")
+                    val isNewer = rel.ok && !apk.isNullOrBlank() && isRemoteVersionNewer(remoteVer, BuildConfig.VERSION_NAME)
+                    _uiState.update { it.copy(latestRelease = if (isNewer) rel else null) }
+                    if (isNewer) {
+                        notifyToast("Dostupná aktualizace $remoteVer")
+                    } else {
+                        notifyToast("Používáš nejnovější verzi (${BuildConfig.VERSION_NAME})")
                     }
                 }
                 .onFailure {
