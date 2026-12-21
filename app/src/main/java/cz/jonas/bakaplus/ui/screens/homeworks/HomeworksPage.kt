@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
@@ -223,7 +224,7 @@ fun HomeworksPage(
                 query = query,
                 onQueryChange = { query = it },
                 placeholder = "Hledat v úkolech…",
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 0.dp)
             )
 
             val defaultViewConfig = LocalViewConfiguration.current
@@ -241,8 +242,10 @@ fun HomeworksPage(
                     .weight(1f)
                     .fillMaxWidth()
             ) { mode ->
+                val listState = rememberLazyListState()
                 CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .fillMaxSize()
                         .overScrollVertical(),
@@ -250,11 +253,14 @@ fun HomeworksPage(
                     contentPadding = PaddingValues(
                         start = 12.dp,
                         end = 12.dp,
-                        top = 4.dp,
+                        top = 0.dp,
                         bottom = bottomPadding.calculateBottomPadding() + 86.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    item(key = "hw_top_anchor", contentType = "hw_top_anchor") {
+                        Spacer(Modifier.height(1.dp))
+                    }
                     if (uiState.isLoading && uiState.activeHomeworks.isEmpty() && uiState.historyHomeworks.isEmpty()) {
                         item(key = "hw_skel", contentType = "hw_skel") {
                             HomeworksSkeleton()

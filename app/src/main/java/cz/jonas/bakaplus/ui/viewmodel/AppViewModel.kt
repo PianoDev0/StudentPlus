@@ -80,11 +80,33 @@ import org.json.JSONObject
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
+
+private val CZ_DOT_DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("d.M.yyyy")
+
+internal fun parseMarkDateMillis(raw: String?): Long {
+    val s = raw?.trim().orEmpty()
+    if (s.isEmpty()) return 0L
+    runCatching { return Instant.parse(s).toEpochMilli() }
+    runCatching { return OffsetDateTime.parse(s).toInstant().toEpochMilli() }
+    runCatching { return LocalDateTime.parse(s).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli() }
+    if (s.length >= 10 && s[4] == '-' && s[7] == '-') {
+        runCatching {
+            return LocalDate.parse(s.take(10)).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        }
+    }
+    val compact = s.replace(" ", "")
+    runCatching {
+        return LocalDate.parse(compact, CZ_DOT_DATE_FORMATTER).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    }
+    return 0L
+}
 
 sealed interface UiEffect {
     data class Toast(val message: String, val isError: Boolean = false) : UiEffect
@@ -2499,7 +2521,8 @@ class AppViewModel(
     ): UiMarkSubject {
         var weightedSum = 0.0
         var totalWeight = 0.0
-        val entries = subject.marks.mapIndexed { idx, mark ->
+        val sortedMarks = subject.marks.sortedByDescending { parseMarkDateMillis(it.date) }
+        val entries = sortedMarks.mapIndexed { idx, mark ->
             val numeric = parseGradeValue(mark.grade)
             val isExcl = idx in excluded
             val cwKey = customWeightKey(subject.subjectName, mark)

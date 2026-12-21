@@ -102,6 +102,7 @@ import cz.jonas.bakaplus.ui.theme.StudentSemanticColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
 import cz.jonas.bakaplus.ui.viewmodel.UiMarkEntry
 import cz.jonas.bakaplus.ui.viewmodel.UiMarkSubject
+import cz.jonas.bakaplus.ui.viewmodel.parseMarkDateMillis
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -228,7 +229,7 @@ fun MarksPage(
     val recentMarks = remember(uiState.subjects) {
         uiState.subjects.flatMap { sub ->
             sub.entries.filter { !it.isSimulated }.map { sub.subjectName to it }
-        }.sortedByDescending { it.second.raw.date ?: "" }.take(40)
+        }.sortedByDescending { parseMarkDateMillis(it.second.raw.date) }
     }
 
     val defaultViewConfig = LocalViewConfiguration.current
