@@ -75,7 +75,6 @@ class MainPagerState(
             } finally {
                 if (navJob == myJob) {
                     isNavigating = false
-                    lastChangeWasProgrammatic = false
                     if (pagerState.currentPage != targetIndex) {
                         selectedPage = pagerState.currentPage
                     }
