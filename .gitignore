@@ -13,3 +13,4 @@ app/build
 *.jks
 *.apk
 *.aab
+app/google-services.json
