@@ -60,7 +60,7 @@ import cz.jonas.bakaplus.ui.components.StudentSearchBar
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.TransitSkeleton
-import cz.jonas.bakaplus.ui.navigation.EnforcePagerSnap
+import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
 import cz.jonas.bakaplus.ui.viewmodel.AppViewModel
@@ -116,9 +116,9 @@ fun TransitScreen(
     val sem = LocalStudentColors.current
     val cfg = uiState.transitConfig
     val configured = cfg.fromStop != null && cfg.toStop != null
-    var tab by remember { mutableIntStateOf(if (configured) 0 else 1) } // 0 = Odjezdy, 1 = Nastavení
-    val pagerState = rememberPagerState(initialPage = tab, pageCount = { 2 })
-    val scope = rememberCoroutineScope()
+    val initialTab = remember { if (configured) 0 else 1 } // 0 = Odjezdy, 1 = Nastavení
+    val pagerState = rememberPagerState(initialPage = initialTab, pageCount = { 2 })
+    val subPagerCtrl = rememberSyncedPagerController(pagerState)
     var expandedKey by remember { mutableStateOf<String?>(null) }
 
     val subItems = remember {
@@ -128,12 +128,6 @@ fun TransitScreen(
         )
     }
 
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.currentPage }
-            .distinctUntilChanged()
-            .collect { tab = it }
-    }
-
     LaunchedEffect(configured) {
         if (configured && uiState.transitConnections.isEmpty() && !uiState.transitLoading) {
             viewModel.loadTransitConnections()
@@ -141,7 +135,6 @@ fun TransitScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        EnforcePagerSnap(pagerState = pagerState)
         HorizontalPager(
             state = pagerState,
             userScrollEnabled = true,
@@ -155,10 +148,7 @@ fun TransitScreen(
                     viewModel = viewModel,
                     expandedKey = expandedKey,
                     onToggleExpand = { key -> expandedKey = if (expandedKey == key) null else key },
-                    onOpenSettings = {
-                        tab = 1
-                        scope.launch { pagerState.springAnimateToPage(1) }
-                    },
+                    onOpenSettings = { subPagerCtrl.animateToPage(1) },
                     bottomPadding = bottomPadding
                 )
             } else {
@@ -167,8 +157,7 @@ fun TransitScreen(
                     viewModel = viewModel,
                     bottomPadding = bottomPadding,
                     onSaved = {
-                        tab = 0
-                        scope.launch { pagerState.springAnimateToPage(0) }
+                        subPagerCtrl.animateToPage(0)
                         viewModel.loadTransitConnections()
                     }
                 )
@@ -177,13 +166,8 @@ fun TransitScreen(
 
         SubNavPillBar(
             items = subItems,
-            selectedIndex = tab,
-            onSelect = { target ->
-                if (target != tab) {
-                    tab = target
-                    scope.launch { pagerState.springAnimateToPage(target) }
-                }
-            },
+            selectedIndex = subPagerCtrl.selectedPage,
+            onSelect = { target -> subPagerCtrl.animateToPage(target) },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = bottomPadding.calculateBottomPadding() + 10.dp)

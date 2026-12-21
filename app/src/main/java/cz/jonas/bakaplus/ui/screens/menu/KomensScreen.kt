@@ -75,7 +75,7 @@ import cz.jonas.bakaplus.ui.components.StudentSearchBar
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.matchesSearch
-import cz.jonas.bakaplus.ui.navigation.EnforcePagerSnap
+import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
 import cz.jonas.bakaplus.ui.viewmodel.AppViewModel
@@ -126,9 +126,8 @@ fun KomensScreen(
     val windowLayout = LocalWindowLayout.current
     val clipboard = LocalClipboardManager.current
     var contextMenuState by remember { mutableStateOf<ContextMenuState?>(null) }
-    var tab by remember { mutableIntStateOf(0) } // 0 = Přijaté, 1 = Odeslané, 2 = Nástěnka
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
-    val scope = rememberCoroutineScope()
+    val subPagerCtrl = rememberSyncedPagerController(pagerState)
     var searchQuery by remember { mutableStateOf("") }
     var selectedMessage by remember { mutableStateOf<UiKomensMessage?>(null) }
     var showComposeSheet by remember { mutableStateOf(false) }
@@ -150,14 +149,8 @@ fun KomensScreen(
         }
     }
 
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.currentPage }
-            .distinctUntilChanged()
-            .collect { tab = it }
-    }
-
-    LaunchedEffect(tab) {
-        if (tab == 2 && uiState.noticeboardMessages.isEmpty()) {
+    LaunchedEffect(subPagerCtrl.selectedPage) {
+        if (subPagerCtrl.selectedPage == 2 && uiState.noticeboardMessages.isEmpty()) {
             viewModel.loadNoticeboard(force = true)
         }
     }
@@ -165,8 +158,7 @@ fun KomensScreen(
     LaunchedEffect(uiState.pendingDeepLink, uiState.receivedMessages) {
         val link = uiState.pendingDeepLink ?: return@LaunchedEffect
         if (link.targetTab == "komens") {
-            tab = 0
-            pagerState.animateScrollToPage(0)
+            subPagerCtrl.animateToPage(0)
             val msgId = link.messageId
             if (!msgId.isNullOrBlank()) {
                 val found = uiState.receivedMessages.firstOrNull { it.raw.id == msgId }
@@ -216,7 +208,6 @@ fun KomensScreen(
                 }
             )
 
-            EnforcePagerSnap(pagerState = pagerState)
             HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = true,
@@ -372,13 +363,8 @@ fun KomensScreen(
 
         SubNavPillBar(
             items = subItems,
-            selectedIndex = tab,
-            onSelect = { target ->
-                if (target != tab) {
-                    tab = target
-                    scope.launch { pagerState.springAnimateToPage(target) }
-                }
-            },
+            selectedIndex = subPagerCtrl.selectedPage,
+            onSelect = { target -> subPagerCtrl.animateToPage(target) },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = bottomPadding.calculateBottomPadding() + 10.dp)

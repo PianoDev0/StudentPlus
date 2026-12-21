@@ -72,9 +72,9 @@ import cz.jonas.bakaplus.ui.components.StudentSearchBar
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.matchesSearch
-import cz.jonas.bakaplus.ui.navigation.EnforcePagerSnap
 import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
 import cz.jonas.bakaplus.ui.navigation.rememberStagedBeyondPageCount
+import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
 import cz.jonas.bakaplus.ui.viewmodel.UiHomework
@@ -106,12 +106,11 @@ fun HomeworksPage(
     val haptic = LocalHaptic.current
     val clipboard = LocalClipboardManager.current
     val windowLayout = LocalWindowLayout.current
-    var filterMode by remember { mutableIntStateOf(1) } // 0 = Vše, 1 = Čeká, 2 = Hotovo, 3 = Archiv
     var query by remember { mutableStateOf("") }
     var contextMenuState by remember { mutableStateOf<ContextMenuState?>(null) }
     val pagerState = rememberPagerState(initialPage = 1, pageCount = { 4 })
+    val subPagerCtrl = rememberSyncedPagerController(pagerState)
     val beyondCount = rememberStagedBeyondPageCount(3)
-    val scope = rememberCoroutineScope()
 
     val openHomeworkContextMenu: (UiHomework, Boolean) -> Unit = { hw, isArchive ->
         haptic("medium")
@@ -156,17 +155,10 @@ fun HomeworksPage(
         )
     }
 
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.currentPage }
-            .distinctUntilChanged()
-            .collect { filterMode = it }
-    }
-
     LaunchedEffect(uiState.pendingDeepLink) {
         val link = uiState.pendingDeepLink ?: return@LaunchedEffect
         if (link.targetTab == "homeworks") {
-            filterMode = 1
-            pagerState.animateScrollToPage(1)
+            subPagerCtrl.animateToPage(1)
             if (!link.targetSubject.isNullOrBlank()) query = link.targetSubject
         }
     }
@@ -232,7 +224,6 @@ fun HomeworksPage(
             )
 
             SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
-            EnforcePagerSnap(pagerState = pagerState)
             HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = true,
@@ -411,13 +402,8 @@ fun HomeworksPage(
 
         SubNavPillBar(
             items = subItems,
-            selectedIndex = filterMode,
-            onSelect = { target ->
-                if (target != filterMode) {
-                    filterMode = target
-                    scope.launch { pagerState.springAnimateToPage(target) }
-                }
-            },
+            selectedIndex = subPagerCtrl.selectedPage,
+            onSelect = { target -> subPagerCtrl.animateToPage(target) },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = bottomPadding.calculateBottomPadding() + 10.dp)

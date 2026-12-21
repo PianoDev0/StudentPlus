@@ -27,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.nav.core.LocalNavTransitionScope
@@ -97,6 +98,27 @@ fun rememberMainPagerState(
     return remember(pagerState, coroutineScope) {
         MainPagerState(pagerState, coroutineScope) { latest.value() }
     }
+}
+
+/**
+ * Wraps a sub-tab HorizontalPager with a MainPagerState controller that ignores intermediate
+ * currentPage changes during multi-page animated jumps (e.g. 1st -> 3rd sub-tab) and runs
+ * EnforcePagerSnap so the pager can never remain stuck between pages.
+ */
+@Composable
+fun rememberSyncedPagerController(
+    pagerState: PagerState,
+    coroutineScope: CoroutineScope = rememberCoroutineScope(),
+    isPointerDown: () -> Boolean = { false }
+): MainPagerState {
+    val controller = rememberMainPagerState(pagerState = pagerState, coroutineScope = coroutineScope)
+    LaunchedEffect(pagerState, controller) {
+        snapshotFlow { pagerState.currentPage }
+            .distinctUntilChanged()
+            .collect { controller.syncPage() }
+    }
+    EnforcePagerSnap(pagerState = pagerState, isPointerDown = isPointerDown)
+    return controller
 }
 
 val LocalMainPagerState = staticCompositionLocalOf<MainPagerState> {

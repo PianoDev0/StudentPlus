@@ -132,7 +132,7 @@ import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.SubjectIconBadge
 import cz.jonas.bakaplus.ui.components.matchesSearch
-import cz.jonas.bakaplus.ui.navigation.EnforcePagerSnap
+import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.DirectionsBus
 import cz.jonas.bakaplus.ui.viewmodel.MenuSection
@@ -1384,9 +1384,8 @@ fun HistoryScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: P
 @Composable
 fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: PaddingValues) {
     val sem = LocalStudentColors.current
-        var tab by remember { mutableIntStateOf(0) } // 0 = Nová, 1 = Archiv
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
-    val scope = rememberCoroutineScope()
+    val subPagerCtrl = rememberSyncedPagerController(pagerState)
     val todayIso = remember { LocalDate.now().toString() }
     var dateFrom by remember { mutableStateOf(todayIso) }
     var dateTo by remember { mutableStateOf(todayIso) }
@@ -1399,12 +1398,6 @@ fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding:
         )
     }
 
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.currentPage }
-            .distinctUntilChanged()
-            .collect { tab = it }
-    }
-
     val unsolvedDays = remember(uiState.absence) {
         uiState.absence?.absences.orEmpty().filter { it.unsolved > 0 }
     }
@@ -1413,7 +1406,6 @@ fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding:
     val windowLayout = LocalWindowLayout.current
     run {
         Box(modifier = Modifier.fillMaxSize()) {
-            EnforcePagerSnap(pagerState = pagerState)
             HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = true,
@@ -1576,13 +1568,8 @@ fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding:
             run {
                 SubNavPillBar(
                     items = subItems,
-                    selectedIndex = tab,
-                    onSelect = { target ->
-                        if (target != tab) {
-                            tab = target
-                            scope.launch { pagerState.springAnimateToPage(target) }
-                        }
-                    },
+                    selectedIndex = subPagerCtrl.selectedPage,
+                    onSelect = { target -> subPagerCtrl.animateToPage(target) },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = innerPadding.calculateBottomPadding() + 10.dp)

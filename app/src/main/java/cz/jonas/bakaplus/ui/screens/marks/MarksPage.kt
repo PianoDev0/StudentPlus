@@ -91,9 +91,9 @@ import cz.jonas.bakaplus.ui.components.MarksRecentSkeleton
 import cz.jonas.bakaplus.ui.components.MarksSubjectsSkeleton
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
-import cz.jonas.bakaplus.ui.navigation.EnforcePagerSnap
 import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
 import cz.jonas.bakaplus.ui.navigation.rememberStagedBeyondPageCount
+import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.theme.StudentSemanticColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
@@ -187,19 +187,12 @@ fun MarksPage(
     val initialSubTab = remember(uiState.defaultMarksView) {
         if (uiState.defaultMarksView == "recent") 1 else 0
     }
-    var subMode by remember(initialSubTab) { mutableIntStateOf(initialSubTab) } // 0 = Předměty, 1 = Nové, 2 = Výpis
     val pagerState = rememberPagerState(initialPage = initialSubTab, pageCount = { 3 })
+    val subPagerCtrl = rememberSyncedPagerController(pagerState)
     val beyondCount = rememberStagedBeyondPageCount(2)
-    val scope = rememberCoroutineScope()
     var expandedSubject by remember { mutableStateOf<String?>(null) }
     var selectedMark by remember { mutableStateOf<Pair<String, UiMarkEntry>?>(null) }
     var selectedCertificate by remember { mutableStateOf<CertificateTerm?>(null) }
-
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.currentPage }
-            .distinctUntilChanged()
-            .collect { subMode = it }
-    }
 
     LaunchedEffect(uiState.pendingDeepLink) {
         val link = uiState.pendingDeepLink ?: return@LaunchedEffect
@@ -211,15 +204,12 @@ fun MarksPage(
                 }
                 if (match != null) {
                     expandedSubject = match.subjectName
-                    subMode = 0
-                    pagerState.animateScrollToPage(0)
+                    subPagerCtrl.animateToPage(0)
                 } else {
-                    subMode = 1
-                    pagerState.animateScrollToPage(1)
+                    subPagerCtrl.animateToPage(1)
                 }
             } else {
-                subMode = 1
-                pagerState.animateScrollToPage(1)
+                subPagerCtrl.animateToPage(1)
             }
         }
     }
@@ -240,7 +230,6 @@ fun MarksPage(
 
     Box(modifier = Modifier.fillMaxSize()) {
         SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
-        EnforcePagerSnap(pagerState = pagerState)
         HorizontalPager(
             state = pagerState,
             userScrollEnabled = true,
@@ -539,13 +528,8 @@ fun MarksPage(
 
         SubNavPillBar(
             items = subItems,
-            selectedIndex = subMode,
-            onSelect = { target ->
-                if (target != subMode) {
-                    subMode = target
-                    scope.launch { pagerState.springAnimateToPage(target) }
-                }
-            },
+            selectedIndex = subPagerCtrl.selectedPage,
+            onSelect = { target -> subPagerCtrl.animateToPage(target) },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = bottomPadding.calculateBottomPadding() + 10.dp)

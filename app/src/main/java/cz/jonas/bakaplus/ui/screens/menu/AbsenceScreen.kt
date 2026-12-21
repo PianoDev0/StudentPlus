@@ -57,7 +57,7 @@ import cz.jonas.bakaplus.ui.components.LocalWindowLayout
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.SubjectIconBadge
-import cz.jonas.bakaplus.ui.navigation.EnforcePagerSnap
+import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
 import cz.jonas.bakaplus.ui.viewmodel.AppViewModel
@@ -120,9 +120,8 @@ fun AbsenceScreen(
 ) {
     val sem = LocalStudentColors.current
     val absence = uiState.absence
-    var tab by remember { mutableIntStateOf(0) } // 0 = Záznamy, 1 = Předměty
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
-    val scope = rememberCoroutineScope()
+    val subPagerCtrl = rememberSyncedPagerController(pagerState)
     var selectedTileKey by remember { mutableStateOf<String?>(null) }
 
     val subItems = remember {
@@ -130,12 +129,6 @@ fun AbsenceScreen(
             SubNavItem("records", "Záznamy", Icons.Rounded.Schedule),
             SubNavItem("subjects", "Předměty", Icons.Rounded.GridView)
         )
-    }
-
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.currentPage }
-            .distinctUntilChanged()
-            .collect { tab = it }
     }
 
     LaunchedEffect(Unit) {
@@ -174,7 +167,6 @@ fun AbsenceScreen(
 
     val windowLayout = LocalWindowLayout.current
     Box(modifier = Modifier.fillMaxSize()) {
-        EnforcePagerSnap(pagerState = pagerState)
         HorizontalPager(
             state = pagerState,
             userScrollEnabled = true,
@@ -549,13 +541,8 @@ fun AbsenceScreen(
 
         SubNavPillBar(
             items = subItems,
-            selectedIndex = tab,
-            onSelect = { target ->
-                if (target != tab) {
-                    tab = target
-                    scope.launch { pagerState.springAnimateToPage(target) }
-                }
-            },
+            selectedIndex = subPagerCtrl.selectedPage,
+            onSelect = { target -> subPagerCtrl.animateToPage(target) },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = bottomPadding.calculateBottomPadding() + 10.dp)
