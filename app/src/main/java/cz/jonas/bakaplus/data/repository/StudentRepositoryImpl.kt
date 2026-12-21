@@ -1,0 +1,563 @@
+package cz.jonas.bakaplus.data.repository
+
+import android.content.Context
+import cz.jonas.bakaplus.data.cache.FileRegistryCache
+import cz.jonas.bakaplus.data.model.CentralProfileResponse
+import cz.jonas.bakaplus.data.model.DashboardDataResponse
+import cz.jonas.bakaplus.data.model.HistoryLessonEntry
+import cz.jonas.bakaplus.data.model.HistorySubjectGroup
+import cz.jonas.bakaplus.data.model.KomensMessage
+import cz.jonas.bakaplus.data.model.LatestReleaseInfo
+import cz.jonas.bakaplus.data.model.LinkAccountResponse
+import cz.jonas.bakaplus.data.model.SchoolInfo
+import cz.jonas.bakaplus.data.model.SessionPayload
+import cz.jonas.bakaplus.data.model.StravaCanteen
+import cz.jonas.bakaplus.data.model.StravaDayGroup
+import cz.jonas.bakaplus.data.model.StravaMealItem
+import cz.jonas.bakaplus.data.model.StravaParsedData
+import cz.jonas.bakaplus.data.model.StravaSummary
+import cz.jonas.bakaplus.data.model.TimetableDay
+import cz.jonas.bakaplus.data.network.BffApiClient
+import cz.jonas.bakaplus.widget.TimetableWidgetProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+
+class StudentRepositoryImpl(
+    private val context: Context,
+    private val api: BffApiClient,
+    private val cache: FileRegistryCache
+) : StudentRepository {
+
+    private val json: Json get() = api.json
+
+    override suspend fun getSchools(): Result<List<SchoolInfo>> = runCatching {
+        val raw = runCatching { cache.read("schools") }.getOrNull()
+        if (!raw.isNullOrBlank()) {
+            return@runCatching withContext(Dispatchers.Default) {
+                json.decodeFromString(ListSerializer(SchoolInfo.serializer()), raw)
+            }
+        }
+        val remoteRaw = api.getString("/api/schools")
+        withContext(Dispatchers.IO) {
+            runCatching { cache.write("schools", remoteRaw) }
+        }
+        withContext(Dispatchers.Default) {
+            json.decodeFromString(ListSerializer(SchoolInfo.serializer()), remoteRaw)
+        }
+    }
+
+    override suspend fun loginCentral(identifier: String, password: String): Result<SessionPayload> = runCatching {
+        val body = JSONObject()
+            .put("identifier", identifier.trim())
+            .put("password", password)
+            .toString()
+        api.postJson("/api/auth/login", body, SessionPayload.serializer())
+    }
+
+    override suspend fun registerCentral(
+        email: String,
+        username: String,
+        password: String,
+        displayName: String
+    ): Result<SessionPayload> = runCatching {
+        val body = JSONObject()
+            .put("email", email.trim())
+            .put("username", username.trim())
+            .put("password", password)
+            .put("displayName", displayName.trim())
+            .toString()
+        api.postJson("/api/auth/register", body, SessionPayload.serializer())
+    }
+
+    override suspend fun loginOneTime(
+        baseUrl: String,
+        username: String,
+        password: String,
+        provider: String,
+        selectedSubdomain: String?,
+        selectedUserId: String?
+    ): Result<SessionPayload> = runCatching {
+        val body = JSONObject()
+            .put("baseUrl", baseUrl.trim())
+            .put("username", username.trim())
+            .put("password", password)
+            .put("provider", provider)
+            .apply {
+                if (!selectedSubdomain.isNullOrBlank()) put("selectedSubdomain", selectedSubdomain)
+                if (!selectedUserId.isNullOrBlank()) put("selectedUserId", selectedUserId)
+            }
+            .toString()
+        api.postJson("/api/auth/onetime", body, SessionPayload.serializer())
+    }
+
+    override suspend fun getSessionMe(token: String): Result<SessionPayload> = runCatching {
+        api.get("/api/auth/me", SessionPayload.serializer(), token = token)
+    }
+
+    override suspend fun getCachedSession(): SessionPayload? = withContext(Dispatchers.IO) {
+        runCatching {
+            val raw = cache.read("session_me") ?: return@runCatching null
+            json.decodeFromString(SessionPayload.serializer(), raw)
+        }.getOrNull()
+    }
+
+    override suspend fun cacheSession(payload: SessionPayload) = withContext(Dispatchers.IO) {
+        runCatching {
+            cache.write("session_me", json.encodeToString(SessionPayload.serializer(), payload))
+        }
+        Unit
+    }
+
+    override suspend fun linkSchoolAccount(
+        token: String,
+        baseUrl: String,
+        username: String,
+        password: String,
+        provider: String,
+        selectedSubdomain: String?,
+        selectedUserId: String?
+    ): Result<LinkAccountResponse> = runCatching {
+        val body = JSONObject()
+            .put("baseUrl", baseUrl.trim())
+            .put("username", username.trim())
+            .put("password", password)
+            .put("provider", provider)
+            .apply {
+                if (!selectedSubdomain.isNullOrBlank()) put("selectedSubdomain", selectedSubdomain)
+                if (!selectedUserId.isNullOrBlank()) put("selectedUserId", selectedUserId)
+            }
+            .toString()
+        api.postJson("/api/links/school", body, LinkAccountResponse.serializer(), token = token)
+    }
+
+    override suspend fun setPrimaryAccount(token: String, accountId: String): Result<SessionPayload> = runCatching {
+        val encoded = URLEncoder.encode(accountId, "UTF-8")
+        val raw = api.putJson("/api/links/bakalari/$encoded/primary", "{}", token = token)
+        withContext(Dispatchers.Default) { json.decodeFromString(SessionPayload.serializer(), raw) }
+    }
+
+    override suspend fun removeSchoolAccount(token: String, accountId: String): Result<SessionPayload> = runCatching {
+        val encoded = URLEncoder.encode(accountId, "UTF-8")
+        val raw = api.delete("/api/links/bakalari/$encoded", token = token)
+        withContext(Dispatchers.Default) { json.decodeFromString(SessionPayload.serializer(), raw) }
+    }
+
+    override suspend fun logout(token: String, fcmToken: String?): Result<Unit> = runCatching {
+        val body = JSONObject()
+            .apply { if (!fcmToken.isNullOrBlank()) put("fcmToken", fcmToken) }
+            .toString()
+        api.postJson("/api/auth/logout", body, SessionPayload.serializer(), token = token)
+        Unit
+    }
+
+    override suspend fun updateCentralProfile(
+        token: String,
+        displayName: String,
+        username: String,
+        email: String,
+        currentPassword: String?
+    ): Result<CentralProfileResponse> = runCatching {
+        val body = JSONObject()
+            .put("displayName", displayName)
+            .put("username", username)
+            .put("email", email)
+            .apply { if (!currentPassword.isNullOrBlank()) put("currentPassword", currentPassword) }
+            .toString()
+        val raw = api.patchJson("/api/auth/profile", body, token = token)
+        withContext(Dispatchers.Default) { json.decodeFromString(CentralProfileResponse.serializer(), raw) }
+    }
+
+    override suspend fun verifyEmailCode(token: String, code: String): Result<CentralProfileResponse> = runCatching {
+        val body = JSONObject().put("code", code.trim()).toString()
+        api.postJson("/api/auth/verify-email", body, CentralProfileResponse.serializer(), token = token)
+    }
+
+    override suspend fun resendVerificationEmail(token: String): Result<String?> = runCatching {
+        val raw = api.postJson("/api/auth/resend-verification", "{}", kotlinx.serialization.json.JsonObject.serializer(), token = token)
+        raw["devCode"]?.toString()?.trim('"')?.takeIf { it.isNotBlank() }
+    }
+
+    override suspend fun deleteCentralAccount(token: String, password: String): Result<Unit> = runCatching {
+        val body = JSONObject().put("password", password).toString()
+        api.delete("/api/auth/account", token = token, payloadJson = body)
+        Unit
+    }
+
+    override suspend fun saveCentralSettings(token: String, settingsJson: String): Result<Unit> = runCatching {
+        val body = JSONObject().put("settings", JSONObject(settingsJson)).toString()
+        api.postJson("/api/auth/settings", body, kotlinx.serialization.json.JsonObject.serializer(), token = token)
+        Unit
+    }
+
+    override suspend fun setAccountSyncSettings(
+        token: String,
+        accountId: String,
+        syncEnabled: Boolean,
+        settingsJson: String?
+    ): Result<Unit> = runCatching {
+        val body = JSONObject()
+            .put("syncSettingsEnabled", syncEnabled)
+            .apply { if (syncEnabled && settingsJson != null) put("settings", JSONObject(settingsJson)) }
+            .toString()
+        api.postJson("/api/account/settings", body, kotlinx.serialization.json.JsonObject.serializer(), token = token, accountId = accountId)
+        Unit
+    }
+
+    override suspend fun getCachedDashboard(accountId: String): DashboardDataResponse? = withContext(Dispatchers.IO) {
+        if (accountId.isBlank()) return@withContext null
+        runCatching {
+            val raw = cache.read("dash_$accountId") ?: return@runCatching null
+            json.decodeFromString(DashboardDataResponse.serializer(), raw)
+        }.getOrNull()
+    }
+
+    override suspend fun fetchDashboard(token: String, accountId: String): Result<DashboardDataResponse> = runCatching {
+        val raw = api.getString("/api/dashboard-data", token = token, accountId = accountId)
+        val parsed = withContext(Dispatchers.Default) {
+            json.decodeFromString(DashboardDataResponse.serializer(), raw)
+        }
+        withContext(Dispatchers.IO) {
+            runCatching { cache.write("dash_$accountId", raw) }
+        }
+        parsed
+    }
+
+    override suspend fun getCachedTimetable(accountId: String, cacheKey: String): List<TimetableDay>? =
+        withContext(Dispatchers.IO) {
+            if (accountId.isBlank()) return@withContext null
+            runCatching {
+                val raw = cache.read("tt_${accountId}_$cacheKey") ?: return@runCatching null
+                json.decodeFromString(ListSerializer(TimetableDay.serializer()), raw)
+            }.getOrNull()
+        }
+
+    override suspend fun fetchTimetable(
+        token: String,
+        accountId: String,
+        type: String,
+        date: String?
+    ): Result<List<TimetableDay>> = runCatching {
+        val path = buildString {
+            append("/api/timetable?type=").append(type)
+            if (!date.isNullOrBlank() && type == "actual") {
+                append("&date=").append(URLEncoder.encode(date, "UTF-8"))
+            }
+        }
+        val raw = api.getString(path, token = token, accountId = accountId)
+        val parsed = withContext(Dispatchers.Default) {
+            json.decodeFromString(ListSerializer(TimetableDay.serializer()), raw)
+        }
+        val cacheKey = if (type == "permanent") "permanent" else (date ?: "actual")
+        withContext(Dispatchers.IO) {
+            runCatching { cache.write("tt_${accountId}_$cacheKey", raw) }
+        }
+        parsed
+    }
+
+    override suspend fun setHomeworkDone(
+        token: String,
+        accountId: String,
+        homeworkId: String,
+        done: Boolean
+    ): Result<Unit> = runCatching {
+        val encoded = URLEncoder.encode(homeworkId, "UTF-8")
+        val body = JSONObject().put("state", done).toString()
+        api.putJson("/api/homeworks/$encoded/done", body, token = token, accountId = accountId)
+        Unit
+    }
+
+    override suspend fun markMessageRead(token: String, accountId: String, messageId: String): Result<Unit> = runCatching {
+        val encoded = URLEncoder.encode(messageId, "UTF-8")
+        api.putJson("/api/messages/$encoded/read", "{}", token = token, accountId = accountId)
+        Unit
+    }
+
+    override suspend fun confirmMessage(token: String, accountId: String, messageId: String): Result<Unit> = runCatching {
+        val encoded = URLEncoder.encode(messageId, "UTF-8")
+        api.putJson("/api/messages/$encoded/confirm", "{}", token = token, accountId = accountId)
+        Unit
+    }
+
+    override suspend fun fetchNoticeboard(token: String, accountId: String): Result<List<KomensMessage>> = runCatching {
+        api.get("/api/komens/noticeboard", ListSerializer(KomensMessage.serializer()), token = token, accountId = accountId)
+    }
+
+    override suspend fun fetchStravaCanteens(): Result<List<StravaCanteen>> = runCatching {
+        val raw = runCatching { cache.read("strava_canteens") }.getOrNull()
+        if (!raw.isNullOrBlank()) {
+            return@runCatching withContext(Dispatchers.Default) {
+                json.decodeFromString(ListSerializer(StravaCanteen.serializer()), raw)
+            }
+        }
+        val remoteRaw = api.getString("/api/strava/canteens")
+        withContext(Dispatchers.IO) { runCatching { cache.write("strava_canteens", remoteRaw) } }
+        withContext(Dispatchers.Default) {
+            json.decodeFromString(ListSerializer(StravaCanteen.serializer()), remoteRaw)
+        }
+    }
+
+    override suspend fun getStravaStatus(token: String): Result<StravaSummary> = runCatching {
+        api.get("/api/strava/status", StravaSummary.serializer(), token = token)
+    }
+
+    override suspend fun saveStravaCredentials(
+        token: String,
+        cislo: String,
+        jmeno: String,
+        heslo: String
+    ): Result<StravaSummary> = runCatching {
+        val body = JSONObject()
+            .put("stravaCislo", cislo.trim())
+            .put("stravaJmeno", jmeno.trim())
+            .put("stravaHeslo", heslo)
+            .toString()
+        api.postJson("/api/strava/credentials", body, StravaSummary.serializer(), token = token).copy(isLinked = true)
+    }
+
+    override suspend fun unlinkStrava(token: String): Result<Unit> = runCatching {
+        api.delete("/api/strava/unlink", token = token)
+        Unit
+    }
+
+    override suspend fun fetchStravaMenu(
+        token: String,
+        accountId: String,
+        preferEdupage: Boolean
+    ): Result<StravaParsedData> = runCatching {
+        if (preferEdupage) {
+            val rawEdu = api.getString("/api/strava/edupage/menu", token = token, accountId = accountId)
+            return@runCatching withContext(Dispatchers.Default) { parseStravaOrEdupageJson(rawEdu, isEdupage = true) }
+        }
+        val raw = api.getString("/api/strava/menu", token = token)
+        withContext(Dispatchers.Default) { parseStravaOrEdupageJson(raw, isEdupage = false) }
+    }
+
+    override suspend fun stageStravaMeal(token: String, veta: String, pocet: Int): Result<Unit> = runCatching {
+        val body = JSONObject().put("veta", veta).put("pocet", pocet).toString()
+        api.postJson("/api/strava/stage", body, SessionPayload.serializer(), token = token)
+        Unit
+    }
+
+    override suspend fun saveStravaOrders(token: String, changes: List<Pair<String, Int>>): Result<Unit> = runCatching {
+        val arr = JSONArray()
+        changes.forEach { (veta, pocet) ->
+            arr.put(JSONObject().put("veta", veta).put("pocet", pocet))
+        }
+        val body = JSONObject()
+            .put("changes", arr)
+            .put("alreadyStaged", true)
+            .toString()
+        api.postJson("/api/strava/save-all", body, SessionPayload.serializer(), token = token)
+        Unit
+    }
+
+    override suspend fun fetchHistory(token: String, accountId: String): Result<List<HistorySubjectGroup>> = runCatching {
+        val raw = api.getString("/api/themes", token = token, accountId = accountId)
+        withContext(Dispatchers.Default) {
+            val groups = mutableListOf<HistorySubjectGroup>()
+            raw.lineSequence().forEach { line ->
+                val trimmed = line.trim()
+                if (trimmed.isNotEmpty()) {
+                    runCatching {
+                        val obj = JSONObject(trimmed)
+                        val subject = obj.optString("subject", "").trim()
+                        val arr = obj.optJSONArray("history") ?: JSONArray()
+                        val entries = buildList {
+                            for (i in 0 until arr.length()) {
+                                val h = arr.optJSONObject(i) ?: continue
+                                add(
+                                    HistoryLessonEntry(
+                                        date = h.optString("date", ""),
+                                        theme = h.optString("theme", "")
+                                    )
+                                )
+                            }
+                        }
+                        if (subject.isNotEmpty()) groups.add(HistorySubjectGroup(subject, entries))
+                    }
+                }
+            }
+            groups
+        }
+    }
+
+    override suspend fun submitAbsenceExcuse(
+        token: String,
+        accountId: String,
+        dateFrom: String,
+        dateTo: String,
+        text: String
+    ): Result<Unit> = runCatching {
+        val body = JSONObject()
+            .put("DateFrom", dateFrom)
+            .put("DateTo", dateTo)
+            .put("Text", text.trim())
+            .toString()
+        api.postJson("/api/absence/excuse", body, SessionPayload.serializer(), token = token, accountId = accountId)
+        Unit
+    }
+
+    private fun parseStravaOrEdupageJson(raw: String, isEdupage: Boolean): StravaParsedData {
+        val root = JSONObject(raw)
+        val available = if (isEdupage) root.optBoolean("available", false) else true
+        val userObj = root.optJSONObject("user")
+        val kontoStr = userObj?.optString("konto", "0")?.replace(",", ".") ?: "0"
+        val credit = kontoStr.toDoubleOrNull() ?: 0.0
+        val menuObj = root.optJSONObject("menu") ?: return StravaParsedData(
+            source = if (isEdupage) "edupage" else "strava",
+            linked = !isEdupage,
+            available = available,
+            credit = credit,
+            days = emptyList()
+        )
+        val days = mutableListOf<StravaDayGroup>()
+        val keys = menuObj.keys().asSequence().filter { it.startsWith("table") }.sortedBy {
+            it.removePrefix("table").toIntOrNull() ?: 999
+        }.toList()
+
+        for (key in keys) {
+            val arr = menuObj.optJSONArray(key) ?: continue
+            if (arr.length() == 0) continue
+            val meals = mutableListOf<StravaMealItem>()
+            var dayDatum = ""
+            for (i in 0 until arr.length()) {
+                val m = arr.optJSONObject(i) ?: continue
+                val datum = m.optString("datum", "")
+                if (dayDatum.isEmpty()) dayDatum = datum
+                val omezeni = m.optJSONObject("omezeniObj")
+                val nelzeObj = omezeni?.optString("obj", "0") ?: "0"
+                val nelzeZm = omezeni?.optString("zm", "0") ?: "0"
+                val allergens = extractStravaAllergens(m)
+                val price = m.optString("cena", "0").replace(",", ".").toDoubleOrNull() ?: 0.0
+                meals.add(
+                    StravaMealItem(
+                        veta = m.optString("veta", "${datum}_$i"),
+                        datum = datum,
+                        kind = m.optString("druh_popis", "Oběd"),
+                        name = m.optString("nazev", ""),
+                        description = m.optString("delsiPopis", ""),
+                        allergens = allergens,
+                        price = price,
+                        orderedCount = m.optInt("pocet", 0),
+                        canOrder = nelzeObj == "0",
+                        canChange = nelzeZm == "0",
+                        isEdupage = isEdupage
+                    )
+                )
+            }
+            if (meals.isNotEmpty()) {
+                val title = formatStravaDayTitle(dayDatum)
+                days.add(StravaDayGroup(dayDatum, title, meals))
+            }
+        }
+        return StravaParsedData(
+            source = if (isEdupage) "edupage" else "strava",
+            linked = true,
+            available = available,
+            credit = credit,
+            days = days
+        )
+    }
+
+    private fun extractStravaAllergens(m: JSONObject): String {
+        val arr = m.optJSONArray("alergeny")
+        if (arr != null && arr.length() > 0) {
+            val codes = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val item = arr.opt(i)
+                when (item) {
+                    is JSONArray -> item.optString(0).trim().takeIf { it.isNotEmpty() }?.let { codes.add(it.trimStart('0').ifEmpty { it }) }
+                    is String -> item.trim().takeIf { it.isNotEmpty() }?.let { codes.add(it) }
+                }
+            }
+            if (codes.isNotEmpty()) return "A: ${codes.joinToString(", ")}"
+        }
+        val text = m.optString("alergeny_text", "").trim()
+        return if (text.isNotEmpty()) text.replace("|", ", ") else ""
+    }
+
+    private fun formatStravaDayTitle(raw: String): String {
+        return runCatching {
+            val clean = raw.take(10)
+            val d = java.time.LocalDate.parse(clean)
+            val dayNames = mapOf(
+                java.time.DayOfWeek.MONDAY to "Pondělí",
+                java.time.DayOfWeek.TUESDAY to "Úterý",
+                java.time.DayOfWeek.WEDNESDAY to "Středa",
+                java.time.DayOfWeek.THURSDAY to "Čtvrtek",
+                java.time.DayOfWeek.FRIDAY to "Pátek",
+                java.time.DayOfWeek.SATURDAY to "Sobota",
+                java.time.DayOfWeek.SUNDAY to "Neděle"
+            )
+            "${dayNames[d.dayOfWeek] ?: ""} ${d.dayOfMonth}. ${d.monthValue}."
+        }.getOrDefault(raw.take(10))
+    }
+
+    override suspend fun registerPushDevice(token: String, accountId: String, fcmToken: String, deviceId: String) {
+        if (token.isBlank() || fcmToken.isBlank()) return
+        runCatching {
+            val body = JSONObject()
+                .put("fcmToken", fcmToken)
+                .put("deviceId", deviceId)
+                .apply { if (accountId.isNotBlank()) put("accountId", accountId) }
+                .toString()
+            api.postJson("/api/register-device", body, SessionPayload.serializer(), token = token, accountId = accountId)
+        }
+    }
+
+    override suspend fun checkLatestRelease(): Result<LatestReleaseInfo> = runCatching {
+        api.get("/api/app/latest-version", LatestReleaseInfo.serializer())
+    }
+
+    override fun syncTimetableWidget(days: List<TimetableDay>) {
+        if (days.isEmpty()) return
+        val daysArray = JSONArray()
+        for (day in days) {
+            val hoursArray = JSONArray()
+            for (h in day.hours) {
+                val changeType = h.change?.type?.lowercase().orEmpty()
+                val isCanceled = changeType == "canceled" || h.change?.typeName?.contains("Odpad", ignoreCase = true) == true
+                val isChanged = h.change != null && !isCanceled
+                hoursArray.put(
+                    JSONObject().apply {
+                        put("hour", h.caption.ifBlank { h.hour.toString() })
+                        put("beginTime", h.beginTime)
+                        put("endTime", h.endTime)
+                        put("subject", h.subject)
+                        put("subjectName", h.subjectName)
+                        put("room", h.room)
+                        put("teacher", h.teacherName.ifBlank { h.teacher })
+                        put("isCanceled", isCanceled)
+                        put("isChanged", isChanged)
+                        put("changeDesc", h.change?.description ?: h.change?.typeName ?: "")
+                        put("isRecorded", h.recorded)
+                        put("theme", h.theme)
+                        put("isEmpty", h.isEmpty)
+                    }
+                )
+            }
+            val dayNum = day.date?.split("-")?.getOrNull(2)?.toIntOrNull()?.toString() ?: ""
+            daysArray.put(
+                JSONObject().apply {
+                    put("date", day.date ?: "")
+                    put("dayName", day.dayName)
+                    put("dayNumber", dayNum)
+                    put("isHoliday", day.isHoliday)
+                    put("description", day.description)
+                    put("hours", hoursArray)
+                }
+            )
+        }
+        val widgetJson = JSONObject().put("days", daysArray).toString()
+        TimetableWidgetProvider.syncTimetableData(context, widgetJson)
+    }
+
+    override fun clearAllCache() {
+        cache.clearAll()
+    }
+}

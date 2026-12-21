@@ -1,0 +1,93 @@
+package cz.jonas.bakaplus.notifications
+
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import androidx.core.app.NotificationCompat
+import com.google.firebase.messaging.FirebaseMessagingService
+import com.google.firebase.messaging.RemoteMessage
+import cz.jonas.bakaplus.R
+import cz.jonas.bakaplus.ui.MainActivity
+import cz.jonas.bakaplus.widget.TimetableWidgetProvider
+import java.util.Calendar
+
+class StudentFirebaseMessagingService : FirebaseMessagingService() {
+
+    override fun onMessageReceived(remoteMessage: RemoteMessage) {
+        NotificationChannels.ensureCreated(this)
+
+        val prefs = getSharedPreferences("BakaPlusPrefs", Context.MODE_PRIVATE)
+        val type = remoteMessage.data["type"]
+        val accountId = remoteMessage.data["accountId"]
+        val userId = remoteMessage.data["userId"]
+
+        val cfg = NotificationPrefs.getForAccount(prefs, accountId, userId)
+        if (!cfg.enabled) return
+        if (type == "grade" && !cfg.notifMarks) return
+        if (type == "homework" && !cfg.notifTasks) return
+        if (type == "message" && !cfg.notifMessages) return
+
+        if (cfg.notifQuietHours) {
+            val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+            if (currentHour >= 22 || currentHour < 6) return
+        }
+
+        if (type == "grade") {
+            val weight = remoteMessage.data["weight"]?.toFloatOrNull() ?: 1f
+            if (weight < cfg.notifWeightThreshold) return
+        }
+
+        val title = (remoteMessage.data["title"] ?: remoteMessage.notification?.title)?.trim().orEmpty()
+        val body = (remoteMessage.data["body"] ?: remoteMessage.notification?.body ?: "").trim()
+        if (title.isEmpty() && body.isEmpty()) return
+
+        if (type == "timetable") {
+            runCatching { TimetableWidgetProvider.updateAllWidgets(this) }
+        }
+
+        val dataChannelId = remoteMessage.data["channelId"]?.trim().orEmpty()
+        val channelId = dataChannelId.ifEmpty {
+            when (type) {
+                "homework" -> NotificationChannels.HOMEWORKS
+                "timetable" -> NotificationChannels.TIMETABLE
+                "message" -> NotificationChannels.MESSAGES
+                else -> NotificationChannels.GRADES
+            }
+        }
+
+        val intent = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            remoteMessage.data["targetTab"]?.let { putExtra("targetTab", it) }
+            remoteMessage.data["targetSubject"]?.let { putExtra("targetSubject", it) }
+            if (accountId != null) putExtra("accountId", accountId)
+        }
+
+        val id = System.currentTimeMillis().toInt()
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            id,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val notification = NotificationCompat.Builder(this, channelId)
+            .setSmallIcon(R.drawable.ic_stat_name)
+            .setContentTitle(title.ifEmpty { "Student+" })
+            .setContentText(body)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .build()
+
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(id, notification)
+    }
+
+    override fun onNewToken(token: String) {
+        getSharedPreferences("BakaPlusPrefs", Context.MODE_PRIVATE)
+            .edit()
+            .putString("fcmToken", token)
+            .apply()
+    }
+}

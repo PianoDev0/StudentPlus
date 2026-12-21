@@ -1,0 +1,1254 @@
+package cz.jonas.bakaplus.ui.screens.marks
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.utils.springAnimateToPage
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import cz.jonas.bakaplus.data.model.CertificateTerm
+import cz.jonas.bakaplus.ui.components.CardListSkeleton
+import cz.jonas.bakaplus.ui.components.FastCard
+import cz.jonas.bakaplus.ui.components.SubNavItem
+import cz.jonas.bakaplus.ui.components.SubNavPillBar
+import cz.jonas.bakaplus.ui.navigation.rememberStagedBeyondPageCount
+import cz.jonas.bakaplus.ui.theme.LocalStudentColors
+import cz.jonas.bakaplus.ui.theme.StudentSemanticColors
+import cz.jonas.bakaplus.ui.viewmodel.AppUiState
+import cz.jonas.bakaplus.ui.viewmodel.UiMarkEntry
+import cz.jonas.bakaplus.ui.viewmodel.UiMarkSubject
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.Surface
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.overScrollVertical
+import java.time.LocalDate
+import java.util.Locale
+
+internal fun formatWeight(w: Double): String {
+    val safe = if (w > 0.0) w else 1.0
+    return if (safe % 1.0 == 0.0) safe.toInt().toString()
+    else String.format(Locale.US, "%.1f", safe).trimEnd('0').trimEnd('.')
+}
+
+internal fun markGradeColor(
+    grade: String,
+    isPoints: Boolean,
+    sem: StudentSemanticColors,
+    colored: Boolean = true,
+    neutral: Color = Color.Gray
+): Color {
+    if (!colored) return neutral
+    if (isPoints) return sem.accentBlue
+    val first = grade.trim().firstOrNull() ?: return sem.accentBlue
+    return when (first) {
+        '1' -> sem.positive
+        '2' -> sem.accentBlue
+        '3' -> sem.warning
+        '4', '5' -> sem.danger
+        else -> sem.accentBlue
+    }
+}
+
+private fun formatMarkDate(raw: String?): String {
+    if (raw.isNullOrBlank()) return "Dnes"
+    return runCatching {
+        val d = LocalDate.parse(raw.take(10))
+        "${d.dayOfMonth}. ${d.monthValue}. ${d.year}"
+    }.getOrDefault(raw.take(10))
+}
+
+internal fun isCertificateHonors(cert: CertificateTerm): Boolean {
+    val ach = cert.achievement?.lowercase().orEmpty()
+    if (ach.contains("vyznam")) return true
+    val avg = cert.average
+    return avg != null && avg <= 1.5
+}
+
+private fun gradeRank(raw: String): Int {
+    val clean = raw.lowercase().trim().removeSuffix(".")
+    val words = listOf(
+        "první", "druhý", "třetí", "čtvrtý", "pátý",
+        "šestý", "sedmý", "osmý", "devátý", "desátý",
+        "jedenáctý", "dvanáctý", "třináctý"
+    )
+    val roman = listOf("i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii", "xiii")
+    val wi = words.indexOf(clean)
+    if (wi != -1) return wi + 1
+    val ri = roman.indexOf(clean)
+    if (ri != -1) return ri + 1
+    return clean.replace(Regex("\\D"), "").toIntOrNull() ?: 0
+}
+
+@Composable
+fun MarksPage(
+    uiState: AppUiState,
+    bottomPadding: PaddingValues,
+    onToggleExcludeMark: (subjectName: String, index: Int) -> Unit,
+    onAddSimulatedMark: (subjectName: String, grade: Double, weight: Double) -> Unit,
+    onRemoveSimulatedMark: (subjectName: String, simIndex: Int) -> Unit,
+    onResetSimulation: (subjectName: String) -> Unit
+) {
+    val sem = LocalStudentColors.current
+    val initialSubTab = remember(uiState.defaultMarksView) {
+        if (uiState.defaultMarksView == "recent") 1 else 0
+    }
+    var subMode by remember(initialSubTab) { mutableIntStateOf(initialSubTab) } // 0 = Předměty, 1 = Nové, 2 = Výpis
+    val pagerState = rememberPagerState(initialPage = initialSubTab, pageCount = { 3 })
+    val beyondCount = rememberStagedBeyondPageCount(2)
+    val scope = rememberCoroutineScope()
+    var expandedSubject by remember { mutableStateOf<String?>(null) }
+    var selectedMark by remember { mutableStateOf<Pair<String, UiMarkEntry>?>(null) }
+    var selectedCertificate by remember { mutableStateOf<CertificateTerm?>(null) }
+
+    val subItems = remember {
+        listOf(
+            SubNavItem("subjects", "Předměty", Icons.Rounded.GridView),
+            SubNavItem("recent", "Nové", Icons.Rounded.Schedule),
+            SubNavItem("certs", "Výpis", Icons.Rounded.Description)
+        )
+    }
+
+    val recentMarks = remember(uiState.subjects) {
+        uiState.subjects.flatMap { sub ->
+            sub.entries.filter { !it.isSimulated }.map { sub.subjectName to it }
+        }.sortedByDescending { it.second.raw.date ?: "" }.take(40)
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        HorizontalPager(
+            state = pagerState,
+            userScrollEnabled = false,
+            beyondViewportPageCount = beyondCount,
+            key = { it },
+            modifier = Modifier.fillMaxSize()
+        ) { mode ->
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .overScrollVertical(),
+                overscrollEffect = null,
+                contentPadding = PaddingValues(
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = 8.dp,
+                    bottom = bottomPadding.calculateBottomPadding() + 86.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                when (mode) {
+                    0 -> {
+                        if (uiState.subjects.isEmpty()) {
+                            item(key = "marks_sub_empty", contentType = "marks_empty") {
+                                if (uiState.isLoading) {
+                                    CardListSkeleton(count = 5, cardHeight = 96.dp, bottomPadding = PaddingValues())
+                                } else {
+                                    EmptyMarksCard(false)
+                                }
+                            }
+                        } else {
+                            items(uiState.subjects, key = { it.subjectName }, contentType = { "subject_card" }) { subject ->
+                                SubjectMarksCard(
+                                    subject = subject,
+                                    expanded = expandedSubject == subject.subjectName,
+                                    privacyBlur = uiState.privacyBlur,
+                                    colorMarks = uiState.colorMarks,
+                                    defaultSimWeight = uiState.defaultSimWeight,
+                                    onToggleExpand = {
+                                        expandedSubject = if (expandedSubject == subject.subjectName) null else subject.subjectName
+                                    },
+                                    onToggleExclude = { idx -> onToggleExcludeMark(subject.subjectName, idx) },
+                                    onOpenMarkDetail = { entry -> selectedMark = subject.subjectName to entry },
+                                    onAddSimulated = { grade, weight -> onAddSimulatedMark(subject.subjectName, grade, weight) },
+                                    onRemoveSimulated = { simIdx -> onRemoveSimulatedMark(subject.subjectName, simIdx) },
+                                    onReset = { onResetSimulation(subject.subjectName) }
+                                )
+                            }
+                        }
+                    }
+                    1 -> {
+                        if (recentMarks.isEmpty()) {
+                            item(key = "marks_rec_empty", contentType = "marks_empty") {
+                                if (uiState.isLoading) {
+                                    CardListSkeleton(count = 5, cardHeight = 76.dp, bottomPadding = PaddingValues())
+                                } else {
+                                    EmptyMarksCard(false, "Žádné nové známky")
+                                }
+                            }
+                        } else {
+                            items(
+                                count = recentMarks.size,
+                                key = { idx ->
+                                    val (sub, entry) = recentMarks[idx]
+                                    "${idx}_${sub}_${entry.raw.date}_${entry.displayGrade}_${entry.raw.caption}"
+                                },
+                                contentType = { "recent_mark" }
+                            ) { idx ->
+                                val (subName, entry) = recentMarks[idx]
+                                val gColor = markGradeColor(
+                                    entry.displayGrade,
+                                    entry.raw.isPoints,
+                                    sem,
+                                    colored = uiState.colorMarks,
+                                    neutral = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                )
+                                FastCard(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = { selectedMark = subName to entry }
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .background(gColor.copy(alpha = 0.14f), RoundedCornerShape(10.dp)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = if (uiState.privacyBlur) "•"
+                                                else if (entry.raw.isPoints) "${entry.displayGrade}%"
+                                                else entry.displayGrade,
+                                                fontSize = if (entry.raw.isPoints) 13.sp else 18.sp,
+                                                fontWeight = FontWeight.Black,
+                                                color = gColor
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(subName, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                            Text(
+                                                text = entry.raw.caption.ifBlank { entry.raw.theme.ifBlank { entry.raw.desc.ifBlank { "Hodnocení" } } },
+                                                fontSize = 12.5.sp,
+                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = buildString {
+                                                    append(formatMarkDate(entry.raw.date))
+                                                    append(" • ")
+                                                    append(if (entry.raw.isPoints) "Max ${formatWeight(entry.raw.maxPoints)}" else "Váha ${formatWeight(entry.raw.weight)}")
+                                                },
+                                                fontSize = 11.sp,
+                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                            contentDescription = null,
+                                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        if (uiState.certificates.isEmpty()) {
+                            item {
+                                if (uiState.isLoading) {
+                                    CardListSkeleton(count = 3, cardHeight = 110.dp, bottomPadding = PaddingValues())
+                                } else {
+                                    EmptyMarksCard(false, "Zatím žádná vysvědčení")
+                                }
+                            }
+                        } else {
+                            certificatesGroupedItems(
+                                certificates = uiState.certificates,
+                                privacyBlur = uiState.privacyBlur,
+                                onSelect = { selectedCertificate = it }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        SubNavPillBar(
+            items = subItems,
+            selectedIndex = subMode,
+            onSelect = { target ->
+                if (target != subMode) {
+                    subMode = target
+                    scope.launch { pagerState.springAnimateToPage(target) }
+                }
+            },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = bottomPadding.calculateBottomPadding() + 10.dp)
+        )
+    }
+
+    MarkDetailBottomSheet(
+        data = selectedMark,
+        privacyBlur = uiState.privacyBlur,
+        onDismiss = { selectedMark = null }
+    )
+
+    CertificateDetailBottomSheet(
+        cert = selectedCertificate,
+        privacyBlur = uiState.privacyBlur,
+        onDismiss = { selectedCertificate = null }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SubjectMarksCard(
+    subject: UiMarkSubject,
+    expanded: Boolean,
+    privacyBlur: Boolean,
+    colorMarks: Boolean,
+    defaultSimWeight: Int,
+    onToggleExpand: () -> Unit,
+    onToggleExclude: (Int) -> Unit,
+    onOpenMarkDetail: (UiMarkEntry) -> Unit,
+    onAddSimulated: (Double, Double) -> Unit,
+    onRemoveSimulated: (Int) -> Unit,
+    onReset: () -> Unit
+) {
+    val sem = LocalStudentColors.current
+    val realEntries = remember(subject.entries) { subject.entries.filter { !it.isSimulated } }
+    val simEntries = remember(subject.entries) { subject.entries.filter { it.isSimulated } }
+    val hasEdits = subject.entries.any { it.isExcluded || it.isSimulated }
+
+    var excludeMode by remember { mutableStateOf(false) }
+    var simGrade by remember { mutableDoubleStateOf(1.0) }
+    var simWeight by remember(defaultSimWeight) { mutableIntStateOf(defaultSimWeight.coerceIn(1, 100)) }
+
+    val simOptions = remember {
+        listOf(
+            1.0 to "1",
+            1.5 to "1-",
+            2.0 to "2",
+            2.5 to "2-",
+            3.0 to "3",
+            3.5 to "3-",
+            4.0 to "4",
+            4.5 to "4-",
+            5.0 to "5"
+        )
+    }
+
+    FastCard(
+        modifier = Modifier.fillMaxWidth(),
+        onClick = onToggleExpand
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(subject.subjectName, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text(
+                        text = "${realEntries.size} známek",
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .background(
+                            if (hasEdits) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh,
+                            RoundedCornerShape(10.dp)
+                        )
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = if (privacyBlur) "•••" else subject.computedAverage,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (hasEdits) Color.White else MiuixTheme.colorScheme.onSurface
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (!subject.isPointsOnly) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MiuixTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f))
+                                .border(1.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(sem.accentBlue.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Calculate,
+                                            contentDescription = null,
+                                            tint = sem.accentBlue,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                    Text("Předvídač", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (hasEdits) {
+                                        Surface(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable {
+                                                    excludeMode = false
+                                                    onReset()
+                                                },
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = sem.danger.copy(alpha = 0.12f)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Refresh,
+                                                    contentDescription = null,
+                                                    tint = sem.danger,
+                                                    modifier = Modifier.size(11.dp)
+                                                )
+                                                Text("Reset", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = sem.danger)
+                                            }
+                                        }
+                                    }
+                                    Surface(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { excludeMode = !excludeMode },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (excludeMode) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainer
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = if (excludeMode) Icons.Rounded.Check else Icons.Rounded.Close,
+                                                contentDescription = null,
+                                                tint = if (excludeMode) Color.White else MiuixTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                            Text(
+                                                text = if (excludeMode) "Hotovo" else "Vyškrtat",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (excludeMode) Color.White else MiuixTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (excludeMode) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(sem.accentBlue.copy(alpha = 0.12f))
+                                        .border(1.dp, sem.accentBlue.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
+                                        .padding(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Info,
+                                        contentDescription = null,
+                                        tint = sem.accentBlue,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Klepnutím na známky v seznamu je dočasně vyškrtneš z průměru.",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    "Přidat známku",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                )
+                                LazyRow(
+                                    overscrollEffect = null,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    items(simOptions) { (valNum, label) ->
+                                        val selected = simGrade == valNum
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(RoundedCornerShape(9.dp))
+                                                .background(if (selected) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainer)
+                                                .border(
+                                                    1.dp,
+                                                    if (selected) sem.accentBlue else MiuixTheme.colorScheme.outline.copy(alpha = 0.15f),
+                                                    RoundedCornerShape(9.dp)
+                                                )
+                                                .clickable { simGrade = valNum },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (selected) Color.White else MiuixTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .height(38.dp)
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .background(MiuixTheme.colorScheme.surfaceContainer)
+                                            .border(1.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.15f), RoundedCornerShape(9.dp)),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp, 38.dp)
+                                                .clickable(enabled = simWeight > 1) { simWeight = (simWeight - 1).coerceAtLeast(1) },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Remove,
+                                                contentDescription = "Menší váha",
+                                                tint = MiuixTheme.colorScheme.onSurface.copy(alpha = if (simWeight > 1) 1f else 0.3f),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = "Váha $simWeight",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 4.dp)
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp, 38.dp)
+                                                .clickable(enabled = simWeight < 10) { simWeight = (simWeight + 1).coerceAtMost(10) },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Add,
+                                                contentDescription = "Větší váha",
+                                                tint = MiuixTheme.colorScheme.onSurface.copy(alpha = if (simWeight < 10) 1f else 0.3f),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Button(
+                                        onClick = { onAddSimulated(simGrade, simWeight.toDouble()) },
+                                        colors = ButtonDefaults.buttonColorsPrimary(),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(38.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Simulovat", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                    }
+                                }
+                            }
+
+                            if (simEntries.isNotEmpty()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    simEntries.forEachIndexed { simIdx, sim ->
+                                        Surface(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(7.dp))
+                                                .clickable { onRemoveSimulated(simIdx) },
+                                            shape = RoundedCornerShape(7.dp),
+                                            color = sem.accentBlue.copy(alpha = 0.12f)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .border(1.dp, sem.accentBlue.copy(alpha = 0.3f), RoundedCornerShape(7.dp))
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "${sim.displayGrade} (v. ${formatWeight(sim.raw.weight)})",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = sem.accentBlue
+                                                )
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = "Odebrat",
+                                                    tint = sem.accentBlue,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    realEntries.forEachIndexed { idx, entry ->
+                        val gColor = markGradeColor(
+                            entry.displayGrade,
+                            entry.raw.isPoints,
+                            sem,
+                            colored = colorMarks,
+                            neutral = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .alpha(if (entry.isExcluded) 0.45f else 1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MiuixTheme.colorScheme.surfaceContainerHigh)
+                                .clickable {
+                                    if (excludeMode && !subject.isPointsOnly) onToggleExclude(idx)
+                                    else onOpenMarkDetail(entry)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(gColor.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (privacyBlur) "•" else if (entry.raw.isPoints) "${entry.displayGrade}%" else entry.displayGrade,
+                                    fontSize = if (entry.raw.isPoints) 12.sp else 17.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = gColor
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = entry.raw.caption.ifBlank { entry.raw.desc.ifBlank { "Hodnocení" } },
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textDecoration = if (entry.isExcluded) TextDecoration.LineThrough else TextDecoration.None,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (!entry.raw.theme.isNullOrBlank() && entry.raw.theme != entry.raw.caption) {
+                                    Text(
+                                        text = entry.raw.theme,
+                                        fontSize = 11.sp,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = "${formatMarkDate(entry.raw.date)} • ${if (entry.raw.isPoints) "Max ${formatWeight(entry.raw.maxPoints)}" else "Váha ${formatWeight(entry.raw.weight)}"}",
+                                    fontSize = 11.sp,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun androidx.compose.foundation.lazy.LazyListScope.certificatesGroupedItems(
+    certificates: List<CertificateTerm>,
+    privacyBlur: Boolean,
+    onSelect: (CertificateTerm) -> Unit
+) {
+    val grouped = certificates
+        .groupBy { it.grade.trim().removeSuffix(".") }
+        .entries
+        .sortedByDescending { gradeRank(it.key) }
+
+    grouped.forEach { (grade, terms) ->
+        item(key = "cert_hdr_$grade") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = if (grade.isNotBlank()) "$grade. ročník" else "Vysvědčení",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Black
+                )
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(1.dp)
+                        .background(MiuixTheme.colorScheme.outline.copy(alpha = 0.16f))
+                )
+            }
+        }
+
+        val sortedTerms = terms.sortedBy { it.semester.replace(Regex("\\D"), "").toIntOrNull() ?: 9 }
+        items(sortedTerms, key = { "cert_${it.grade}_${it.schoolYear}_${it.semester}" }) { cert ->
+            CertificateTermRowCard(
+                cert = cert,
+                privacyBlur = privacyBlur,
+                onClick = { onSelect(cert) }
+            )
+        }
+    }
+}
+
+@Composable
+internal fun CertificateTermRowCard(
+    cert: CertificateTerm,
+    privacyBlur: Boolean,
+    onClick: () -> Unit
+) {
+    val sem = LocalStudentColors.current
+    val honors = isCertificateHonors(cert)
+    val honorsAmber = Color(0xFFF59E0B)
+    val badgeBg = if (honors) honorsAmber.copy(alpha = 0.16f) else sem.accentBlue.copy(alpha = 0.15f)
+    val badgeFg = if (honors) honorsAmber else sem.accentBlue
+    val cardBorder = if (honors) honorsAmber.copy(alpha = 0.28f) else Color.Transparent
+
+    FastCard(
+        modifier = Modifier.fillMaxWidth(),
+        borderColor = if (honors) honorsAmber.copy(alpha = 0.28f) else MiuixTheme.colorScheme.outline.copy(alpha = 0.08f),
+        onClick = onClick
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier
+                    .size(46.dp)
+                    .background(badgeBg, RoundedCornerShape(12.dp)),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = if (privacyBlur) "•" else (cert.average?.let { String.format(Locale.US, "%.2f", it) } ?: "—"),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Black,
+                    color = badgeFg
+                )
+                Text(
+                    text = "průměr",
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = badgeFg.copy(alpha = 0.75f)
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val semNum = cert.semester.replace(".", "").trim()
+                    Text(
+                        text = if (semNum.isNotEmpty()) "$semNum. pololetí" else "Pololetí",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (cert.schoolYear.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MiuixTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            Text(
+                                text = cert.schoolYear,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (honors || !cert.achievement.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (honors) honorsAmber.copy(alpha = 0.16f) else MiuixTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Star,
+                                    contentDescription = null,
+                                    tint = if (honors) honorsAmber else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    modifier = Modifier.size(10.dp)
+                                )
+                                Text(
+                                    text = cert.achievement?.takeIf { it.isNotBlank() } ?: "Vyznamenání",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (honors) honorsAmber else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                )
+                            }
+                        }
+                    }
+                    if (cert.marks.isNotEmpty()) {
+                        Text(
+                            text = "${cert.marks.size} předmětů",
+                            fontSize = 11.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        )
+                    }
+                }
+            }
+
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f),
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+internal fun MarkDetailBottomSheet(
+    data: Pair<String, UiMarkEntry>?,
+    privacyBlur: Boolean,
+    onDismiss: () -> Unit
+) {
+    val sem = LocalStudentColors.current
+    var cached by remember { mutableStateOf<Pair<String, UiMarkEntry>?>(null) }
+    if (data != null) cached = data
+    val shown = data ?: cached
+
+    OverlayBottomSheet(
+        show = data != null,
+        onDismissRequest = onDismiss,
+        onDismissFinished = { if (data == null) cached = null }
+    ) {
+        val (subjectName, entry) = shown ?: return@OverlayBottomSheet
+        val gColor = markGradeColor(entry.displayGrade, entry.raw.isPoints, sem)
+        val innerBg = if (sem.isDark) Color.Black.copy(alpha = 0.28f) else Color.White
+        val innerBorder = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                    Text(subjectName, fontSize = 20.sp, fontWeight = FontWeight.Black)
+                    Row(
+                        modifier = Modifier.padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = formatMarkDate(entry.raw.date),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        )
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(gColor.copy(alpha = 0.14f))
+                            .border(1.dp, gColor.copy(alpha = 0.3f), RoundedCornerShape(14.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (privacyBlur) "•" else if (entry.raw.isPoints) "${entry.displayGrade}%" else entry.displayGrade,
+                            fontSize = if (entry.raw.isPoints) 16.sp else 24.sp,
+                            fontWeight = FontWeight.Black,
+                            color = gColor
+                        )
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onDismiss),
+                        shape = RoundedCornerShape(10.dp),
+                        color = MiuixTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Zavřít", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(innerBg)
+                    .border(1.dp, innerBorder, RoundedCornerShape(12.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text("Název známky", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                Text(
+                    entry.raw.caption.ifBlank { entry.raw.desc.ifBlank { "Bez názvu" } },
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            if (entry.raw.theme.isNotBlank() && entry.raw.theme != entry.raw.caption) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(innerBg)
+                        .border(1.dp, innerBorder, RoundedCornerShape(12.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text("Popis / Téma", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    Text(entry.raw.theme, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(innerBg)
+                    .border(1.dp, innerBorder, RoundedCornerShape(12.dp))
+                    .padding(14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Váha známky", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                Text(
+                    text = if (entry.raw.isPoints) "Bodová (Max ${formatWeight(entry.raw.maxPoints)})"
+                    else "Váha ${formatWeight(entry.raw.weight)}",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CertificateDetailBottomSheet(
+    cert: CertificateTerm?,
+    privacyBlur: Boolean,
+    onDismiss: () -> Unit
+) {
+    val sem = LocalStudentColors.current
+    var cached by remember { mutableStateOf<CertificateTerm?>(null) }
+    if (cert != null) cached = cert
+    val shown = cert ?: cached
+
+    OverlayBottomSheet(
+        show = cert != null,
+        onDismissRequest = onDismiss,
+        onDismissFinished = { if (cert == null) cached = null }
+    ) {
+        val c = shown ?: return@OverlayBottomSheet
+        val honors = isCertificateHonors(c)
+        val honorsAmber = Color(0xFFF59E0B)
+        val innerBg = if (sem.isDark) Color.White.copy(alpha = 0.04f) else Color.White
+        val innerBorder = if (sem.isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.07f)
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val gradeClean = c.grade.trim().removeSuffix(".")
+                        Text(
+                            text = if (gradeClean.isNotEmpty()) "$gradeClean. ročník" else "Vysvědčení",
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                        if (c.schoolYear.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MiuixTheme.colorScheme.surfaceContainerHigh
+                            ) {
+                                Text(
+                                    text = c.schoolYear,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    val semClean = c.semester.replace(".", "").trim()
+                    val avgText = if (privacyBlur) "•" else (c.average?.let { String.format(Locale.US, "%.2f", it) } ?: "—")
+                    Text(
+                        text = "${if (semClean.isNotEmpty()) "$semClean. pololetí" else "Pololetí"} • Průměr: $avgText",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (honors) honorsAmber else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+                Surface(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onDismiss),
+                    shape = RoundedCornerShape(10.dp),
+                    color = MiuixTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Zavřít", modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+
+            if (honors || !c.achievement.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background((if (honors) honorsAmber else sem.accentBlue).copy(alpha = 0.14f))
+                        .border(
+                            1.dp,
+                            (if (honors) honorsAmber else sem.accentBlue).copy(alpha = 0.28f),
+                            RoundedCornerShape(12.dp)
+                        )
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Star,
+                        contentDescription = null,
+                        tint = if (honors) honorsAmber else sem.accentBlue,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = c.achievement?.takeIf { it.isNotBlank() } ?: "Prospěl s vyznamenáním",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (honors) honorsAmber else sem.accentBlue
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState(), overscrollEffect = null),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                c.marks.forEach { m ->
+                    val gColor = markGradeColor(m.grade, false, sem)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(innerBg)
+                            .border(1.dp, innerBorder, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = m.subjectName.ifBlank { m.subjectAbbrev },
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f).padding(end = 10.dp)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(gColor.copy(alpha = 0.14f))
+                                .border(1.dp, gColor.copy(alpha = 0.25f), RoundedCornerShape(8.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (privacyBlur) "•" else m.grade,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Black,
+                                color = gColor
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyMarksCard(loading: Boolean, emptyText: String = "Zatím žádné známky") {
+    FastCard(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = if (loading) "Načítám známky…" else emptyText,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            )
+        }
+    }
+}

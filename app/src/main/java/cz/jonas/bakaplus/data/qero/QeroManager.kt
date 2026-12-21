@@ -1,0 +1,1421 @@
+package cz.jonas.bakaplus.data.qero
+
+import android.util.Base64
+import cz.jonas.bakaplus.data.network.BffApiClient
+import cz.jonas.bakaplus.data.repository.SettingsRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.DeserializationStrategy
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.io.IOException
+import java.net.URLEncoder
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.concurrent.ConcurrentHashMap
+
+class QeroApiError(val status: Int, override val message: String) : IOException(message)
+
+/**
+ * Self-contained Qero Chat client & state holder (REST + STOMP WebSocket + Student+ BFF session sync).
+ */
+class QeroManager(
+    private val httpClient: OkHttpClient,
+    private val bffApi: BffApiClient,
+    private val settings: SettingsRepository,
+    private val scope: CoroutineScope,
+    private val onToast: (String, Boolean) -> Unit
+) {
+    private val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+        coerceInputValues = true
+    }
+
+    private val _state = MutableStateFlow(QeroUiState(apiHost = loadSavedHost(null)))
+    val state: StateFlow<QeroUiState> = _state.asStateFlow()
+
+    private val refreshMutex = Mutex()
+    private var tokenRefreshJob: Job? = null
+    private var studentUserId: String? = null
+    private var studentSessionToken: String = ""
+    private var isGuestAccount: Boolean = true
+    private var currentToken: String = ""
+
+    private val lastSentTypingAt = ConcurrentHashMap<String, Long>()
+    private val stopTypingJobs = ConcurrentHashMap<String, Job>()
+    private val remoteTypingResetJobs = ConcurrentHashMap<String, Job>()
+    private val activeTypingChats = ConcurrentHashMap.newKeySet<String>()
+
+    private val stomp = QeroStompClient(
+        httpClient = httpClient,
+        scope = scope,
+        onStateChange = { wsState, err ->
+            _state.update { it.copy(wsState = wsState, wsError = err) }
+        },
+        onConnected = {
+            syncStompSubscriptions()
+            scope.launch {
+                refreshAll()
+                _state.value.activeChatId?.let { openChat(it) }
+            }
+        },
+        onMessage = { dest, body -> handleStompMessage(dest, body) },
+        onAuthError = {
+            scope.launch {
+                val next = refreshToken(currentToken)
+                if (next != null) {
+                    connectWs()
+                }
+            }
+        }
+    )
+
+    private fun tokenPrefKey(uid: String?) = if (!uid.isNullOrBlank()) "qero_token_$uid" else "qero_token"
+    private fun hostPrefKey(uid: String?) = if (!uid.isNullOrBlank()) "qero_host_$uid" else "qero_host"
+
+    private fun loadSavedHost(uid: String?): String {
+        val raw = settings.prefs.getString(hostPrefKey(uid), null)
+            ?: settings.prefs.getString("qero_host", null)
+        return normalizeQeroHost(raw)
+    }
+
+    fun normalizeQeroHost(raw: String?): String {
+        var valStr = raw.orEmpty().trim().trimEnd('/')
+        if (valStr.isBlank()) return DEFAULT_QERO_HOST
+        if (valStr.endsWith("/v1")) valStr = valStr.removeSuffix("/v1").trimEnd('/')
+        if (!Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(valStr)) {
+            val isLocal = Regex("^(localhost|127\\.0\\.0\\.1|192\\.168\\.|10\\.)", RegexOption.IGNORE_CASE)
+                .containsMatchIn(valStr)
+            valStr = "${if (isLocal) "http" else "https"}://$valStr"
+        }
+        return valStr
+    }
+
+    fun setApiHost(nextHost: String) {
+        val normalized = normalizeQeroHost(nextHost)
+        settings.prefs.edit()
+            .putString("qero_host", normalized)
+            .apply {
+                studentUserId?.takeIf { it.isNotBlank() }?.let { putString(hostPrefKey(it), normalized) }
+            }
+            .apply()
+        _state.update { it.copy(apiHost = normalized) }
+    }
+
+    private fun canSyncWithStudentAccount(): Boolean =
+        !isGuestAccount && studentSessionToken.isNotBlank() &&
+            normalizeQeroHost(_state.value.apiHost) == DEFAULT_QERO_HOST
+
+    fun syncStudentContext(userId: String?, sessionToken: String, isGuest: Boolean) {
+        val cleanUid = userId?.trim()?.takeIf { it.isNotEmpty() }
+        val contextChanged = cleanUid != studentUserId || sessionToken != studentSessionToken || isGuest != isGuestAccount
+        studentUserId = cleanUid
+        studentSessionToken = sessionToken
+        isGuestAccount = isGuest
+
+        if (!contextChanged && (_state.value.isAuthenticated || _state.value.initializing)) {
+            return
+        }
+
+        clearSessionState(clearSavedToken = false)
+        val host = loadSavedHost(cleanUid)
+        val savedTok = settings.prefs.getString(tokenPrefKey(cleanUid), "").orEmpty()
+        currentToken = savedTok
+        _state.update { it.copy(apiHost = host, initializing = true, authError = null, captchaRequired = false) }
+
+        if (isGuest || sessionToken.isBlank()) {
+            _state.update { it.copy(initializing = false) }
+            return
+        }
+
+        scope.launch {
+            if (canSyncWithStudentAccount()) {
+                val linked = runCatching {
+                    bffApi.get("/api/qero/session", QeroStudentSessionResponse.serializer(), token = sessionToken)
+                }.getOrNull()
+                if (linked != null) {
+                    if (linked.linked && !linked.token.isNullOrBlank()) {
+                        linked.apiHost?.let { setApiHost(it) }
+                        saveToken(linked.token)
+                        _state.update { it.copy(accountLinked = true) }
+                    } else if (linked.expired) {
+                        saveToken("")
+                        _state.update {
+                            it.copy(
+                                initializing = false,
+                                accountLinked = false,
+                                authError = linked.message ?: "Přihlášení v Qero vypršelo, přihlas se prosím znovu."
+                            )
+                        }
+                        return@launch
+                    } else if (currentToken.isBlank() || !hasJwtSessionId(currentToken)) {
+                        saveToken("")
+                        _state.update { it.copy(initializing = false) }
+                        return@launch
+                    }
+                }
+            }
+
+            if (currentToken.isBlank()) {
+                _state.update { it.copy(initializing = false) }
+                return@launch
+            }
+            restoreSession()
+        }
+    }
+
+    fun clearAllOnStudentLogout() {
+        studentUserId = null
+        studentSessionToken = ""
+        isGuestAccount = true
+        clearSessionState(clearSavedToken = false)
+    }
+
+    fun retryConnection() {
+        scope.launch {
+            _state.update { it.copy(authError = null) }
+            if (_state.value.isAuthenticated) {
+                refreshAll()
+                connectWs()
+            } else if (currentToken.isNotBlank()) {
+                restoreSession()
+            } else if (!isGuestAccount && studentSessionToken.isNotBlank()) {
+                syncStudentContext(studentUserId, studentSessionToken, isGuestAccount)
+            }
+        }
+    }
+
+    private suspend fun restoreSession(): Boolean {
+        if (currentToken.isBlank()) {
+            _state.update { it.copy(initializing = false) }
+            return false
+        }
+        val expMs = getJwtExpMs(currentToken)
+        if (expMs != null && expMs - System.currentTimeMillis() <= 60_000L) {
+            val refreshed = refreshToken(currentToken)
+            if (refreshed == null) {
+                _state.update {
+                    it.copy(
+                        initializing = false,
+                        authError = if (currentToken.isNotBlank()) "Chat je dočasně nedostupný." else it.authError
+                    )
+                }
+                return false
+            }
+        }
+
+        return try {
+            val wrapper = request("/users/me", QeroUserWrapper.serializer())
+            val user = wrapper.user ?: throw QeroApiError(500, "Neplatná odpověď serveru.")
+            completeAuthSession(currentToken, user)
+            true
+        } catch (err: QeroApiError) {
+            if (err.status == 401) {
+                handleUnauthorized(null)
+            } else {
+                _state.update { it.copy(authError = err.message) }
+            }
+            false
+        } catch (e: Exception) {
+            _state.update { it.copy(authError = e.message ?: "Nepodařilo se připojit k chatu.") }
+            false
+        } finally {
+            _state.update { it.copy(initializing = false) }
+        }
+    }
+
+    fun loginWithPassword(email: String, password: String, remember: Boolean = true) {
+        val cleanEmail = email.trim().lowercase()
+        if (cleanEmail.isBlank() || password.isBlank()) {
+            _state.update { it.copy(authError = "Vyplň e-mail a heslo.") }
+            return
+        }
+        scope.launch {
+            _state.update { it.copy(authLoading = true, authError = null) }
+            try {
+                val payload = JSONObject()
+                    .put("email", cleanEmail)
+                    .put("password", password)
+                    .put("remember", remember)
+                    .toString()
+                val res = request("/auth/login", QeroAuthResponse.serializer(), method = "POST", bodyJson = payload, auth = false)
+                val user = res.user ?: throw QeroApiError(500, "Chybí profil uživatele.")
+                completeAuthSession(res.token, user)
+                onToast("Přihlášeno do Qero chatu.", false)
+            } catch (e: Exception) {
+                val msg = e.message ?: "Přihlášení se nezdařilo."
+                val needCaptcha = msg.contains("robot", true) || msg.contains("captcha", true) || msg.contains("turnstile", true)
+                _state.update { it.copy(authError = msg, captchaRequired = needCaptcha) }
+            } finally {
+                _state.update { it.copy(authLoading = false) }
+            }
+        }
+    }
+
+    fun register(name: String, email: String, password: String, agreeTerms: Boolean, ageConfirmed: Boolean) {
+        val cleanName = name.trim()
+        val cleanEmail = email.trim().lowercase()
+        val pwErr = validateQeroPassword(password)
+        val validationErr = when {
+            cleanName.length !in 3..20 -> "Jméno musí mít 3 až 20 znaků."
+            cleanEmail.isBlank() -> "Vyplň platný e-mail."
+            pwErr != null -> pwErr
+            !agreeTerms || !ageConfirmed -> "Pro registraci potvrď podmínky používání i věkovou hranici."
+            else -> null
+        }
+        if (validationErr != null) {
+            _state.update { it.copy(authError = validationErr) }
+            return
+        }
+
+        scope.launch {
+            _state.update { it.copy(authLoading = true, authError = null) }
+            try {
+                val payload = JSONObject()
+                    .put("name", cleanName)
+                    .put("email", cleanEmail)
+                    .put("password", password)
+                    .put("agreeTerms", true)
+                    .put("ageConfirmed", true)
+                    .put("agreeNews", false)
+                    .put("remember", true)
+                    .put("termsVersion", QERO_TERMS_VERSION)
+                    .toString()
+                val res = request("/auth/register", QeroAuthResponse.serializer(), method = "POST", bodyJson = payload, auth = false)
+                val user = res.user ?: throw QeroApiError(500, "Chybí profil uživatele.")
+                completeAuthSession(res.token, user)
+                onToast("Účet v Qero vytvořen!", false)
+            } catch (e: Exception) {
+                val msg = e.message ?: "Registrace se nezdařila."
+                val needCaptcha = msg.contains("robot", true) || msg.contains("captcha", true) || msg.contains("turnstile", true)
+                _state.update { it.copy(authError = msg, captchaRequired = needCaptcha) }
+            } finally {
+                _state.update { it.copy(authLoading = false) }
+            }
+        }
+    }
+
+    fun loginWithToken(rawToken: String) {
+        val clean = rawToken.trim().replace(Regex("^Bearer\\s+", RegexOption.IGNORE_CASE), "")
+        if (clean.isBlank()) {
+            _state.update { it.copy(authError = "Vlož platný JWT token.") }
+            return
+        }
+        scope.launch {
+            _state.update { it.copy(authLoading = true, authError = null) }
+            try {
+                val wrapper = request("/users/me", QeroUserWrapper.serializer(), tokenOverride = clean)
+                val user = wrapper.user ?: throw QeroApiError(401, "Neplatný JWT token.")
+                completeAuthSession(clean, user)
+                onToast("Qero token ověřen a chat připojen.", false)
+            } catch (e: Exception) {
+                _state.update { it.copy(authError = e.message ?: "Neplatný JWT token.") }
+            } finally {
+                _state.update { it.copy(authLoading = false) }
+            }
+        }
+    }
+
+    fun acceptInvite(inviteToken: String, name: String, password: String) {
+        val cleanTok = inviteToken.trim()
+        val cleanName = name.trim()
+        val pwErr = validateQeroPassword(password)
+        val err = when {
+            cleanTok.isBlank() || cleanName.isBlank() || password.isBlank() -> "Vyplň token pozvánky, jméno i heslo."
+            cleanName.length !in 3..20 -> "Jméno musí mít 3 až 20 znaků."
+            pwErr != null -> pwErr
+            else -> null
+        }
+        if (err != null) {
+            _state.update { it.copy(authError = err) }
+            return
+        }
+
+        scope.launch {
+            _state.update { it.copy(authLoading = true, authError = null) }
+            try {
+                val payload = JSONObject()
+                    .put("token", cleanTok)
+                    .put("name", cleanName)
+                    .put("password", password)
+                    .put("remember", true)
+                    .toString()
+                val res = request("/auth/accept-invite", QeroAuthResponse.serializer(), method = "POST", bodyJson = payload, auth = false)
+                val resolvedUser = res.user ?: request("/users/me", QeroUserWrapper.serializer(), tokenOverride = res.token).user
+                    ?: throw QeroApiError(500, "Chybí profil uživatele.")
+                completeAuthSession(res.token, resolvedUser)
+                onToast("Pozvánka přijata, účet připraven!", false)
+            } catch (e: Exception) {
+                _state.update { it.copy(authError = e.message ?: "Přijetí pozvánky selhalo.") }
+            } finally {
+                _state.update { it.copy(authLoading = false) }
+            }
+        }
+    }
+
+    fun forgotPassword(email: String, onDone: (Boolean, String) -> Unit) {
+        val clean = email.trim().lowercase()
+        if (clean.isBlank()) {
+            onDone(false, "Zadej e-mail.")
+            return
+        }
+        scope.launch {
+            try {
+                val res = request(
+                    "/auth/forgot-password",
+                    JsonObject.serializer(),
+                    method = "POST",
+                    bodyJson = JSONObject().put("email", clean).toString(),
+                    auth = false
+                )
+                val msg = res["message"]?.jsonPrimitive?.content ?: "Pokud účet existuje, e-mail s pokyny byl odeslán."
+                onDone(true, msg)
+            } catch (e: Exception) {
+                onDone(false, e.message ?: "Odeslání selhalo.")
+            }
+        }
+    }
+
+    fun resetPassword(token: String, newPassword: String, onDone: (Boolean, String) -> Unit) {
+        val pwErr = validateQeroPassword(newPassword)
+        if (token.isBlank() || pwErr != null) {
+            onDone(false, pwErr ?: "Vyplň token z e-mailu.")
+            return
+        }
+        scope.launch {
+            try {
+                val body = JSONObject().put("token", token.trim()).put("newPassword", newPassword).toString()
+                val res = request("/auth/reset-password", JsonObject.serializer(), method = "POST", bodyJson = body, auth = false)
+                val msg = res["message"]?.jsonPrimitive?.content ?: "Reset hesla proběhl úspěšně."
+                onDone(true, msg)
+            } catch (e: Exception) {
+                onDone(false, e.message ?: "Reset hesla selhal.")
+            }
+        }
+    }
+
+    fun logout() {
+        val tok = currentToken
+        val wasLinked = _state.value.accountLinked && canSyncWithStudentAccount()
+        clearSessionState(clearSavedToken = true)
+        _state.update { it.copy(accountLinked = false, authError = null, captchaRequired = false) }
+
+        scope.launch {
+            if (wasLinked) {
+                runCatching {
+                    bffApi.delete(
+                        "/api/qero/session",
+                        token = studentSessionToken,
+                        payloadJson = JSONObject().put("revokeRemote", true).toString()
+                    )
+                }
+                onToast("Qero účet odpojen ze Student+.", false)
+            } else {
+                if (tok.isNotBlank()) {
+                    runCatching {
+                        requestUnit("/auth/logout", method = "POST", tokenOverride = tok, skipAuthRefresh = true)
+                    }
+                }
+                onToast("Odhlášeno z Qero chatu.", false)
+            }
+        }
+    }
+
+    fun refreshAll() {
+        if (currentToken.isBlank()) return
+        scope.launch {
+            coroutineScope {
+                val fJob = async { runCatching { fetchFriends() } }
+                val cJob = async { runCatching { fetchChats() } }
+                val rJob = async { runCatching { fetchRequests() } }
+                fJob.await()
+                cJob.await()
+                rJob.await()
+            }
+            syncStompSubscriptions()
+        }
+    }
+
+    fun selectContact(contactId: String) {
+        _state.update { it.copy(selectedContactId = contactId, showFriendsPanel = false) }
+    }
+
+    fun setShowFriendsPanel(show: Boolean) {
+        _state.update { it.copy(showFriendsPanel = show) }
+    }
+
+    fun openChat(chatId: String) {
+        val prev = _state.value.activeChatId
+        if (prev != null && prev != chatId) {
+            stopTypingImmediately(prev)
+        }
+        val targetChat = _state.value.chats.firstOrNull { it.id == chatId }
+        _state.update { s ->
+            s.copy(
+                activeChatId = chatId,
+                selectedContactId = targetChat?.contactId ?: s.selectedContactId,
+                showFriendsPanel = false,
+                loadingMessagesByChat = s.loadingMessagesByChat + (chatId to true)
+            )
+        }
+        scope.launch {
+            try {
+                val page = request("/conversations/$chatId/messages?limit=30", QeroMessagesPage.serializer())
+                _state.update { s ->
+                    val existing = s.messagesByChat[chatId].orEmpty()
+                    val merged = mergeDedupeMessages(existing, page.messages)
+                    s.copy(
+                        messagesByChat = s.messagesByChat + (chatId to merged),
+                        hasMoreByChat = s.hasMoreByChat + (chatId to page.hasMore)
+                    )
+                }
+                markChatRead(chatId)
+            } catch (e: Exception) {
+                onToast(e.message ?: "Nepodařilo se načíst zprávy.", true)
+            } finally {
+                _state.update { s ->
+                    s.copy(loadingMessagesByChat = s.loadingMessagesByChat + (chatId to false))
+                }
+            }
+        }
+    }
+
+    fun closeChat() {
+        _state.value.activeChatId?.let { stopTypingImmediately(it) }
+        _state.update { it.copy(activeChatId = null) }
+    }
+
+    fun loadOlderMessages(chatId: String) {
+        val s = _state.value
+        if (s.loadingOlderByChat[chatId] == true || s.hasMoreByChat[chatId] != true) return
+        val oldest = s.messagesByChat[chatId]?.firstOrNull() ?: return
+        _state.update { it.copy(loadingOlderByChat = it.loadingOlderByChat + (chatId to true)) }
+
+        scope.launch {
+            try {
+                val encodedBefore = URLEncoder.encode(oldest.createdAt, "UTF-8")
+                val page = request("/conversations/$chatId/messages?limit=30&before=$encodedBefore", QeroMessagesPage.serializer())
+                _state.update { cur ->
+                    val currentMsgs = cur.messagesByChat[chatId].orEmpty()
+                    cur.copy(
+                        messagesByChat = cur.messagesByChat + (chatId to mergeDedupeMessages(page.messages, currentMsgs)),
+                        hasMoreByChat = cur.hasMoreByChat + (chatId to page.hasMore)
+                    )
+                }
+            } catch (e: Exception) {
+                onToast(e.message ?: "Nepodařilo se načíst starší zprávy.", true)
+            } finally {
+                _state.update { it.copy(loadingOlderByChat = it.loadingOlderByChat + (chatId to false)) }
+            }
+        }
+    }
+
+    fun sendMessage(chatId: String, text: String, replyToId: String? = null, onSent: () -> Unit = {}) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || trimmed.length > 1000) return
+        stopTypingImmediately(chatId)
+        _state.update { it.copy(sendingMessage = true) }
+
+        scope.launch {
+            try {
+                val body = JSONObject().put("text", trimmed).apply {
+                    if (!replyToId.isNullOrBlank()) put("replyToId", replyToId)
+                }.toString()
+                val msg = request("/conversations/$chatId/messages", QeroMessage.serializer(), method = "POST", bodyJson = body)
+                upsertMessage(chatId, msg)
+                onSent()
+            } catch (e: Exception) {
+                onToast(e.message ?: "Zprávu se nepodařilo odeslat.", true)
+            } finally {
+                _state.update { it.copy(sendingMessage = false) }
+            }
+        }
+    }
+
+    fun editMessage(chatId: String, messageId: String, newText: String, onDone: (Boolean) -> Unit = {}) {
+        val trimmed = newText.trim()
+        if (trimmed.isEmpty() || trimmed.length > 1000) {
+            onDone(false)
+            return
+        }
+        scope.launch {
+            try {
+                val body = JSONObject().put("text", trimmed).toString()
+                val updated = request("/conversations/$chatId/messages/$messageId", QeroMessage.serializer(), method = "PATCH", bodyJson = body)
+                applyMessageEdited(chatId, messageId, updated.text.ifBlank { trimmed })
+                onDone(true)
+            } catch (e: Exception) {
+                onToast(e.message ?: "Úprava zprávy se nezdařila.", true)
+                onDone(false)
+            }
+        }
+    }
+
+    fun deleteMessage(chatId: String, messageId: String) {
+        scope.launch {
+            try {
+                requestUnit("/conversations/$chatId/messages/$messageId", method = "DELETE")
+                applyMessageDeleted(chatId, messageId)
+            } catch (e: Exception) {
+                onToast(e.message ?: "Smazání zprávy se nezdařilo.", true)
+            }
+        }
+    }
+
+    fun sendFriendRequest(code: String, onDone: (Boolean) -> Unit = {}) {
+        val clean = code.trim()
+        if (clean.isBlank()) return
+        scope.launch {
+            try {
+                val req = request(
+                    "/friends/requests",
+                    QeroFriendRequest.serializer(),
+                    method = "POST",
+                    bodyJson = JSONObject().put("code", clean).toString()
+                )
+                _state.update { s ->
+                    s.copy(outgoingRequests = listOf(req) + s.outgoingRequests.filter { it.id != req.id })
+                }
+                onToast("Žádost o přátelství odeslána.", false)
+                onDone(true)
+            } catch (e: Exception) {
+                onToast(e.message ?: "Žádost se nepodařilo odeslat.", true)
+                onDone(false)
+            }
+        }
+    }
+
+    fun respondFriendRequest(requestId: Long, accept: Boolean) {
+        scope.launch {
+            try {
+                requestUnit(
+                    "/friends/requests/$requestId/respond",
+                    method = "POST",
+                    bodyJson = JSONObject().put("accept", accept).toString()
+                )
+                _state.update { s ->
+                    s.copy(incomingRequests = s.incomingRequests.filterNot { it.id == requestId })
+                }
+                if (accept) {
+                    refreshAll()
+                    onToast("Přítel přidán!", false)
+                } else {
+                    onToast("Žádost odmítnuta.", false)
+                }
+            } catch (e: Exception) {
+                onToast(e.message ?: "Nepodařilo se zpracovat žádost.", true)
+            }
+        }
+    }
+
+    fun cancelFriendRequest(requestId: Long) {
+        scope.launch {
+            try {
+                requestUnit("/friends/requests/$requestId", method = "DELETE")
+                _state.update { s ->
+                    s.copy(
+                        incomingRequests = s.incomingRequests.filterNot { it.id == requestId },
+                        outgoingRequests = s.outgoingRequests.filterNot { it.id == requestId }
+                    )
+                }
+                onToast("Žádost zrušena.", false)
+            } catch (e: Exception) {
+                onToast(e.message ?: "Nepodařilo se zrušit žádost.", true)
+            }
+        }
+    }
+
+    fun removeFriend(contactId: String) {
+        scope.launch {
+            try {
+                requestUnit("/friends/$contactId", method = "DELETE")
+                fetchFriends()
+                onToast("Kontakt odebrán z přátel.", false)
+            } catch (e: Exception) {
+                onToast(e.message ?: "Odebrání přítele se nezdařilo.", true)
+            }
+        }
+    }
+
+    fun setContactBlocked(contactId: String, blocked: Boolean) {
+        scope.launch {
+            try {
+                val path = if (blocked) "/users/$contactId/block" else "/users/$contactId/unblock"
+                requestUnit(path, method = "POST")
+                fetchFriends()
+                onToast(if (blocked) "Uživatel zablokován." else "Uživatel odblokován.", false)
+            } catch (e: Exception) {
+                onToast(e.message ?: "Změna blokace se nezdařila.", true)
+            }
+        }
+    }
+
+    fun createChat(contactId: String, name: String, icon: String?, onDone: (Boolean) -> Unit = {}) {
+        val cleanName = name.trim().take(40)
+        if (cleanName.isBlank()) return
+        scope.launch {
+            try {
+                val body = JSONObject()
+                    .put("contactId", contactId)
+                    .put("name", cleanName)
+                    .put("icon", icon?.trim()?.takeIf { it.isNotEmpty() } ?: JSONObject.NULL)
+                    .toString()
+                requestUnit("/chats", method = "POST", bodyJson = body)
+                val list = fetchChats()
+                val created = list.firstOrNull { it.contactId == contactId && !it.global && it.name.equals(cleanName, true) }
+                if (created != null) {
+                    openChat(created.id)
+                }
+                syncStompSubscriptions()
+                onToast("Kanál vytvořen.", false)
+                onDone(true)
+            } catch (e: Exception) {
+                onToast(e.message ?: "Vytvoření kanálu selhalo.", true)
+                onDone(false)
+            }
+        }
+    }
+
+    fun updateChat(chatId: String, name: String, icon: String?, onDone: (Boolean) -> Unit = {}) {
+        val cleanName = name.trim().take(40)
+        if (cleanName.isBlank()) return
+        scope.launch {
+            try {
+                val body = JSONObject()
+                    .put("name", cleanName)
+                    .put("icon", icon?.trim()?.takeIf { it.isNotEmpty() } ?: JSONObject.NULL)
+                    .toString()
+                requestUnit("/chats/$chatId", method = "PATCH", bodyJson = body)
+                fetchChats()
+                onToast("Kanál upraven.", false)
+                onDone(true)
+            } catch (e: Exception) {
+                onToast(e.message ?: "Úprava kanálu selhala.", true)
+                onDone(false)
+            }
+        }
+    }
+
+    fun deleteChat(chatId: String, onDone: () -> Unit = {}) {
+        scope.launch {
+            try {
+                requestUnit("/chats/$chatId", method = "DELETE")
+                _state.update { s ->
+                    s.copy(
+                        activeChatId = if (s.activeChatId == chatId) null else s.activeChatId,
+                        messagesByChat = s.messagesByChat - chatId
+                    )
+                }
+                fetchChats()
+                syncStompSubscriptions()
+                onToast("Kanál smazán.", false)
+                onDone()
+            } catch (e: Exception) {
+                onToast(e.message ?: "Smazání kanálu selhalo.", true)
+            }
+        }
+    }
+
+    fun updateProfile(name: String, status: QeroStatus, statusText: String?, onDone: (Boolean) -> Unit = {}) {
+        val clean = name.trim()
+        if (clean.length !in 3..20) {
+            onToast("Jméno musí mít 3 až 20 znaků.", true)
+            onDone(false)
+            return
+        }
+        scope.launch {
+            try {
+                val cur = _state.value.user
+                val body = JSONObject()
+                    .put("name", clean)
+                    .put("status", status.name)
+                    .put("statusText", statusText?.trim()?.takeIf { it.isNotEmpty() } ?: "")
+                    .put("avatarUrl", cur?.avatarUrl ?: JSONObject.NULL)
+                    .put("bannerUrl", cur?.bannerUrl ?: JSONObject.NULL)
+                    .toString()
+                val res = request("/users/me", QeroUserWrapper.serializer(), method = "PATCH", bodyJson = body)
+                res.user?.let { u -> _state.update { it.copy(user = u) } }
+                onToast("Qero profil uložen.", false)
+                onDone(true)
+            } catch (e: Exception) {
+                onToast(e.message ?: "Uložení profilu selhalo.", true)
+                onDone(false)
+            }
+        }
+    }
+
+    fun regenerateFriendCode() {
+        scope.launch {
+            try {
+                val res = request("/users/me/friend-code", JsonObject.serializer(), method = "POST")
+                val code = res["friendCode"]?.jsonPrimitive?.content ?: return@launch
+                _state.update { s -> s.copy(user = s.user?.copy(friendCode = code)) }
+                onToast("Vygenerován nový friend kód.", false)
+            } catch (e: Exception) {
+                onToast(e.message ?: "Obnovení kódu selhalo.", true)
+            }
+        }
+    }
+
+    fun changePassword(oldPassword: String, newPassword: String, onDone: (Boolean, String?) -> Unit) {
+        val pwErr = validateQeroPassword(newPassword)
+        if (oldPassword.isBlank() || pwErr != null) {
+            onDone(false, pwErr ?: "Zadej současné heslo.")
+            return
+        }
+        scope.launch {
+            try {
+                val body = JSONObject().put("oldPassword", oldPassword).put("newPassword", newPassword).toString()
+                val res = request("/users/me/change-password", JsonObject.serializer(), method = "POST", bodyJson = body)
+                val newTok = res["token"]?.jsonPrimitive?.content
+                if (!newTok.isNullOrBlank()) {
+                    saveToken(newTok)
+                    if (canSyncWithStudentAccount() && hasJwtSessionId(newTok)) {
+                        pushSessionToStudentAccount(newTok, _state.value.user)
+                    }
+                    connectWs(forceReconnect = true)
+                }
+                onToast("Heslo změněno.", false)
+                onDone(true, null)
+            } catch (e: Exception) {
+                onDone(false, e.message ?: "Změna hesla selhala.")
+            }
+        }
+    }
+
+    fun loadSessions() {
+        scope.launch {
+            _state.update { it.copy(sessionsLoading = true) }
+            try {
+                val list = request("/users/me/sessions", ListSerializer(QeroSession.serializer()))
+                _state.update { it.copy(sessions = list) }
+            } catch (e: Exception) {
+                onToast(e.message ?: "Nepodařilo se načíst relace.", true)
+            } finally {
+                _state.update { it.copy(sessionsLoading = false) }
+            }
+        }
+    }
+
+    fun revokeSession(sessionId: String) {
+        scope.launch {
+            try {
+                requestUnit("/users/me/sessions/${URLEncoder.encode(sessionId, "UTF-8")}", method = "DELETE")
+                _state.update { s -> s.copy(sessions = s.sessions.filterNot { it.id == sessionId }) }
+                onToast("Relace ukončena.", false)
+            } catch (e: Exception) {
+                onToast(e.message ?: "Ukončení relace selhalo.", true)
+            }
+        }
+    }
+
+    fun revokeOtherSessions() {
+        scope.launch {
+            try {
+                requestUnit("/users/me/sessions", method = "DELETE")
+                _state.update { s -> s.copy(sessions = s.sessions.filter { it.current }) }
+                onToast("Ostatní relace odhlášeny.", false)
+            } catch (e: Exception) {
+                onToast(e.message ?: "Odhlášení selhalo.", true)
+            }
+        }
+    }
+
+    fun notifyTyping(chatId: String) {
+        val now = System.currentTimeMillis()
+        val last = lastSentTypingAt[chatId] ?: 0L
+        if (!activeTypingChats.contains(chatId) || now - last >= 2800L) {
+            stomp.publish("/app/chat/$chatId/typing", "true")
+            lastSentTypingAt[chatId] = now
+            activeTypingChats.add(chatId)
+        }
+        stopTypingJobs[chatId]?.cancel()
+        stopTypingJobs[chatId] = scope.launch {
+            delay(2000)
+            stopTypingImmediately(chatId)
+        }
+    }
+
+    private fun stopTypingImmediately(chatId: String) {
+        stopTypingJobs.remove(chatId)?.cancel()
+        if (activeTypingChats.remove(chatId)) {
+            stomp.publish("/app/chat/$chatId/typing", "false")
+        }
+        lastSentTypingAt.remove(chatId)
+    }
+
+    private suspend fun completeAuthSession(token: String, user: QeroUser) {
+        saveToken(token)
+        _state.update {
+            it.copy(
+                user = user,
+                authError = null,
+                captchaRequired = false,
+                initializing = false
+            )
+        }
+        if (canSyncWithStudentAccount() && hasJwtSessionId(token)) {
+            pushSessionToStudentAccount(token, user)
+        }
+        coroutineScope {
+            val f = async { runCatching { fetchFriends() } }
+            val c = async { runCatching { fetchChats() } }
+            val r = async { runCatching { fetchRequests() } }
+            f.await(); c.await(); r.await()
+        }
+        connectWs(forceReconnect = true)
+    }
+
+    private suspend fun pushSessionToStudentAccount(token: String, user: QeroUser?) {
+        runCatching {
+            val body = JSONObject()
+                .put("token", token)
+                .put("apiHost", normalizeQeroHost(_state.value.apiHost))
+                .put("qeroUserId", user?.id ?: JSONObject.NULL)
+                .put("qeroName", user?.name ?: JSONObject.NULL)
+                .toString()
+            bffApi.putJson("/api/qero/session", body, token = studentSessionToken)
+            _state.update { it.copy(accountLinked = true) }
+        }
+    }
+
+    private fun connectWs(forceReconnect: Boolean = false) {
+        if (currentToken.isBlank()) return
+        if (forceReconnect) stomp.disconnect()
+        val wsUrl = normalizeQeroHost(_state.value.apiHost)
+            .replace(Regex("^http", RegexOption.IGNORE_CASE), "ws") + "/qero-websocket"
+        stomp.connect(wsUrl) {
+            val expMs = getJwtExpMs(currentToken)
+            if (expMs != null && expMs - System.currentTimeMillis() <= 60_000L) {
+                refreshToken(currentToken)
+            }
+            currentToken.takeIf { it.isNotBlank() }
+        }
+    }
+
+    private fun syncStompSubscriptions() {
+        val personal = setOf(
+            "/user/queue/presence",
+            "/user/queue/chats",
+            "/user/queue/friend_request",
+            "/user/queue/request_responded",
+            "/user/queue/friend_removed",
+            "/user/queue/blocked",
+            "/user/queue/unblocked"
+        )
+        val chatTopics = _state.value.chats.map { "/topic/chat/${it.id}" }
+        stomp.syncSubscriptions(personal + chatTopics)
+    }
+
+    private fun handleStompMessage(dest: String, rawBody: String) {
+        val obj = runCatching { json.parseToJsonElement(rawBody).jsonObject }.getOrNull() ?: return
+        when {
+            dest == "/user/queue/presence" -> {
+                val uEl = obj["user"] ?: return
+                val u = runCatching { json.decodeFromJsonElement(QeroUser.serializer(), uEl) }.getOrNull() ?: return
+                _state.update { s ->
+                    if (s.user?.id == u.id) {
+                        s.copy(user = u)
+                    } else {
+                        s.copy(
+                            contacts = s.contacts.map { c ->
+                                if (c.userId == u.id) {
+                                    c.copy(
+                                        name = if (u.deleted) "Smazaný uživatel" else u.name,
+                                        avatarUrl = if (u.deleted) null else u.avatarUrl,
+                                        bannerUrl = if (u.deleted) null else u.bannerUrl,
+                                        badges = u.badges,
+                                        status = u.status,
+                                        statusText = u.statusText,
+                                        deleted = u.deleted
+                                    )
+                                } else c
+                            }
+                        )
+                    }
+                }
+            }
+            dest == "/user/queue/chats" -> {
+                val type = obj["type"]?.jsonPrimitive?.content ?: return
+                when (type) {
+                    "chat_created" -> {
+                        val chat = obj["chat"]?.let { runCatching { json.decodeFromJsonElement(QeroChat.serializer(), it) }.getOrNull() } ?: return
+                        _state.update { s ->
+                            if (s.chats.any { it.id == chat.id }) s else s.copy(chats = s.chats + chat)
+                        }
+                        syncStompSubscriptions()
+                    }
+                    "chat_updated" -> {
+                        val chat = obj["chat"]?.let { runCatching { json.decodeFromJsonElement(QeroChat.serializer(), it) }.getOrNull() } ?: return
+                        _state.update { s ->
+                            s.copy(chats = s.chats.map { if (it.id == chat.id) chat else it })
+                        }
+                    }
+                    "chat_deleted" -> {
+                        val chatId = obj["chatId"]?.jsonPrimitive?.content ?: return
+                        _state.update { s ->
+                            val closing = s.activeChatId == chatId
+                            if (closing) onToast("Tento chat byl smazán.", false)
+                            s.copy(
+                                chats = s.chats.filterNot { it.id == chatId },
+                                activeChatId = if (closing) null else s.activeChatId
+                            )
+                        }
+                        syncStompSubscriptions()
+                    }
+                }
+            }
+            dest == "/user/queue/friend_request" -> {
+                val reqEl = obj["request"] ?: return
+                val req = runCatching { json.decodeFromJsonElement(QeroFriendRequest.serializer(), reqEl) }.getOrNull() ?: return
+                _state.update { s ->
+                    s.copy(incomingRequests = listOf(req) + s.incomingRequests.filterNot { it.id == req.id })
+                }
+                onToast("Nová žádost o přátelství od ${req.name}", false)
+            }
+            dest == "/user/queue/request_responded" -> {
+                val type = obj["type"]?.jsonPrimitive?.content ?: return
+                if (type == "request_responded") {
+                    val reqId = obj["requestId"]?.jsonPrimitive?.content?.toLongOrNull()
+                    val accepted = obj["accepted"]?.jsonPrimitive?.booleanOrNull == true
+                    if (reqId != null) {
+                        _state.update { s -> s.copy(outgoingRequests = s.outgoingRequests.filterNot { it.id == reqId }) }
+                    }
+                    if (accepted) {
+                        refreshAll()
+                        onToast("Žádost o přátelství byla přijata!", false)
+                    }
+                } else if (type == "friend_added") {
+                    refreshAll()
+                    obj["friendName"]?.jsonPrimitive?.content?.let {
+                        onToast("$it je nyní tvůj přítel!", false)
+                    }
+                }
+            }
+            dest == "/user/queue/friend_removed" -> {
+                val uid = obj["userId"]?.jsonPrimitive?.content ?: return
+                _state.update { s ->
+                    s.copy(
+                        contacts = s.contacts.map {
+                            if (it.userId == uid) it.copy(removedMe = true, status = QeroStatus.OFFLINE, statusText = null) else it
+                        }
+                    )
+                }
+                scope.launch { runCatching { fetchFriends() } }
+            }
+            dest == "/user/queue/blocked" || dest == "/user/queue/unblocked" -> {
+                scope.launch { runCatching { fetchFriends() } }
+            }
+            dest.startsWith("/topic/chat/") -> {
+                val topicChatId = dest.removePrefix("/topic/chat/")
+                val type = obj["type"]?.jsonPrimitive?.content ?: return
+                val chatId = obj["chatId"]?.jsonPrimitive?.content ?: topicChatId
+                when (type) {
+                    "message" -> {
+                        val msgEl = obj["message"] ?: return
+                        val msg = runCatching { json.decodeFromJsonElement(QeroMessage.serializer(), msgEl) }.getOrNull() ?: return
+                        val curState = _state.value
+                        val exists = curState.messagesByChat[chatId]?.any { it.id == msg.id } == true
+                        if (!exists && (curState.activeChatId == chatId || curState.messagesByChat.containsKey(chatId))) {
+                            upsertMessage(chatId, msg)
+                        }
+                        setRemoteTyping(chatId, msg.authorId, false)
+                        if (curState.activeChatId == chatId) {
+                            if (msg.authorId != curState.user?.id) {
+                                scope.launch { markChatRead(chatId) }
+                            }
+                        } else if (!exists && msg.authorId != curState.user?.id) {
+                            _state.update { s ->
+                                s.copy(chats = s.chats.map { if (it.id == chatId) it.copy(unread = it.unread + 1) else it })
+                            }
+                        }
+                    }
+                    "message_edited" -> {
+                        val mid = obj["messageId"]?.jsonPrimitive?.content ?: return
+                        val txt = obj["text"]?.jsonPrimitive?.content.orEmpty()
+                        applyMessageEdited(chatId, mid, txt)
+                    }
+                    "message_deleted" -> {
+                        val mid = obj["messageId"]?.jsonPrimitive?.content ?: return
+                        applyMessageDeleted(chatId, mid)
+                    }
+                    "typing" -> {
+                        val uid = obj["userId"]?.jsonPrimitive?.content ?: return
+                        if (uid == _state.value.user?.id) return
+                        val isTyping = obj["typing"]?.jsonPrimitive?.booleanOrNull == true
+                        setRemoteTyping(chatId, uid, isTyping)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun setRemoteTyping(chatId: String, userId: String, isTyping: Boolean) {
+        val key = "$chatId:$userId"
+        remoteTypingResetJobs.remove(key)?.cancel()
+        _state.update { s ->
+            val current = s.typingUsersByChat[chatId].orEmpty()
+            val next = if (isTyping) {
+                if (userId in current) current else current + userId
+            } else {
+                current.filterNot { it == userId }
+            }
+            s.copy(typingUsersByChat = s.typingUsersByChat + (chatId to next))
+        }
+        if (isTyping) {
+            remoteTypingResetJobs[key] = scope.launch {
+                delay(5000)
+                setRemoteTyping(chatId, userId, false)
+            }
+        }
+    }
+
+    private fun upsertMessage(chatId: String, msg: QeroMessage) {
+        _state.update { s ->
+            val cur = s.messagesByChat[chatId].orEmpty()
+            s.copy(messagesByChat = s.messagesByChat + (chatId to mergeDedupeMessages(cur, listOf(msg))))
+        }
+    }
+
+    private fun applyMessageEdited(chatId: String, messageId: String, text: String) {
+        val snippet = if (text.length > 200) text.take(200) else text
+        _state.update { s ->
+            val list = s.messagesByChat[chatId] ?: return@update s
+            val updatedList = list.map { m ->
+                var item = if (m.id == messageId) m.copy(text = text, edited = true) else m
+                val r = item.replyTo
+                if (r != null && r.id == messageId) {
+                    item = item.copy(replyTo = r.copy(text = snippet, edited = true))
+                }
+                item
+            }
+            s.copy(messagesByChat = s.messagesByChat + (chatId to updatedList))
+        }
+    }
+
+    private fun applyMessageDeleted(chatId: String, messageId: String) {
+        _state.update { s ->
+            val list = s.messagesByChat[chatId] ?: return@update s
+            val updatedList = list.filterNot { it.id == messageId }.map { m ->
+                val r = m.replyTo
+                if (r != null && r.id == messageId) {
+                    m.copy(replyTo = QeroReply(id = r.id, authorId = null, text = null, edited = false, deleted = true))
+                } else m
+            }
+            s.copy(messagesByChat = s.messagesByChat + (chatId to updatedList))
+        }
+    }
+
+    private fun mergeDedupeMessages(a: List<QeroMessage>, b: List<QeroMessage>): List<QeroMessage> {
+        val map = LinkedHashMap<String, QeroMessage>()
+        for (m in a) if (m.id.isNotBlank()) map[m.id] = m
+        for (m in b) if (m.id.isNotBlank()) map[m.id] = m
+        return map.values.sortedWith(compareBy<QeroMessage> { parseQeroTimestampMs(it.createdAt) }.thenBy { it.createdAt })
+    }
+
+    private suspend fun fetchFriends(): List<QeroContact> {
+        val list = request("/friends", ListSerializer(QeroContact.serializer()))
+        _state.update { s ->
+            val nextSelected = ensureSelectedContact(list, s.chats, s.selectedContactId)
+            s.copy(contacts = list, selectedContactId = nextSelected)
+        }
+        return list
+    }
+
+    private suspend fun fetchChats(): List<QeroChat> {
+        val list = request("/chats", ListSerializer(QeroChat.serializer()))
+        _state.update { s ->
+            val activeStillExists = s.activeChatId != null && list.any { it.id == s.activeChatId }
+            val nextSelected = ensureSelectedContact(s.contacts, list, s.selectedContactId)
+            s.copy(
+                chats = list,
+                activeChatId = if (activeStillExists) s.activeChatId else null,
+                selectedContactId = nextSelected
+            )
+        }
+        return list
+    }
+
+    private suspend fun fetchRequests() {
+        val data = request("/friends/requests", QeroFriendRequestsResponse.serializer())
+        _state.update { it.copy(incomingRequests = data.incoming, outgoingRequests = data.outgoing) }
+    }
+
+    private suspend fun markChatRead(chatId: String) {
+        _state.update { s ->
+            s.copy(chats = s.chats.map { if (it.id == chatId) it.copy(unread = 0) else it })
+        }
+        runCatching { requestUnit("/chats/$chatId/read", method = "POST") }
+    }
+
+    private fun ensureSelectedContact(contacts: List<QeroContact>, chats: List<QeroChat>, currentId: String?): String? {
+        if (contacts.isEmpty()) return null
+        if (currentId != null && contacts.any { it.id == currentId }) return currentId
+        val unreadChat = chats.firstOrNull { it.unread > 0 }
+        if (unreadChat != null && contacts.any { it.id == unreadChat.contactId }) return unreadChat.contactId
+        return contacts.firstOrNull { !it.isDisabled }?.id ?: contacts.first().id
+    }
+
+    private fun saveToken(nextToken: String) {
+        currentToken = nextToken
+        val key = tokenPrefKey(studentUserId)
+        settings.prefs.edit().apply {
+            if (nextToken.isNotBlank()) putString(key, nextToken)
+            else {
+                remove(key)
+                if (!studentUserId.isNullOrBlank()) remove("qero_token")
+            }
+        }.apply()
+
+        tokenRefreshJob?.cancel()
+        tokenRefreshJob = null
+        if (nextToken.isNotBlank()) {
+            val expMs = getJwtExpMs(nextToken) ?: return
+            val delayMs = (expMs - System.currentTimeMillis() - 60_000L).coerceAtLeast(5_000L)
+            tokenRefreshJob = scope.launch {
+                delay(delayMs)
+                if (currentToken == nextToken) refreshToken(nextToken)
+            }
+        }
+    }
+
+    private suspend fun refreshToken(expectedToken: String?): String? = refreshMutex.withLock {
+        val tok = currentToken.ifBlank { expectedToken.orEmpty() }
+        if (tok.isBlank()) return@withLock null
+
+        if (canSyncWithStudentAccount() && _state.value.accountLinked) {
+            try {
+                val raw = bffApi.postJson(
+                    "/api/qero/session/refresh",
+                    JSONObject().put("failedToken", tok).toString(),
+                    JsonObject.serializer(),
+                    token = studentSessionToken
+                )
+                val newTok = raw["token"]?.jsonPrimitive?.content
+                if (!newTok.isNullOrBlank()) {
+                    saveToken(newTok)
+                    return@withLock newTok
+                }
+            } catch (err: cz.jonas.bakaplus.data.network.ApiException) {
+                if (err.statusCode == 401 || err.statusCode == 404) {
+                    _state.update { it.copy(accountLinked = false) }
+                    handleUnauthorized(err.message)
+                    return@withLock null
+                }
+            } catch (_: Exception) {
+            }
+            return@withLock null
+        }
+
+        return@withLock try {
+            val res = request(
+                "/auth/refresh",
+                JsonObject.serializer(),
+                method = "POST",
+                tokenOverride = tok,
+                skipAuthRefresh = true
+            )
+            val newTok = res["token"]?.jsonPrimitive?.content
+            if (!newTok.isNullOrBlank()) {
+                saveToken(newTok)
+                newTok
+            } else null
+        } catch (err: QeroApiError) {
+            if (err.status == 401) handleUnauthorized(err.message)
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun handleUnauthorized(message: String?) {
+        clearSessionState(clearSavedToken = true)
+        _state.update {
+            it.copy(
+                accountLinked = false,
+                authError = message ?: "Přihlášení v Qero vypršelo, přihlas se prosím znovu."
+            )
+        }
+    }
+
+    private fun clearSessionState(clearSavedToken: Boolean) {
+        stomp.disconnect()
+        tokenRefreshJob?.cancel()
+        tokenRefreshJob = null
+        stopTypingJobs.values.forEach { it.cancel() }
+        stopTypingJobs.clear()
+        remoteTypingResetJobs.values.forEach { it.cancel() }
+        remoteTypingResetJobs.clear()
+        activeTypingChats.clear()
+        lastSentTypingAt.clear()
+        if (clearSavedToken) saveToken("") else currentToken = ""
+        _state.update { s ->
+            QeroUiState(
+                apiHost = s.apiHost,
+                initializing = false
+            )
+        }
+    }
+
+    private suspend fun <T> request(
+        path: String,
+        deserializer: DeserializationStrategy<T>,
+        method: String = "GET",
+        bodyJson: String? = null,
+        auth: Boolean = true,
+        tokenOverride: String? = null,
+        skipAuthRefresh: Boolean = false
+    ): T {
+        val raw = executeRaw(path, method, bodyJson, auth, tokenOverride, skipAuthRefresh)
+        return withContext(Dispatchers.Default) {
+            json.decodeFromString(deserializer, raw)
+        }
+    }
+
+    private suspend fun requestUnit(
+        path: String,
+        method: String = "POST",
+        bodyJson: String? = null,
+        tokenOverride: String? = null,
+        skipAuthRefresh: Boolean = false
+    ) {
+        executeRaw(path, method, bodyJson, auth = true, tokenOverride = tokenOverride, skipAuthRefresh = skipAuthRefresh)
+    }
+
+    private suspend fun executeRaw(
+        path: String,
+        method: String,
+        bodyJson: String?,
+        auth: Boolean,
+        tokenOverride: String?,
+        skipAuthRefresh: Boolean
+    ): String {
+        val tok = tokenOverride ?: currentToken
+        val url = "${normalizeQeroHost(_state.value.apiHost)}/v1$path"
+        val pair = withContext(Dispatchers.IO) {
+            val builder = Request.Builder().url(url).header("Accept", "application/json")
+            if (auth && tok.isNotBlank()) builder.header("Authorization", "Bearer $tok")
+            val body = bodyJson?.toRequestBody(JSON_MEDIA_TYPE)
+            when (method) {
+                "GET" -> builder.get()
+                "DELETE" -> if (body != null) builder.delete(body) else builder.delete()
+                else -> builder.method(method, body ?: "{}".toRequestBody(JSON_MEDIA_TYPE))
+            }
+            httpClient.newCall(builder.build()).execute().use { resp ->
+                resp.code to resp.body.string()
+            }
+        }
+        val (code, rawBody) = pair
+        if (code == 401 && auth && !skipAuthRefresh) {
+            val newTok = refreshToken(tok)
+            if (!newTok.isNullOrBlank()) {
+                return executeRaw(path, method, bodyJson, auth = true, tokenOverride = newTok, skipAuthRefresh = true)
+            }
+        }
+        if (code !in 200..299) {
+            val msg = runCatching {
+                val el = json.parseToJsonElement(rawBody).jsonObject
+                el["message"]?.jsonPrimitive?.content ?: el["error"]?.jsonPrimitive?.content
+            }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Chyba komunikace ($code)"
+            throw QeroApiError(code, msg)
+        }
+        return rawBody
+    }
+
+    companion object {
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        fun validateQeroPassword(password: String): String? {
+            if (password.length !in 6..50) return "Heslo musí mít 6 až 50 znaků."
+            if (password.toByteArray(Charsets.UTF_8).size > 72) return "Heslo může mít maximálně 72 bajtů."
+            return null
+        }
+
+        private fun decodeJwtJson(token: String): JSONObject? = runCatching {
+            val parts = token.split('.')
+            if (parts.size < 2) return null
+            val bytes = Base64.decode(parts[1], Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+            JSONObject(String(bytes, Charsets.UTF_8))
+        }.getOrNull()
+
+        private fun getJwtExpMs(token: String): Long? {
+            val exp = decodeJwtJson(token)?.optDouble("exp", -1.0) ?: -1.0
+            return if (exp > 0) (exp * 1000.0).toLong() else null
+        }
+
+        private fun hasJwtSessionId(token: String): Boolean =
+            !decodeJwtJson(token)?.optString("sid", "").isNullOrBlank()
+
+        fun parseQeroTimestampMs(raw: String?): Long {
+            if (raw.isNullOrBlank()) return 0L
+            return runCatching { Instant.parse(raw.trim()).toEpochMilli() }
+                .recoverCatching { OffsetDateTime.parse(raw.trim()).toInstant().toEpochMilli() }
+                .recoverCatching {
+                    LocalDateTime.parse(raw.trim().replace(' ', 'T'))
+                        .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                }
+                .getOrDefault(0L)
+        }
+
+        fun formatQeroTime(raw: String?): String {
+            val ms = parseQeroTimestampMs(raw)
+            if (ms <= 0L) return ""
+            val ldt = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalTime()
+            return ldt.format(DateTimeFormatter.ofPattern("HH:mm"))
+        }
+
+        fun formatQeroDayKey(raw: String?): String {
+            val ms = parseQeroTimestampMs(raw)
+            if (ms <= 0L) return ""
+            return Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate().toString()
+        }
+
+        fun formatQeroDayLabel(raw: String?): String {
+            val ms = parseQeroTimestampMs(raw)
+            if (ms <= 0L) return ""
+            val d = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()
+            val today = LocalDate.now()
+            return when (d) {
+                today -> "Dnes"
+                today.minusDays(1) -> "Včera"
+                else -> "${d.dayOfMonth}. ${d.monthValue}. ${d.year}"
+            }
+        }
+
+        fun initials(name: String?): String {
+            val clean = name.orEmpty().trim()
+            if (clean.isEmpty()) return "?"
+            val parts = clean.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            return if (parts.size >= 2) "${parts[0][0]}${parts[1][0]}".uppercase()
+            else clean.take(2).uppercase()
+        }
+    }
+}

@@ -1,0 +1,1341 @@
+package cz.jonas.bakaplus.ui.screens.timetable
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import cz.jonas.bakaplus.data.model.TimetableDay
+import cz.jonas.bakaplus.data.model.TimetableHour
+import cz.jonas.bakaplus.ui.components.TimetableGridSkeleton
+import cz.jonas.bakaplus.ui.theme.LocalStudentColors
+import cz.jonas.bakaplus.ui.viewmodel.AppUiState
+import cz.jonas.bakaplus.ui.viewmodel.UiHomework
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.Surface
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.overScrollHorizontal
+import top.yukonga.miuix.kmp.utils.overScrollVertical
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.time.temporal.TemporalAdjusters
+
+internal data class PeriodColumn(
+    val key: String,
+    val label: String,
+    val beginTime: String,
+    val endTime: String,
+    val startMin: Int?,
+    val endMin: Int?,
+    val sortOrder: Int
+)
+
+internal data class TimetableGridData(
+    val columns: List<PeriodColumn>,
+    val rows: List<Pair<TimetableDay, List<List<TimetableHour>?>>>
+)
+
+@Composable
+fun TimetablePage(
+    uiState: AppUiState,
+    bottomPadding: PaddingValues,
+    onLoadWeek: (weekOffset: Int, permanent: Boolean) -> Unit,
+    onOpenMarksTab: () -> Unit,
+    onOpenHomeworksTab: () -> Unit,
+    onTogglePrivacyBlur: () -> Unit = {},
+    onToast: (String, Boolean) -> Unit = { _, _ -> }
+) {
+    val sem = LocalStudentColors.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var nowMinutes by remember { mutableFloatStateOf(currentMinutesFloat()) }
+    var selectedLesson by remember { mutableStateOf<Pair<TimetableDay, TimetableHour>?>(null) }
+    var exporting by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowMinutes = currentMinutesFloat()
+            delay(15_000L)
+        }
+    }
+
+    val todayIso = remember { LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE) }
+    val grid = remember(uiState.timetableDays) { buildTimetableGrid(uiState.timetableDays) }
+    val weekRangeLabel = remember(uiState.timetableDays, uiState.weekOffset) {
+        computeWeekRangeLabel(uiState.timetableDays, uiState.weekOffset)
+    }
+    val showAverage = uiState.widgetsPrefs.showAverage
+    val showHomeworks = uiState.widgetsPrefs.showHomeworks
+    val showPermanentBtn = uiState.widgetsPrefs.showPermanentBtn
+    val showDownloadBtn = uiState.widgetsPrefs.showDownloadBtn
+    val activeHomeworkKeys = remember(uiState.activeHomeworks) {
+        val keys = HashSet<String>()
+        for (hw in uiState.activeHomeworks) {
+            if (hw.isDone) continue
+            val d = hw.deadlineIso.take(10)
+            val s = hw.subject.trim().lowercase()
+            if (d.isNotEmpty() && s.isNotEmpty()) {
+                keys.add("${d}_$s")
+            }
+        }
+        keys
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(
+                start = 12.dp,
+                end = 12.dp,
+                top = 8.dp,
+                bottom = bottomPadding.calculateBottomPadding() + 8.dp
+            ),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // 1. Horní přepínač týdne (přesně jako Dashboard.svelte)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (!uiState.isPermanentTimetable) {
+                Surface(
+                    modifier = Modifier
+                        .width(58.dp)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onLoadWeek(uiState.weekOffset - 1, false) },
+                    shape = RoundedCornerShape(12.dp),
+                    color = MiuixTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                            contentDescription = "Předchozí týden",
+                            tint = MiuixTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                val isCurrentWeek = uiState.weekOffset == 0
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(enabled = !isCurrentWeek) { onLoadWeek(0, false) },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isCurrentWeek) {
+                        if (sem.isDark) Color.White.copy(alpha = 0.05f) else Color.White
+                    } else {
+                        sem.accentBlue.copy(alpha = 0.16f)
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .border(
+                                1.dp,
+                                if (isCurrentWeek) MiuixTheme.colorScheme.outline.copy(alpha = 0.2f)
+                                else sem.accentBlue.copy(alpha = 0.35f),
+                                RoundedCornerShape(12.dp)
+                            )
+                            .padding(horizontal = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isCurrentWeek) "Tento týden" else "Zpět na aktuální",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isCurrentWeek) MiuixTheme.colorScheme.onSurface else sem.accentBlue,
+                            maxLines = 1
+                        )
+                        if (weekRangeLabel.isNotEmpty()) {
+                            Text(
+                                text = " • $weekRangeLabel",
+                                fontSize = 12.sp,
+                                color = if (isCurrentWeek) MiuixTheme.colorScheme.onSurfaceVariantSummary else sem.accentBlue.copy(alpha = 0.8f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .width(58.dp)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onLoadWeek(uiState.weekOffset + 1, false) },
+                    shape = RoundedCornerShape(12.dp),
+                    color = MiuixTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "Další týden",
+                            tint = MiuixTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            } else {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(12.dp)),
+                    shape = RoundedCornerShape(12.dp),
+                    color = sem.accentBlue.copy(alpha = 0.14f)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .border(1.dp, sem.accentBlue.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CalendarMonth,
+                            contentDescription = null,
+                            tint = sem.accentBlue,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Stálý rozvrh",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = sem.accentBlue
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2. Matice rozvrhu (dynamická výška podle displeje: Po-Pá vlevo, nahoře čísla hodin + časy, uprostřed čtvercové dlaždice)
+        BoxWithConstraints(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            val rowCount = grid.rows.size.coerceAtLeast(1)
+            val gapDp = 6.dp
+            val headerHeight = 34.dp
+            val cardPad = 6.dp
+            val availForRows = maxHeight - cardPad * 2 - headerHeight - (gapDp * rowCount)
+            val cellSizeDp = (availForRows / rowCount).coerceIn(48.dp, 128.dp)
+            val needsVerticalScroll = availForRows < (48.dp * rowCount)
+
+            val hLazyState = rememberLazyListState()
+            val vScrollState = rememberScrollState()
+
+            val cardBg = when {
+                !sem.isDark -> Color.White
+                sem.isAmoled -> Color(0xFF101014)
+                else -> Color(0xFF1C1C21)
+            }
+            val cardBorder = if (sem.isDark) Color.White.copy(alpha = 0.14f) else Color(0xFFE2E8F0)
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(cardBg)
+                    .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
+                    .padding(cardPad)
+            ) {
+                if (grid.columns.isEmpty() || grid.rows.isEmpty()) {
+                    if (uiState.isLoading || uiState.isTimetableLoading) {
+                        TimetableGridSkeleton()
+                    } else {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Prázdniny nebo žádný rozvrh",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            )
+                        }
+                    }
+                } else {
+                    val hasTodayRow = !uiState.isPermanentTimetable &&
+                        grid.rows.any { it.first.date == todayIso }
+                    val activeColIdx = if (hasTodayRow) {
+                        grid.columns.indexOfFirst { col ->
+                            col.startMin != null && col.endMin != null && nowMinutes >= col.startMin && nowMinutes < col.endMin
+                        }
+                    } else -1
+                    val emptyTileBorder = if (sem.isDark) Color.White.copy(alpha = 0.09f) else Color(0xFFCBD5E1)
+                    val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f) }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (needsVerticalScroll) Modifier.overScrollVertical().verticalScroll(vScrollState, overscrollEffect = null)
+                                else Modifier
+                            ),
+                        horizontalArrangement = Arrangement.spacedBy(gapDp)
+                    ) {
+                        // Levý sloupec dní (40.dp široký, pevně připnutý)
+                        Column(
+                            modifier = Modifier.width(40.dp),
+                            verticalArrangement = Arrangement.spacedBy(gapDp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(headerHeight)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (sem.isDark) Color.White.copy(alpha = 0.04f) else Color(0xFFF1F5F9))
+                                    .border(1.dp, cardBorder.copy(alpha = 0.7f), RoundedCornerShape(8.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Schedule,
+                                    contentDescription = null,
+                                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+
+                            grid.rows.forEach { (day, _) ->
+                                val isToday = !uiState.isPermanentTimetable && day.date == todayIso
+                                val dayNum = day.date?.split("-")?.getOrNull(2)?.toIntOrNull()?.toString().orEmpty()
+                                val dayBg = when {
+                                    isToday && sem.isDark -> Color(0xFF3B82F6).copy(alpha = 0.18f)
+                                    isToday -> Color(0xFFEFF6FF)
+                                    sem.isDark -> Color.Black.copy(alpha = 0.25f)
+                                    else -> Color(0xFFF1F5F9)
+                                }
+                                val dayBorder = when {
+                                    isToday -> Color(0xFF3B82F6).copy(alpha = 0.45f)
+                                    else -> cardBorder.copy(alpha = 0.8f)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(cellSizeDp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(dayBg)
+                                        .border(if (isToday) 1.5.dp else 1.dp, dayBorder, RoundedCornerShape(12.dp))
+                                ) {
+                                    if (isToday) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(4.dp)
+                                                .size(5.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF3B82F6))
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier.fillMaxSize(),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Text(
+                                            text = day.dayName.take(2),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isToday) sem.accentBlue else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                        )
+                                        if (!uiState.isPermanentTimetable && dayNum.isNotEmpty()) {
+                                            Text(
+                                                text = "$dayNum.",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (isToday) sem.accentBlue.copy(alpha = 0.85f) else MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Pravá horizontálně posuvná mřížka hodin (pohlcuje horizontální přetažení, aby nepřepínalo taby)
+                        val blockPagerHorizontalSwipe = remember {
+                            object : NestedScrollConnection {
+                                override fun onPostScroll(
+                                    consumed: Offset,
+                                    available: Offset,
+                                    source: NestedScrollSource
+                                ): Offset = Offset(x = available.x, y = 0f)
+
+                                override suspend fun onPostFling(
+                                    consumed: Velocity,
+                                    available: Velocity
+                                ): Velocity = Velocity(x = available.x, y = 0f)
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .nestedScroll(blockPagerHorizontalSwipe)
+                                .overScrollHorizontal()
+                        ) {
+                            LazyRow(
+                                state = hLazyState,
+                                modifier = Modifier.fillMaxWidth(),
+                                overscrollEffect = null,
+                                horizontalArrangement = Arrangement.spacedBy(gapDp)
+                            ) {
+                                items(
+                                    count = grid.columns.size,
+                                    key = { grid.columns[it].key }
+                                ) { colIdx ->
+                                    val col = grid.columns[colIdx]
+                                    val isActiveCol = colIdx == activeColIdx
+                                    val colTimelineFraction: Float? = if (hasTodayRow && col.startMin != null && col.endMin != null && col.endMin > col.startMin && nowMinutes >= col.startMin && nowMinutes < col.endMin) {
+                                        ((nowMinutes - col.startMin) / (col.endMin - col.startMin)).coerceIn(0f, 1f)
+                                    } else null
+
+                                    Column(
+                                        modifier = Modifier
+                                            .width(cellSizeDp)
+                                            .then(
+                                                if (colTimelineFraction != null) {
+                                                    Modifier.drawWithContent {
+                                                        drawContent()
+                                                        val x = size.width * colTimelineFraction
+                                                        drawLine(
+                                                            color = Color(0xFFEF4444).copy(alpha = 0.85f),
+                                                            start = Offset(x, 6.dp.toPx()),
+                                                            end = Offset(x, size.height),
+                                                            strokeWidth = 1.5.dp.toPx(),
+                                                            pathEffect = dashEffect
+                                                        )
+                                                        drawCircle(
+                                                            color = Color(0xFFEF4444),
+                                                            radius = 3.5.dp.toPx(),
+                                                            center = Offset(x, 4.dp.toPx())
+                                                        )
+                                                    }
+                                                } else Modifier
+                                            ),
+                                        verticalArrangement = Arrangement.spacedBy(gapDp)
+                                    ) {
+                                        val hBg = when {
+                                            isActiveCol -> Color(0xFFEF4444).copy(alpha = if (sem.isDark) 0.16f else 0.10f)
+                                            sem.isDark -> Color.White.copy(alpha = 0.04f)
+                                            else -> Color(0xFFF1F5F9)
+                                        }
+                                        val hBorder = if (isActiveCol) Color(0xFFEF4444).copy(alpha = 0.35f) else cardBorder.copy(alpha = 0.7f)
+                                        Column(
+                                            modifier = Modifier
+                                                .width(cellSizeDp)
+                                                .height(headerHeight)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(hBg)
+                                                .border(1.dp, hBorder, RoundedCornerShape(8.dp))
+                                                .padding(horizontal = 2.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center
+                                        ) {
+                                            Text(
+                                                text = col.label,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Black,
+                                                color = if (isActiveCol) Color(0xFFEF4444) else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                            )
+                                            if (col.beginTime.isNotEmpty()) {
+                                                Text(
+                                                    text = "${shortClock(col.beginTime)}${if (col.endTime.isNotEmpty()) "–${shortClock(col.endTime)}" else ""}",
+                                                    fontSize = 8.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (isActiveCol) Color(0xFFEF4444).copy(alpha = 0.8f) else MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.7f),
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+
+                                        grid.rows.forEach { (day, cells) ->
+                                            val isToday = !uiState.isPermanentTimetable && day.date == todayIso
+                                            if (day.isHoliday || cells.isEmpty()) {
+                                                Spacer(Modifier.size(cellSizeDp))
+                                            } else {
+                                                val group = cells.getOrNull(colIdx)
+                                                if (group == null || (group.size == 1 && group[0].isEmpty && group[0].change == null)) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(cellSizeDp)
+                                                            .border(1.dp, emptyTileBorder, RoundedCornerShape(12.dp))
+                                                    )
+                                                } else {
+                                                    Column(
+                                                        modifier = Modifier.size(cellSizeDp),
+                                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                                    ) {
+                                                        group.forEach { hour ->
+                                                            val dStr = day.date?.take(10).orEmpty()
+                                                            val sName = hour.subjectName.trim().lowercase()
+                                                            val sShort = hour.subject.trim().lowercase()
+                                                            val lessonHasTask = dStr.isNotEmpty() && (
+                                                                (sName.isNotEmpty() && "${dStr}_$sName" in activeHomeworkKeys) ||
+                                                                    (sShort.isNotEmpty() && activeHomeworkKeys.any { it.startsWith("${dStr}_$sShort") })
+                                                                )
+                                                            MatrixLessonTile(
+                                                                hour = hour,
+                                                                compact = group.size > 1,
+                                                                isToday = isToday,
+                                                                nowMinutes = nowMinutes,
+                                                                showRecorded = uiState.showRecordedHighlight,
+                                                                hasTask = lessonHasTask,
+                                                                modifier = Modifier
+                                                                    .weight(1f)
+                                                                    .fillMaxWidth(),
+                                                                onClick = { selectedLesson = day to hour }
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Prázdninové / ředitelské pruhy připnuté přes celou šířku mřížky
+                            grid.rows.forEachIndexed { rowIdx, (day, cells) ->
+                                if (day.isHoliday || cells.isEmpty()) {
+                                    val isReditelske = day.description.contains("ředitelské", ignoreCase = true)
+                                    val topY = headerHeight + gapDp + ((cellSizeDp + gapDp) * rowIdx)
+                                    Box(
+                                        modifier = Modifier
+                                            .offset(y = topY)
+                                            .fillMaxWidth()
+                                            .height(cellSizeDp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(
+                                                if (isReditelske) Color(0xFF22C55E).copy(alpha = 0.14f)
+                                                else if (sem.isDark) Color(0xFF141418) else Color(0xFFF8FAFC)
+                                            )
+                                            .border(
+                                                1.dp,
+                                                if (isReditelske) Color(0xFF22C55E).copy(alpha = 0.4f) else cardBorder,
+                                                RoundedCornerShape(12.dp)
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = day.description.ifBlank { "Volno" },
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isReditelske) Color(0xFF34D399) else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(horizontal = 12.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Spodní stat karty (Průměr + Úkoly) + tlačítko Stálý rozvrh (jako Dashboard.svelte)
+        if (showAverage || showHomeworks) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (showAverage) {
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                if (uiState.privacyBlur) onTogglePrivacyBlur()
+                                else onOpenMarksTab()
+                            },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MiuixTheme.colorScheme.surfaceContainer
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Průměr",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            )
+                            Text(
+                                text = if (uiState.privacyBlur) "•••" else uiState.overallAverage,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MiuixTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+                if (showHomeworks) {
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onOpenHomeworksTab),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MiuixTheme.colorScheme.surfaceContainer
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Úkoly",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            )
+                            Text(
+                                text = uiState.pendingHomeworkCount.toString(),
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (uiState.pendingHomeworkCount > 0) Color(0xFFEF4444) else MiuixTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Tlačítka Stálý rozvrh + Stáhnout rozvrh (jako Dashboard.svelte)
+        if (showPermanentBtn || showDownloadBtn) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (showPermanentBtn) {
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onLoadWeek(0, !uiState.isPermanentTimetable) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (uiState.isPermanentTimetable) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.isPermanentTimetable) Icons.Rounded.Home else Icons.Rounded.CalendarMonth,
+                                contentDescription = null,
+                                tint = if (uiState.isPermanentTimetable) Color.White else MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (uiState.isPermanentTimetable) "Aktuální týden" else "Stálý rozvrh",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (uiState.isPermanentTimetable) Color.White else MiuixTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                if (showDownloadBtn) {
+                    val hasGrid = grid.columns.isNotEmpty() && grid.rows.isNotEmpty()
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = !exporting && hasGrid) {
+                                exporting = true
+                                val title = if (uiState.isPermanentTimetable) "Stálý rozvrh" else weekRangeLabel.ifBlank { "Rozvrh" }
+                                scope.launch {
+                                    TimetableExporter.saveTimetablePng(
+                                        context = context,
+                                        days = uiState.timetableDays,
+                                        weekTitle = title,
+                                        isDark = sem.isDark,
+                                        isAmoled = sem.isAmoled
+                                    ).onSuccess {
+                                        onToast("Rozvrh uložen do Galerie (Pictures/StudentPlus)", false)
+                                    }.onFailure { err ->
+                                        onToast(err.message ?: "Export rozvrhu selhal", true)
+                                    }
+                                    exporting = false
+                                }
+                            },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MiuixTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = null,
+                                tint = MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (exporting) "Ukládám…" else "Stáhnout rozvrh",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MiuixTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val activeDialog = selectedLesson
+    var cachedDialog by remember { mutableStateOf<Pair<TimetableDay, TimetableHour>?>(null) }
+    if (activeDialog != null) cachedDialog = activeDialog
+    val dialogData = activeDialog ?: cachedDialog
+    val dayNonEmptyHours = remember(dialogData?.first) {
+        dialogData?.first?.hours?.filter { !it.isEmpty || it.change != null }.orEmpty()
+    }
+    val currentHourIdx = dialogData?.let { (_, h) -> dayNonEmptyHours.indexOf(h) } ?: -1
+
+    OverlayBottomSheet(
+        show = activeDialog != null,
+        onDismissRequest = { selectedLesson = null },
+        onDismissFinished = { if (selectedLesson == null) cachedDialog = null }
+    ) {
+        val (day, h) = dialogData ?: return@OverlayBottomSheet
+        val canceled = isHourCanceled(h)
+        val innerCardBg = if (sem.isDark) Color.Black.copy(alpha = 0.28f) else Color.White
+        val innerCardBorder = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                    Text(
+                        text = if (canceled) "Odpadá" else h.subjectName.ifBlank { h.subject.ifBlank { "Hodina ${h.hour}" } },
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                    Row(
+                        modifier = Modifier.padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (h.room.isNotBlank() && h.room != "?" && !canceled) {
+                            Text(
+                                text = "Učebna ${h.room}",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = sem.accentBlue
+                            )
+                        }
+                        if (h.group.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MiuixTheme.colorScheme.surfaceContainerHigh
+                            ) {
+                                Text(
+                                    text = h.group,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        if (h.beginTime.isNotBlank() && h.endTime.isNotBlank()) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Schedule,
+                                    contentDescription = null,
+                                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "${h.beginTime} – ${h.endTime}",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                )
+                            }
+                        }
+                    }
+                }
+                Surface(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { selectedLesson = null },
+                    shape = RoundedCornerShape(10.dp),
+                    color = MiuixTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Zavřít",
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            if ((h.teacherName.isNotBlank() || h.teacher.isNotBlank()) && !canceled) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(innerCardBg)
+                        .border(1.dp, innerCardBorder, RoundedCornerShape(12.dp))
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Učitel", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        Text(h.teacherName.ifBlank { h.teacher }, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                    if (h.teacher.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MiuixTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            Text(
+                                text = h.teacher,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (h.theme.isNotBlank() && h.theme != "?") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(innerCardBg)
+                        .border(1.dp, innerCardBorder, RoundedCornerShape(12.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text("Téma", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    Text(h.theme, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+
+            if (h.notice.isNotBlank() && h.notice.trim() != h.theme.trim()) {
+                val skyColor = Color(0xFF38BDF8)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(skyColor.copy(alpha = 0.12f))
+                        .border(1.dp, skyColor.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text("Poznámka k hodině", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = skyColor)
+                    Text(h.notice, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+
+            if (h.change != null) {
+                val changeCol = if (canceled) sem.positive else sem.danger
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(changeCol.copy(alpha = 0.12f))
+                        .border(1.dp, changeCol.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text("Změna", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = changeCol)
+                    Text(
+                        h.change.description ?: h.change.typeName ?: "Změna v rozvrhu",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = changeCol
+                    )
+                }
+            }
+
+            if (dayNonEmptyHours.size > 1 && currentHourIdx >= 0) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = currentHourIdx > 0) {
+                                selectedLesson = day to dayNonEmptyHours[currentHourIdx - 1]
+                            },
+                        shape = RoundedCornerShape(10.dp),
+                        color = MiuixTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                contentDescription = "Předchozí",
+                                tint = MiuixTheme.colorScheme.onSurface.copy(alpha = if (currentHourIdx > 0) 1f else 0.25f)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Předmět ${currentHourIdx + 1} z ${dayNonEmptyHours.size}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                    Surface(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = currentHourIdx < dayNonEmptyHours.lastIndex) {
+                                selectedLesson = day to dayNonEmptyHours[currentHourIdx + 1]
+                            },
+                        shape = RoundedCornerShape(10.dp),
+                        color = MiuixTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = "Další",
+                                tint = MiuixTheme.colorScheme.onSurface.copy(alpha = if (currentHourIdx < dayNonEmptyHours.lastIndex) 1f else 0.25f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MatrixLessonTile(
+    hour: TimetableHour,
+    compact: Boolean,
+    isToday: Boolean,
+    nowMinutes: Float,
+    showRecorded: Boolean,
+    hasTask: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val sem = LocalStudentColors.current
+    val canceled = isHourCanceled(hour)
+    val changed = hour.change != null && !canceled
+    val recorded = hour.recorded && showRecorded
+    val hasNotice = hour.notice.isNotBlank() && hour.notice.trim() != hour.theme.trim()
+
+    val startMin = remember(hour.beginTime) { parseMin(hour.beginTime) }
+    val endMin = remember(hour.endTime) { parseMin(hour.endTime) }
+    val isCurrent = isToday && !canceled && startMin != null && endMin != null && endMin > startMin &&
+        nowMinutes >= startMin && nowMinutes < endMin
+    val progress = if (isCurrent) ((nowMinutes - startMin!!) / (endMin!! - startMin)).coerceIn(0f, 1f) else 0f
+
+    // Přesné barvy z store.svelte.ts getHourStyle()
+    val bg: Color
+    val borderColor: Color
+    val textColor: Color
+    when {
+        canceled -> {
+            bg = if (!sem.isDark) Color(0xFF10B981).copy(alpha = 0.12f) else Color(0xFF22C55E).copy(alpha = 0.20f)
+            borderColor = if (!sem.isDark) Color(0xFF10B981).copy(alpha = 0.35f) else Color(0xFF22C55E).copy(alpha = 0.45f)
+            textColor = if (!sem.isDark) Color(0xFF047857) else Color(0xFF4ADE80)
+        }
+        changed -> {
+            bg = if (!sem.isDark) Color(0xFFF43F5E).copy(alpha = 0.12f) else Color(0xFFEF4444).copy(alpha = 0.20f)
+            borderColor = if (recorded) Color(0xFF38BDF8).copy(alpha = 0.65f) else Color(0xFFEF4444).copy(alpha = 0.45f)
+            textColor = if (!sem.isDark) Color(0xFFBE123C) else Color(0xFFF87171)
+        }
+        recorded -> {
+            bg = if (!sem.isDark) Color(0xFF0EA5E9).copy(alpha = 0.12f) else Color(0xFF38BDF8).copy(alpha = 0.14f)
+            borderColor = if (!sem.isDark) Color(0xFF0EA5E9).copy(alpha = 0.35f) else Color(0xFF38BDF8).copy(alpha = 0.38f)
+            textColor = if (!sem.isDark) Color(0xFF075985) else Color(0xFF7DD3FC)
+        }
+        else -> {
+            bg = when {
+                !sem.isDark -> Color(0xFFF1F5F9)
+                sem.isAmoled -> Color.White.copy(alpha = 0.05f)
+                else -> Color(0xFF242429)
+            }
+            borderColor = when {
+                !sem.isDark -> Color(0xFFE2E8F0)
+                sem.isAmoled -> Color.White.copy(alpha = 0.10f)
+                else -> Color.White.copy(alpha = 0.15f)
+            }
+            textColor = MiuixTheme.colorScheme.onSurface
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .border(
+                width = if (isCurrent) 1.5.dp else 1.dp,
+                color = if (isCurrent) Color(0xFFEF4444).copy(alpha = 0.55f) else borderColor,
+                shape = RoundedCornerShape(12.dp)
+            )
+            .clickable(onClick = onClick)
+    ) {
+        if (isCurrent) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(progress)
+                    .background(Color(0xFFEF4444).copy(alpha = 0.08f))
+            )
+        }
+
+        if (hasNotice || hasTask) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (hasNotice) {
+                    Box(Modifier.size(5.dp).clip(CircleShape).background(Color(0xFF38BDF8)))
+                }
+                if (hasTask) {
+                    Box(Modifier.size(5.dp).clip(CircleShape).background(Color(0xFFF97316)))
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 3.dp, vertical = if (compact) 2.dp else 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            if (!compact) {
+                Text(
+                    text = hour.group,
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = textColor.copy(alpha = 0.55f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = getTileSubject(hour, canceled),
+                    fontSize = if (compact) 11.sp else 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = textColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
+            if (!compact) {
+                Text(
+                    text = if (!canceled && hour.room.isNotBlank()) hour.room else " ",
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = textColor.copy(alpha = 0.6f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+internal fun buildTimetableGrid(days: List<TimetableDay>): TimetableGridData {
+    if (days.isEmpty()) return TimetableGridData(emptyList(), emptyList())
+    val colMap = LinkedHashMap<String, PeriodColumn>()
+    val groupedDays = days.map { day ->
+        val groups = groupDayHours(day.hours)
+        day to groups
+    }
+
+    for ((day, groups) in groupedDays) {
+        if (day.isHoliday) continue
+        groups.forEachIndexed { idx, group ->
+            val h = group.firstOrNull() ?: return@forEachIndexed
+            val bt = shortClock(h.beginTime)
+            val et = shortClock(h.endTime)
+            val startMin = parseMin(h.beginTime)
+            val endMin = parseMin(h.endTime)
+            val key = colKeyFor(h, idx)
+            val rawCap = h.caption.trim()
+            val fallbackCap = rawCap.ifEmpty { h.hour.toString() }
+            val existing = colMap[key]
+            if (existing != null) {
+                if (!h.isEmpty && rawCap.isNotEmpty()) {
+                    colMap[key] = existing.copy(label = formatPeriodLabel(rawCap))
+                }
+            } else {
+                colMap[key] = PeriodColumn(
+                    key = key,
+                    label = formatPeriodLabel(fallbackCap),
+                    beginTime = bt,
+                    endTime = et,
+                    startMin = startMin,
+                    endMin = endMin,
+                    sortOrder = startMin ?: (10000 + idx)
+                )
+            }
+        }
+    }
+
+    val columns = colMap.values.sortedBy { it.sortOrder }
+    val colIndexMap = columns.mapIndexed { idx, col -> col.key to idx }.toMap()
+
+    val rows = groupedDays.map { (day, groups) ->
+        if (day.isHoliday || groups.isEmpty()) {
+            day to emptyList<List<TimetableHour>?>()
+        } else {
+            val rowCells = MutableList<List<TimetableHour>?>(columns.size) { null }
+            groups.forEachIndexed { idx, group ->
+                val h = group.firstOrNull() ?: return@forEachIndexed
+                val cIdx = colIndexMap[colKeyFor(h, idx)]
+                if (cIdx != null) rowCells[cIdx] = group
+            }
+            day to rowCells
+        }
+    }
+    return TimetableGridData(columns, rows)
+}
+
+private fun groupDayHours(hours: List<TimetableHour>): List<List<TimetableHour>> {
+    if (hours.isEmpty()) return emptyList()
+    val buckets = LinkedHashMap<String, MutableList<TimetableHour>>()
+    hours.forEachIndexed { idx, h ->
+        val bt = shortClock(h.beginTime)
+        val key = when {
+            bt.isNotEmpty() -> "t:$bt"
+            h.caption.isNotBlank() -> "c:${h.caption.trim()}"
+            else -> "h:${h.hour}_$idx"
+        }
+        buckets.getOrPut(key) { mutableListOf() }.add(h)
+    }
+    return buckets.values.toList()
+}
+
+private fun colKeyFor(h: TimetableHour, idx: Int): String {
+    val bt = shortClock(h.beginTime)
+    if (bt.isNotEmpty()) return "t:$bt"
+    if (h.caption.isNotBlank()) return "c:${h.caption.trim()}"
+    return "i:$idx"
+}
+
+private fun formatPeriodLabel(raw: String): String {
+    val s = raw.trim()
+    if (s.isEmpty()) return ""
+    return if (s.all { it.isDigit() }) "$s." else s
+}
+
+private fun shortClock(raw: String): String {
+    val s = raw.trim().take(5)
+    return if (s.startsWith("0") && s.length >= 4 && s[2] == ':') s.substring(1) else s
+}
+
+private fun parseMin(raw: String): Int? = runCatching {
+    val parts = raw.trim().split(":")
+    if (parts.size >= 2) parts[0].toInt() * 60 + parts[1].toInt() else null
+}.getOrNull()
+
+private fun currentMinutesFloat(): Float {
+    val now = LocalTime.now()
+    return now.hour * 60f + now.minute + now.second / 60f
+}
+
+private fun computeTimelineOffsetDp(
+    columns: List<PeriodColumn>,
+    nowMinutes: Float,
+    cellSize: Dp,
+    gap: Dp
+): Dp? {
+    if (columns.isEmpty()) return null
+    val cellPx = cellSize.value
+    val gapPx = gap.value
+    for (i in columns.indices) {
+        val col = columns[i]
+        val s = col.startMin
+        val e = col.endMin
+        if (s != null && e != null && e > s && nowMinutes >= s && nowMinutes < e) {
+            val p = ((nowMinutes - s) / (e - s)).coerceIn(0f, 1f)
+            return ((cellPx * (i + p)) + (i * gapPx)).dp
+        }
+        if (i < columns.lastIndex) {
+            val next = columns[i + 1]
+            val ns = next.startMin
+            if (e != null && ns != null && ns > e && nowMinutes >= e && nowMinutes < ns) {
+                val b = ((nowMinutes - e) / (ns - e)).coerceIn(0f, 1f)
+                return ((cellPx * (i + 1)) + ((i + b) * gapPx)).dp
+            }
+        }
+    }
+    return null
+}
+
+internal fun isHourCanceledPublic(hour: TimetableHour): Boolean = isHourCanceled(hour)
+
+internal fun getTileSubjectPublic(hour: TimetableHour): String = getTileSubject(hour, isHourCanceled(hour))
+
+private fun isHourCanceled(hour: TimetableHour): Boolean {
+    val type = hour.change?.type?.trim().orEmpty()
+    val desc = hour.change?.description?.lowercase().orEmpty()
+    val typeName = hour.change?.typeName?.lowercase().orEmpty()
+    if (desc.contains("projekt") || typeName.contains("projekt") ||
+        desc.contains("exkurze") || desc.contains("výlet") || desc.contains("akce") ||
+        typeName.contains("exkurze") || typeName.contains("výlet") || typeName.contains("akce")
+    ) {
+        return false
+    }
+    return type.equals("Canceled", true) || type.equals("Removed", true) ||
+        desc.contains("zrušeno") || desc.contains("odpadá") || desc.contains("absence") ||
+        desc.contains("ředitelské volno") || typeName.contains("ředitelské volno")
+}
+
+private fun getTileSubject(hour: TimetableHour, canceled: Boolean): String {
+    if (canceled) return ""
+    val desc = hour.change?.description?.lowercase().orEmpty()
+    val typeName = hour.change?.typeName?.lowercase().orEmpty()
+    if (desc.contains("projekt") || typeName.contains("projekt")) return "Projekt"
+    if (desc.contains("exkurze") || typeName.contains("exkurze")) return "Exkurze"
+    if (desc.contains("výlet") || typeName.contains("výlet")) return "Výlet"
+    if (desc.contains("akce") || typeName.contains("akce")) return "Akce"
+
+    val subj = hour.subject.trim()
+    if (subj.isNotEmpty() && subj != "?" && subj != "Neznámý předmět") return subj
+    if (!hour.change?.typeName.isNullOrBlank()) {
+        val parts = hour.change!!.typeName!!.split(" ").filter { it.isNotBlank() }
+        return if (parts.size > 1) parts.joinToString("") { it.first().uppercaseChar().toString() }
+        else hour.change.typeName!!.take(3)
+    }
+    return if (hour.theme.isNotBlank() && hour.theme != "?") hour.theme else ""
+}
+
+private fun hasHomeworkForLesson(homeworks: List<UiHomework>, hour: TimetableHour, dateStr: String?): Boolean {
+    if (dateStr.isNullOrBlank() || homeworks.isEmpty()) return false
+    val subjName = hour.subjectName.trim().lowercase()
+    val subj = hour.subject.trim().lowercase()
+    return homeworks.any { hw ->
+        !hw.isDone && hw.deadlineIso.startsWith(dateStr) && (
+            (subjName.isNotEmpty() && hw.subject.lowercase() == subjName) ||
+                (subj.isNotEmpty() && hw.subject.lowercase().startsWith(subj))
+            )
+    }
+}
+
+private fun computeWeekRangeLabel(days: List<TimetableDay>, weekOffset: Int): String {
+    val firstDate = days.firstOrNull { !it.date.isNullOrBlank() }?.date?.let { runCatching { LocalDate.parse(it.take(10)) }.getOrNull() }
+    val lastDate = days.lastOrNull { !it.date.isNullOrBlank() }?.date?.let { runCatching { LocalDate.parse(it.take(10)) }.getOrNull() }
+    val start = firstDate ?: LocalDate.now().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).plusWeeks(weekOffset.toLong())
+    val end = lastDate ?: start.plusDays(4)
+    return "${start.dayOfMonth}. ${start.monthValue}. – ${end.dayOfMonth}. ${end.monthValue}."
+}

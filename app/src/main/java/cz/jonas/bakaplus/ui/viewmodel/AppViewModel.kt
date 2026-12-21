@@ -1,0 +1,1620 @@
+package cz.jonas.bakaplus.ui.viewmodel
+
+import android.content.SharedPreferences
+import android.os.Build
+import android.provider.Settings
+import android.text.Html
+import androidx.compose.runtime.Immutable
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import cz.jonas.bakaplus.BuildConfig
+import cz.jonas.bakaplus.data.model.AbsenceData
+import cz.jonas.bakaplus.data.model.CentralUser
+import cz.jonas.bakaplus.data.model.CertificateTerm
+import cz.jonas.bakaplus.data.model.DashboardDataResponse
+import cz.jonas.bakaplus.data.model.HistorySubjectGroup
+import cz.jonas.bakaplus.data.model.HomeworkItem
+import cz.jonas.bakaplus.data.model.KomensMessage
+import cz.jonas.bakaplus.data.model.LatestReleaseInfo
+import cz.jonas.bakaplus.data.model.LinkChoice
+import cz.jonas.bakaplus.data.model.LinkedSchoolAccount
+import cz.jonas.bakaplus.data.model.MarkItem
+import cz.jonas.bakaplus.data.model.MarkSubject
+import cz.jonas.bakaplus.data.model.PedagogicalMeasure
+import cz.jonas.bakaplus.data.model.SchoolInfo
+import cz.jonas.bakaplus.data.model.SessionPayload
+import cz.jonas.bakaplus.data.model.StravaCanteen
+import cz.jonas.bakaplus.data.model.StravaMealItem
+import cz.jonas.bakaplus.data.model.StravaParsedData
+import cz.jonas.bakaplus.data.model.StravaSummary
+import cz.jonas.bakaplus.data.model.TimetableDay
+import cz.jonas.bakaplus.data.network.ApiException
+import cz.jonas.bakaplus.data.network.BffApiClient
+import cz.jonas.bakaplus.data.repository.AppThemeMode
+import cz.jonas.bakaplus.data.repository.DashboardWidgetsPrefs
+import cz.jonas.bakaplus.data.repository.MainTab
+import cz.jonas.bakaplus.data.repository.SettingsRepository
+import cz.jonas.bakaplus.data.repository.SettingsRepositoryImpl
+import cz.jonas.bakaplus.data.repository.StudentRepository
+import cz.jonas.bakaplus.data.repository.StudentRepositoryImpl
+import cz.jonas.bakaplus.notifications.AccountNotifConfig
+import cz.jonas.bakaplus.notifications.LessonAlarmScheduler
+import cz.jonas.bakaplus.notifications.NotificationPrefs
+import cz.jonas.bakaplus.studentApp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.json.JSONObject
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.temporal.TemporalAdjusters
+import java.util.Locale
+
+sealed interface UiEffect {
+    data class Toast(val message: String, val isError: Boolean = false) : UiEffect
+    data class TriggerApkUpdate(val apkUrl: String) : UiEffect
+}
+
+@Immutable
+data class UiHomework(
+    val id: String,
+    val subject: String,
+    val plainText: String,
+    val deadlineIso: String,
+    val deadlineLabel: String,
+    val formattedDate: String,
+    val schoolYearTermLabel: String,
+    val deadlineDaysDelta: Long,
+    val isDone: Boolean,
+    val isLocked: Boolean
+)
+
+@Immutable
+data class UiKomensMessage(
+    val raw: KomensMessage,
+    val plainPreview: String,
+    val plainFull: String,
+    val formattedDate: String
+)
+
+@Immutable
+data class UiMarkEntry(
+    val raw: MarkItem,
+    val displayGrade: String,
+    val numericValue: Double?,
+    val isExcluded: Boolean = false,
+    val isSimulated: Boolean = false
+)
+
+@Immutable
+data class UiMarkSubject(
+    val subjectName: String,
+    val subjectAbbrev: String,
+    val isPointsOnly: Boolean,
+    val serverAverage: String,
+    val computedAverage: String,
+    val entries: List<UiMarkEntry>
+)
+
+@Immutable
+data class AppUiState(
+    val isBootstrapped: Boolean = false,
+    val isAuthenticated: Boolean = false,
+    val isUnlocked: Boolean = true,
+    val isGuest: Boolean = false,
+    val centralUser: CentralUser? = null,
+    val linkedAccounts: List<LinkedSchoolAccount> = emptyList(),
+    val activeAccountId: String = "",
+    val studentDisplayName: String = "",
+    val schools: List<SchoolInfo> = emptyList(),
+    val pendingLinkChoices: List<LinkChoice> = emptyList(),
+
+    val isLoading: Boolean = false,
+    val isRefreshing: Boolean = false,
+    val isTimetableLoading: Boolean = false,
+    val authLoading: Boolean = false,
+    val authError: String? = null,
+
+    val weekOffset: Int = 0,
+    val isPermanentTimetable: Boolean = false,
+    val timetableDays: List<TimetableDay> = emptyList(),
+
+    val subjects: List<UiMarkSubject> = emptyList(),
+    val overallAverage: String = "—",
+    val activeHomeworks: List<UiHomework> = emptyList(),
+    val historyHomeworks: List<UiHomework> = emptyList(),
+    val pendingHomeworkCount: Int = 0,
+
+    val receivedMessages: List<UiKomensMessage> = emptyList(),
+    val sentMessages: List<UiKomensMessage> = emptyList(),
+    val noticeboardMessages: List<UiKomensMessage> = emptyList(),
+    val unreadMessagesCount: Int = 0,
+
+    val certificates: List<CertificateTerm> = emptyList(),
+    val absence: AbsenceData? = null,
+    val measures: List<PedagogicalMeasure> = emptyList(),
+    val stravaCanteens: List<StravaCanteen> = emptyList(),
+    val stravaSummary: StravaSummary = StravaSummary(),
+    val stravaData: StravaParsedData? = null,
+    val stravaChanges: Map<String, Int> = emptyMap(),
+    val stravaLoading: Boolean = false,
+    val stravaSaving: Boolean = false,
+    val stravaStagingVeta: String? = null,
+    val historySubjects: List<HistorySubjectGroup> = emptyList(),
+    val historyLoading: Boolean = false,
+    val excuseSubmitting: Boolean = false,
+
+    val themeMode: AppThemeMode = AppThemeMode.AMOLED,
+    val defaultTab: MainTab = MainTab.TIMETABLE,
+    val defaultMarksView: String = "subjects",
+    val colorMarks: Boolean = true,
+    val hapticsEnabled: Boolean = true,
+    val enableBlur: Boolean = false,
+    val biometricLock: Boolean = false,
+    val privacyBlur: Boolean = false,
+    val blurName: Boolean = false,
+    val showRecordedHighlight: Boolean = true,
+    val hideTips: Boolean = false,
+    val includePointMarks: Boolean = false,
+    val defaultSimWeight: Int = 1,
+    val widgetsPrefs: DashboardWidgetsPrefs = DashboardWidgetsPrefs(),
+    val notifConfig: AccountNotifConfig = AccountNotifConfig(),
+    val latestRelease: LatestReleaseInfo? = null,
+    val updateProgress: Int? = null,
+    val devVerificationCode: String? = null
+)
+
+class AppViewModel(
+    private val savedStateHandle: SavedStateHandle
+) : ViewModel() {
+
+    private val settings: SettingsRepository = SettingsRepositoryImpl(studentApp)
+    private val repo: StudentRepository = StudentRepositoryImpl(
+        context = studentApp,
+        api = BffApiClient(studentApp.httpClient),
+        cache = studentApp.registryCache
+    )
+
+    private val dataMutex = Mutex()
+    private var refreshJob: Job? = null
+    private var timetableJob: Job? = null
+
+    private var rawDashboard: DashboardDataResponse? = null
+    private val excludedMarkKeys = mutableMapOf<String, Set<Int>>()
+    private val simulatedMarks = mutableMapOf<String, List<Pair<Double, Double>>>()
+
+    private val _uiState = MutableStateFlow(readInitialSettingsState())
+    val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
+
+    val selectedMainPage: StateFlow<Int> =
+        savedStateHandle.getStateFlow(KEY_SELECTED_PAGE, settings.defaultTab.index)
+
+    private val _effects = Channel<UiEffect>(Channel.BUFFERED)
+    val effects: Flow<UiEffect> = _effects.receiveAsFlow()
+
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        syncSettingsIntoState()
+    }
+
+    init {
+        settings.registerListener(prefsListener)
+        bootstrap()
+    }
+
+    override fun onCleared() {
+        settings.unregisterListener(prefsListener)
+    }
+
+    private fun readInitialSettingsState(): AppUiState {
+        val token = settings.sessionToken
+        val lock = settings.biometricLock && token.isNotBlank()
+        return AppUiState(
+            isAuthenticated = token.isNotBlank(),
+            isUnlocked = !lock,
+            isGuest = settings.isGuestSession,
+            activeAccountId = settings.activeAccountId,
+            themeMode = settings.themeMode,
+            defaultTab = settings.defaultTab,
+            defaultMarksView = settings.defaultMarksView,
+            colorMarks = settings.colorMarks,
+            hapticsEnabled = settings.hapticsEnabled,
+            enableBlur = settings.enableBlur,
+            biometricLock = settings.biometricLock,
+            privacyBlur = settings.privacyBlur,
+            blurName = settings.blurName,
+            showRecordedHighlight = settings.showRecordedHighlight,
+            hideTips = settings.hideTips,
+            includePointMarks = settings.includePointMarks,
+            defaultSimWeight = settings.defaultSimWeight,
+            widgetsPrefs = settings.widgetsPrefs,
+            notifConfig = NotificationPrefs.getForActiveAccount(settings.prefs)
+        )
+    }
+
+    private fun syncSettingsIntoState() {
+        _uiState.update {
+            it.copy(
+                themeMode = settings.themeMode,
+                defaultTab = settings.defaultTab,
+                defaultMarksView = settings.defaultMarksView,
+                colorMarks = settings.colorMarks,
+                hapticsEnabled = settings.hapticsEnabled,
+                enableBlur = settings.enableBlur,
+                biometricLock = settings.biometricLock,
+                privacyBlur = settings.privacyBlur,
+                blurName = settings.blurName,
+                showRecordedHighlight = settings.showRecordedHighlight,
+                hideTips = settings.hideTips,
+                includePointMarks = settings.includePointMarks,
+                defaultSimWeight = settings.defaultSimWeight,
+                widgetsPrefs = settings.widgetsPrefs,
+                notifConfig = NotificationPrefs.getForActiveAccount(settings.prefs)
+            )
+        }
+    }
+
+    fun initialMainPage(): Int = savedStateHandle[KEY_SELECTED_PAGE] ?: settings.defaultTab.index
+
+    private val _pageRequests = Channel<Int>(Channel.BUFFERED)
+    val pageRequests: Flow<Int> = _pageRequests.receiveAsFlow()
+
+    fun selectMainPage(page: Int) {
+        savedStateHandle[KEY_SELECTED_PAGE] = page.coerceIn(0, MainTab.entries.lastIndex)
+    }
+
+    fun selectMainTabById(tabId: String) {
+        val idx = MainTab.fromId(tabId).index
+        selectMainPage(idx)
+        _pageRequests.trySend(idx)
+    }
+
+    fun setUnlocked(unlocked: Boolean) {
+        _uiState.update { it.copy(isUnlocked = unlocked) }
+    }
+
+    fun bootstrap() {
+        viewModelScope.launch {
+            val token = settings.sessionToken
+            if (token.isBlank()) {
+                _uiState.update { it.copy(isBootstrapped = true, isAuthenticated = false) }
+                preloadSchools()
+                return@launch
+            }
+
+            _uiState.update { it.copy(isBootstrapped = true, isLoading = true) }
+
+            // Ověření relace přímo ze sítě (bez SWR; cache se použije jen při offline výpadku)
+            repo.getSessionMe(token)
+                .onSuccess { session ->
+                    val accId = resolveAccountId(session, settings.activeAccountId)
+                    repo.cacheSession(session)
+                    applySessionPayload(session, accId, persistToken = false)
+                    if (accId.isNotBlank()) {
+                        refreshAll(silent = false)
+                        registerPushIfPossible(token, accId)
+                    } else {
+                        _uiState.update { it.copy(isLoading = false) }
+                    }
+                }
+                .onFailure { err ->
+                    if (err is ApiException && err.isSessionExpired) {
+                        handleExpiredSession()
+                    } else {
+                        val cachedSession = repo.getCachedSession()
+                        val resolvedAccId = resolveAccountId(cachedSession, settings.activeAccountId)
+                        if (cachedSession != null) {
+                            applySessionPayload(cachedSession, resolvedAccId, persistToken = false)
+                        }
+                        val cachedDash = repo.getCachedDashboard(resolvedAccId)
+                        val cachedTt = repo.getCachedTimetable(resolvedAccId, currentWeekDateIso(0))
+                        if (cachedDash != null || cachedTt != null) {
+                            publishComputedData(cachedDash, cachedTt ?: emptyList())
+                            _effects.trySend(UiEffect.Toast("Offline režim – zobrazena uložená data"))
+                        } else {
+                            _effects.trySend(UiEffect.Toast(err.message ?: "Nepodařilo se spojit se serverem", true))
+                        }
+                        _uiState.update { it.copy(isLoading = false, isRefreshing = false) }
+                    }
+                }
+        }
+    }
+
+    fun preloadSchools() {
+        if (_uiState.value.schools.isNotEmpty()) return
+        viewModelScope.launch {
+            repo.getSchools().onSuccess { list ->
+                _uiState.update { it.copy(schools = list) }
+            }
+        }
+    }
+
+    fun loginCentral(identifier: String, password: String) {
+        if (identifier.isBlank() || password.isBlank()) {
+            _uiState.update { it.copy(authError = "Vyplň jméno/e-mail i heslo.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(authLoading = true, authError = null) }
+            repo.loginCentral(identifier, password)
+                .onSuccess { res ->
+                    onAuthSucceeded(res, isGuest = false)
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(authLoading = false, authError = err.message ?: "Přihlášení selhalo.") }
+                }
+        }
+    }
+
+    fun registerCentral(email: String, username: String, password: String, displayName: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(authLoading = true, authError = null) }
+            repo.registerCentral(email, username, password, displayName)
+                .onSuccess { res ->
+                    onAuthSucceeded(res, isGuest = false)
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(authLoading = false, authError = err.message ?: "Registrace selhala.") }
+                }
+        }
+    }
+
+    fun loginOneTime(
+        baseUrl: String,
+        username: String,
+        password: String,
+        provider: String,
+        selectedSubdomain: String? = null,
+        selectedUserId: String? = null
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(authLoading = true, authError = null) }
+            repo.loginOneTime(baseUrl, username, password, provider, selectedSubdomain, selectedUserId)
+                .onSuccess { res ->
+                    onAuthSucceeded(res, isGuest = true)
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(authLoading = false, authError = err.message ?: "Školní přihlášení selhalo.") }
+                }
+        }
+    }
+
+    private suspend fun onAuthSucceeded(res: SessionPayload, isGuest: Boolean) {
+        val token = res.sessionToken ?: settings.sessionToken
+        val accId = resolveAccountId(res, "")
+        settings.saveSession(token, res.user?.id.orEmpty(), accId, isGuest)
+        repo.cacheSession(res)
+        applySessionPayload(res, accId, persistToken = false)
+        _uiState.update {
+            it.copy(
+                authLoading = false,
+                authError = null,
+                isAuthenticated = true,
+                isUnlocked = true,
+                isGuest = isGuest
+            )
+        }
+        if (accId.isNotBlank()) {
+            refreshAll(silent = false)
+            registerPushIfPossible(token, accId)
+        }
+    }
+
+    fun linkSchoolAccount(
+        baseUrl: String,
+        username: String,
+        password: String,
+        provider: String,
+        selectedSubdomain: String? = null,
+        selectedUserId: String? = null,
+        onLinked: () -> Unit = {}
+    ) {
+        val token = settings.sessionToken
+        if (token.isBlank()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(authLoading = true, authError = null) }
+            repo.linkSchoolAccount(token, baseUrl, username, password, provider, selectedSubdomain, selectedUserId)
+                .onSuccess { res ->
+                    if (res.needAccountPick) {
+                        _uiState.update {
+                            it.copy(authLoading = false, pendingLinkChoices = res.choices)
+                        }
+                    } else {
+                        val updatedPayload = SessionPayload(
+                            user = res.user ?: _uiState.value.centralUser,
+                            linkedAccounts = res.linkedAccounts,
+                            strava = res.strava
+                        )
+                        val newActive = res.linkedAccounts.lastOrNull()?.id.orEmpty().ifBlank {
+                            resolveAccountId(updatedPayload, settings.activeAccountId)
+                        }
+                        repo.cacheSession(updatedPayload)
+                        applySessionPayload(updatedPayload, newActive, persistToken = true)
+                        _uiState.update {
+                            it.copy(authLoading = false, pendingLinkChoices = emptyList())
+                        }
+                        _effects.trySend(UiEffect.Toast("Školní účet připojen"))
+                        onLinked()
+                        refreshAll(silent = false)
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(authLoading = false, authError = err.message ?: "Připojení účtu selhalo.") }
+                }
+        }
+    }
+
+    fun clearLinkChoices() {
+        _uiState.update { it.copy(pendingLinkChoices = emptyList(), authError = null) }
+    }
+
+    fun switchAccount(accountId: String) {
+        if (accountId == _uiState.value.activeAccountId) return
+        viewModelScope.launch {
+            settings.activeAccountId = accountId
+            excludedMarkKeys.clear()
+            simulatedMarks.clear()
+            _uiState.update {
+                it.copy(
+                    activeAccountId = accountId,
+                    weekOffset = 0,
+                    isPermanentTimetable = false,
+                    stravaData = null,
+                    stravaChanges = emptyMap(),
+                    historySubjects = emptyList(),
+                    notifConfig = NotificationPrefs.getForActiveAccount(settings.prefs)
+                )
+            }
+            publishComputedData(null, emptyList())
+            refreshAll(silent = false)
+        }
+    }
+
+    fun setPrimaryAccount(accountId: String) {
+        val token = settings.sessionToken
+        if (token.isBlank()) return
+        viewModelScope.launch {
+            repo.setPrimaryAccount(token, accountId)
+                .onSuccess { session ->
+                    repo.cacheSession(session)
+                    applySessionPayload(session, settings.activeAccountId, persistToken = false)
+                    _effects.trySend(UiEffect.Toast("Primární účet uložen"))
+                }
+                .onFailure { err ->
+                    _effects.trySend(UiEffect.Toast(err.message ?: "Nepodařilo se uložit primární účet", true))
+                }
+        }
+    }
+
+    fun removeSchoolAccount(accountId: String) {
+        val token = settings.sessionToken
+        if (token.isBlank()) return
+        viewModelScope.launch {
+            repo.removeSchoolAccount(token, accountId)
+                .onSuccess { session ->
+                    val nextActive = resolveAccountId(session, "")
+                    repo.cacheSession(session)
+                    applySessionPayload(session, nextActive, persistToken = true)
+                    _effects.trySend(UiEffect.Toast("Školní účet odebrán"))
+                    if (nextActive.isNotBlank()) refreshAll(silent = false)
+                    else publishComputedData(null, emptyList())
+                }
+                .onFailure { err ->
+                    _effects.trySend(UiEffect.Toast(err.message ?: "Odebrání účtu selhalo", true))
+                }
+        }
+    }
+
+    fun refreshAll(silent: Boolean = false) {
+        val token = settings.sessionToken
+        val accountId = _uiState.value.activeAccountId
+        if (token.isBlank() || accountId.isBlank()) return
+
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isLoading = !silent && rawDashboard == null,
+                    isRefreshing = true
+                )
+            }
+            val dateIso = if (_uiState.value.isPermanentTimetable) null else currentWeekDateIso(_uiState.value.weekOffset)
+            val type = if (_uiState.value.isPermanentTimetable) "permanent" else "actual"
+
+            coroutineScope {
+                val dashDef = async { repo.fetchDashboard(token, accountId) }
+                val ttDef = async { repo.fetchTimetable(token, accountId, type, dateIso) }
+                val dashRes = dashDef.await()
+                val ttRes = ttDef.await()
+
+                var dash = dashRes.getOrNull() ?: rawDashboard
+                var tt = ttRes.getOrNull() ?: _uiState.value.timetableDays
+
+                dashRes.onFailure { err ->
+                    if (err is ApiException && err.isSessionExpired) {
+                        handleExpiredSession()
+                    } else if (err is ApiException && err.isProviderAuthExpired) {
+                        _effects.trySend(UiEffect.Toast("Relace školního účtu vypršela — obnov přihlášení v Účtech", true))
+                    } else {
+                        val offlineDash = if (dash == null) repo.getCachedDashboard(accountId) else null
+                        val offlineTt = if (tt.isEmpty()) repo.getCachedTimetable(accountId, if (permanentOrActualKey(_uiState.value.isPermanentTimetable, _uiState.value.weekOffset)) "permanent" else currentWeekDateIso(_uiState.value.weekOffset)) else null
+                        if (offlineDash != null) {
+                            dash = offlineDash
+                            if (offlineTt != null) tt = offlineTt
+                            if (!silent) _effects.trySend(UiEffect.Toast("Offline režim – zobrazena uložená data"))
+                        } else if (!silent) {
+                            _effects.trySend(UiEffect.Toast(err.message ?: "Nepodařilo se načíst data", true))
+                        }
+                    }
+                }
+                ttRes.onSuccess { days ->
+                    if (_uiState.value.weekOffset == 0 && !_uiState.value.isPermanentTimetable) {
+                        withContext(Dispatchers.IO) {
+                            repo.syncTimetableWidget(days)
+                        }
+                    }
+                }
+                publishComputedData(dash, tt)
+            }
+            _uiState.update { it.copy(isLoading = false, isRefreshing = false) }
+        }
+    }
+
+    private fun permanentOrActualKey(permanent: Boolean, weekOffset: Int): Boolean = permanent
+
+    fun loadTimetableWeek(weekOffset: Int, permanent: Boolean = false) {
+        val token = settings.sessionToken
+        val accountId = _uiState.value.activeAccountId
+        if (token.isBlank() || accountId.isBlank()) return
+
+        timetableJob?.cancel()
+        timetableJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    weekOffset = weekOffset,
+                    isPermanentTimetable = permanent,
+                    timetableDays = emptyList(),
+                    isTimetableLoading = true
+                )
+            }
+            val dateIso = if (permanent) null else currentWeekDateIso(weekOffset)
+            val type = if (permanent) "permanent" else "actual"
+            val cacheKey = if (permanent) "permanent" else (dateIso ?: "actual")
+
+            repo.fetchTimetable(token, accountId, type, dateIso)
+                .onSuccess { days ->
+                    _uiState.update { it.copy(timetableDays = days, isTimetableLoading = false) }
+                    if (weekOffset == 0 && !permanent) {
+                        withContext(Dispatchers.IO) { repo.syncTimetableWidget(days) }
+                    }
+                }
+                .onFailure { err ->
+                    val cached = repo.getCachedTimetable(accountId, cacheKey)
+                    if (cached != null) {
+                        _uiState.update { it.copy(timetableDays = cached, isTimetableLoading = false) }
+                        _effects.trySend(UiEffect.Toast("Offline rozvrh z mezipaměti"))
+                    } else {
+                        _uiState.update { it.copy(isTimetableLoading = false) }
+                        _effects.trySend(UiEffect.Toast(err.message ?: "Chyba načítání rozvrhu", true))
+                    }
+                }
+        }
+    }
+
+    fun toggleHomework(hw: UiHomework) {
+        val token = settings.sessionToken
+        val accountId = _uiState.value.activeAccountId
+        if (token.isBlank() || accountId.isBlank() || hw.isLocked) return
+
+        val nextDone = !hw.isDone
+        viewModelScope.launch {
+            dataMutex.withLock {
+                val updatedRaw = rawDashboard?.let { dash ->
+                    dash.copy(
+                        homeworksList = dash.homeworksList.map { item ->
+                            if (item.id == hw.id) item.copy(bakalariDone = nextDone) else item
+                        }
+                    )
+                }
+                if (updatedRaw != null) {
+                    rawDashboard = updatedRaw
+                    publishComputedDataLocked(updatedRaw, _uiState.value.timetableDays)
+                }
+            }
+            repo.setHomeworkDone(token, accountId, hw.id, nextDone)
+                .onFailure { err ->
+                    _effects.trySend(UiEffect.Toast(err.message ?: "Uložení úkolu selhalo", true))
+                    refreshAll(silent = true)
+                }
+        }
+    }
+
+    fun toggleExcludeMark(subjectName: String, markIndex: Int) {
+        viewModelScope.launch {
+            val current = excludedMarkKeys[subjectName].orEmpty()
+            excludedMarkKeys[subjectName] = if (markIndex in current) current - markIndex else current + markIndex
+            publishComputedData(rawDashboard, _uiState.value.timetableDays)
+        }
+    }
+
+    fun addSimulatedMark(subjectName: String, grade: Double, weight: Double = 1.0) {
+        viewModelScope.launch {
+            val w = if (weight > 0.0) weight else 1.0
+            val list = simulatedMarks[subjectName].orEmpty() + (grade to w)
+            simulatedMarks[subjectName] = list
+            publishComputedData(rawDashboard, _uiState.value.timetableDays)
+        }
+    }
+
+    fun removeSimulatedMark(subjectName: String, simIndex: Int) {
+        viewModelScope.launch {
+            val cur = simulatedMarks[subjectName].orEmpty()
+            if (simIndex in cur.indices) {
+                simulatedMarks[subjectName] = cur.filterIndexed { i, _ -> i != simIndex }
+                publishComputedData(rawDashboard, _uiState.value.timetableDays)
+            }
+        }
+    }
+
+    fun resetSubjectSimulation(subjectName: String) {
+        viewModelScope.launch {
+            excludedMarkKeys.remove(subjectName)
+            simulatedMarks.remove(subjectName)
+            publishComputedData(rawDashboard, _uiState.value.timetableDays)
+        }
+    }
+
+    fun markMessageRead(msg: UiKomensMessage) {
+        if (!msg.raw.unread) return
+        val token = settings.sessionToken
+        val accountId = _uiState.value.activeAccountId
+        if (token.isBlank() || accountId.isBlank()) return
+        viewModelScope.launch {
+            repo.markMessageRead(token, accountId, msg.raw.id).onSuccess {
+                val updated = rawDashboard?.let { dash ->
+                    dash.copy(
+                        messages = dash.messages.map {
+                            if (it.id == msg.raw.id) it.copy(unread = false) else it
+                        }
+                    )
+                }
+                if (updated != null) publishComputedData(updated, _uiState.value.timetableDays)
+            }
+        }
+    }
+
+    fun confirmMessage(msg: UiKomensMessage) {
+        if (!msg.raw.canConfirm || msg.raw.confirmed) return
+        val token = settings.sessionToken
+        val accountId = _uiState.value.activeAccountId
+        if (token.isBlank() || accountId.isBlank()) return
+        viewModelScope.launch {
+            repo.confirmMessage(token, accountId, msg.raw.id).onSuccess {
+                _effects.trySend(UiEffect.Toast("Zpráva potvrzena"))
+                val updated = rawDashboard?.let { dash ->
+                    dash.copy(
+                        messages = dash.messages.map {
+                            if (it.id == msg.raw.id) it.copy(confirmed = true, unread = false) else it
+                        }
+                    )
+                }
+                if (updated != null) publishComputedData(updated, _uiState.value.timetableDays)
+            }
+        }
+    }
+
+    fun loadNoticeboard() {
+        val token = settings.sessionToken
+        val accountId = _uiState.value.activeAccountId
+        if (token.isBlank() || accountId.isBlank()) return
+        viewModelScope.launch {
+            repo.fetchNoticeboard(token, accountId).onSuccess { list ->
+                val uiList = withContext(Dispatchers.Default) { list.map(::toUiKomens) }
+                _uiState.update { it.copy(noticeboardMessages = uiList) }
+            }
+        }
+    }
+
+    fun notifyToast(message: String, isError: Boolean = false) {
+        _effects.trySend(UiEffect.Toast(message, isError))
+    }
+
+    fun loadStravaCanteens() {
+        if (_uiState.value.stravaCanteens.isNotEmpty()) return
+        viewModelScope.launch {
+            repo.fetchStravaCanteens().onSuccess { list ->
+                _uiState.update { it.copy(stravaCanteens = list) }
+            }
+        }
+    }
+
+    fun loadStravaMenu(preferEdupage: Boolean = false) {
+        val token = settings.sessionToken
+        val accountId = _uiState.value.activeAccountId
+        if (token.isBlank() || accountId.isBlank()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(stravaLoading = true) }
+            val activeProvider = _uiState.value.linkedAccounts
+                .firstOrNull { it.id == accountId }?.provider ?: "bakalari"
+            val summary = repo.getStravaStatus(token).getOrNull() ?: _uiState.value.stravaSummary
+            val useEdupage = preferEdupage || (!summary.isLinked && activeProvider == "edupage")
+            _uiState.update { it.copy(stravaSummary = summary) }
+            repo.fetchStravaMenu(token, accountId, preferEdupage = useEdupage)
+                .onSuccess { data ->
+                    _uiState.update {
+                        it.copy(
+                            stravaData = data,
+                            stravaLoading = false,
+                            stravaChanges = emptyMap()
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(stravaLoading = false) }
+                    if (!useEdupage && summary.isLinked) {
+                        _effects.trySend(UiEffect.Toast(err.message ?: "Strava.cz není dostupná", true))
+                    }
+                }
+        }
+    }
+
+    fun connectStrava(cislo: String, jmeno: String, heslo: String) {
+        val token = settings.sessionToken
+        if (token.isBlank()) return
+        if (cislo.isBlank() || jmeno.isBlank() || heslo.isBlank()) {
+            _effects.trySend(UiEffect.Toast("Vyplň číslo jídelny, uživatelské jméno i heslo.", true))
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(stravaLoading = true) }
+            repo.saveStravaCredentials(token, cislo.trim(), jmeno.trim(), heslo)
+                .onSuccess { summary ->
+                    _uiState.update { it.copy(stravaSummary = summary) }
+                    _effects.trySend(UiEffect.Toast("Jídelna Strava.cz připojena"))
+                    loadStravaMenu()
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(stravaLoading = false) }
+                    _effects.trySend(UiEffect.Toast(err.message ?: "Přihlášení ke Strava.cz selhalo", true))
+                }
+        }
+    }
+
+    fun unlinkStrava() {
+        val token = settings.sessionToken
+        if (token.isBlank()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(stravaLoading = true) }
+            repo.unlinkStrava(token)
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            stravaSummary = StravaSummary(),
+                            stravaData = null,
+                            stravaChanges = emptyMap(),
+                            stravaLoading = false
+                        )
+                    }
+                    _effects.trySend(UiEffect.Toast("Strava.cz odpojena"))
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(stravaLoading = false) }
+                    _effects.trySend(UiEffect.Toast(err.message ?: "Odpojení selhalo", true))
+                }
+        }
+    }
+
+    fun toggleStravaMeal(meal: StravaMealItem) {
+        val token = settings.sessionToken
+        if (token.isBlank() || meal.isEdupage || !meal.canChange) return
+        val nextCount = if (meal.orderedCount > 0) 0 else 1
+        viewModelScope.launch {
+            _uiState.update { it.copy(stravaStagingVeta = meal.veta) }
+            repo.stageStravaMeal(token, meal.veta, nextCount)
+                .onSuccess {
+                    _uiState.update { state ->
+                        val updatedDays = state.stravaData?.days?.map { day ->
+                            if (day.datum != meal.datum) day else {
+                                day.copy(meals = day.meals.map { item ->
+                                    if (item.veta == meal.veta) item.copy(orderedCount = nextCount) else item
+                                })
+                            }
+                        }
+                        state.copy(
+                            stravaStagingVeta = null,
+                            stravaData = state.stravaData?.copy(days = updatedDays.orEmpty()),
+                            stravaChanges = state.stravaChanges + (meal.veta to nextCount)
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(stravaStagingVeta = null) }
+                    _effects.trySend(UiEffect.Toast(err.message ?: "Nepodařilo se změnit objednávku", true))
+                }
+        }
+    }
+
+    fun saveStravaChanges() {
+        val token = settings.sessionToken
+        val changes = _uiState.value.stravaChanges
+        if (token.isBlank() || changes.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(stravaSaving = true) }
+            repo.saveStravaOrders(token, changes.entries.map { it.key to it.value })
+                .onSuccess {
+                    _uiState.update { it.copy(stravaSaving = false, stravaChanges = emptyMap()) }
+                    _effects.trySend(UiEffect.Toast("Objednávky jídelny uloženy"))
+                    loadStravaMenu()
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(stravaSaving = false) }
+                    _effects.trySend(UiEffect.Toast(err.message ?: "Uložení objednávek selhalo", true))
+                }
+        }
+    }
+
+    fun loadHistory() {
+        val token = settings.sessionToken
+        val accountId = _uiState.value.activeAccountId
+        if (token.isBlank() || accountId.isBlank()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(historyLoading = true) }
+            repo.fetchHistory(token, accountId)
+                .onSuccess { list ->
+                    _uiState.update { it.copy(historySubjects = list, historyLoading = false) }
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(historyLoading = false) }
+                    _effects.trySend(UiEffect.Toast(err.message ?: "Nepodařilo se načíst historii učiva", true))
+                }
+        }
+    }
+
+    fun submitExcuse(dateFrom: String, dateTo: String, text: String, onSuccess: () -> Unit = {}) {
+        val token = settings.sessionToken
+        val accountId = _uiState.value.activeAccountId
+        if (token.isBlank() || accountId.isBlank()) return
+        if (dateFrom.isBlank() || dateTo.isBlank() || text.isBlank()) {
+            _effects.trySend(UiEffect.Toast("Vyplň datum i důvod omluvenky.", true))
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(excuseSubmitting = true) }
+            repo.submitAbsenceExcuse(token, accountId, dateFrom.trim(), dateTo.trim(), text.trim())
+                .onSuccess {
+                    _uiState.update { it.copy(excuseSubmitting = false) }
+                    _effects.trySend(UiEffect.Toast("Omluvenka odeslána"))
+                    onSuccess()
+                    refreshAll(silent = true)
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(excuseSubmitting = false) }
+                    _effects.trySend(UiEffect.Toast(err.message ?: "Odeslání omluvenky selhalo", true))
+                }
+        }
+    }
+
+    private var settingsSyncJob: Job? = null
+
+    private fun scheduleCloudSettingsSync() {
+        val state = _uiState.value
+        val token = settings.sessionToken
+        if (state.isGuest || token.isBlank()) return
+        val activeAcc = state.linkedAccounts.firstOrNull { it.id == state.activeAccountId }
+            ?: state.linkedAccounts.firstOrNull()
+        if (activeAcc != null && !activeAcc.syncSettingsEnabled) return
+        settingsSyncJob?.cancel()
+        settingsSyncJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(250)
+            repo.saveCentralSettings(token, buildSyncSettingsJsonString())
+        }
+    }
+
+    private fun buildSyncSettingsJsonString(): String {
+        val w = settings.widgetsPrefs
+        return JSONObject().apply {
+            put("lightMode", settings.themeMode == AppThemeMode.LIGHT)
+            put("amoledMode", settings.themeMode == AppThemeMode.AMOLED)
+            put("nativeThemeMode", settings.themeMode.value)
+            put("defaultTab", settings.defaultTab.id)
+            put("colorMarks", settings.colorMarks)
+            put("defaultMarksView", settings.defaultMarksView)
+            put("defaultSimWeight", settings.defaultSimWeight)
+            put("includePointMarks", settings.includePointMarks)
+            put("privacyBlur", settings.privacyBlur)
+            put("blurName", settings.blurName)
+            put("hideTips", settings.hideTips)
+            put("showRecordedHighlight", settings.showRecordedHighlight)
+            put(
+                "dashboardWidgets",
+                JSONObject().apply {
+                    put("average", w.showAverage)
+                    put("homeworks", w.showHomeworks)
+                    put("permanentTimetableBtn", w.showPermanentBtn)
+                    put("downloadTimetableBtn", w.showDownloadBtn)
+                }
+            )
+        }.toString()
+    }
+
+    private fun applyCloudSettingsObject(obj: JsonObject?) {
+        if (obj == null) return
+        val nativeThemeVal = obj["nativeThemeMode"]?.jsonPrimitive?.intOrNull
+        if (nativeThemeVal != null) {
+            settings.themeMode = AppThemeMode.fromValue(nativeThemeVal)
+        } else {
+            val light = obj["lightMode"]?.jsonPrimitive?.booleanOrNull
+            val amoled = obj["amoledMode"]?.jsonPrimitive?.booleanOrNull
+            if (light != null || amoled != null) {
+                settings.themeMode = when {
+                    light == true -> AppThemeMode.LIGHT
+                    amoled == false -> AppThemeMode.DARK
+                    else -> AppThemeMode.AMOLED
+                }
+            }
+        }
+        obj["defaultTab"]?.jsonPrimitive?.content?.let {
+            settings.defaultTab = MainTab.fromId(it)
+        }
+        obj["defaultMarksView"]?.jsonPrimitive?.content?.let {
+            settings.defaultMarksView = it
+        }
+        obj["colorMarks"]?.jsonPrimitive?.booleanOrNull?.let { settings.colorMarks = it }
+        obj["defaultSimWeight"]?.jsonPrimitive?.intOrNull?.let { settings.defaultSimWeight = it }
+        obj["includePointMarks"]?.jsonPrimitive?.booleanOrNull?.let { settings.includePointMarks = it }
+        obj["privacyBlur"]?.jsonPrimitive?.booleanOrNull?.let { settings.privacyBlur = it }
+        obj["blurName"]?.jsonPrimitive?.booleanOrNull?.let { settings.blurName = it }
+        obj["hideTips"]?.jsonPrimitive?.booleanOrNull?.let { settings.hideTips = it }
+        obj["showRecordedHighlight"]?.jsonPrimitive?.booleanOrNull?.let { settings.showRecordedHighlight = it }
+        runCatching {
+            obj["dashboardWidgets"]?.jsonObject?.let { dw ->
+                val cur = settings.widgetsPrefs
+                settings.widgetsPrefs = cur.copy(
+                    showAverage = dw["average"]?.jsonPrimitive?.booleanOrNull ?: cur.showAverage,
+                    showHomeworks = dw["homeworks"]?.jsonPrimitive?.booleanOrNull ?: cur.showHomeworks,
+                    showPermanentBtn = dw["permanentTimetableBtn"]?.jsonPrimitive?.booleanOrNull ?: cur.showPermanentBtn,
+                    showDownloadBtn = dw["downloadTimetableBtn"]?.jsonPrimitive?.booleanOrNull ?: cur.showDownloadBtn
+                )
+            }
+        }
+        syncSettingsIntoState()
+    }
+
+    fun updateTheme(mode: AppThemeMode) {
+        settings.themeMode = mode
+        notifyToast("Motiv: ${mode.label}")
+        scheduleCloudSettingsSync()
+    }
+
+    fun updateDefaultTab(tab: MainTab) {
+        settings.defaultTab = tab
+        notifyToast("Výchozí obrazovka: ${tab.label}")
+        scheduleCloudSettingsSync()
+    }
+
+    fun updateDefaultMarksView(view: String) {
+        val norm = if (view == "recent") "recent" else "subjects"
+        settings.defaultMarksView = norm
+        notifyToast(if (norm == "recent") "Výchozí pohled: Nejnovější známky" else "Výchozí pohled: Předměty")
+        scheduleCloudSettingsSync()
+    }
+
+    fun setColorMarks(enabled: Boolean) {
+        settings.colorMarks = enabled
+        notifyToast(if (enabled) "Barevné známky zapnuty" else "Barevné známky vypnuty")
+        scheduleCloudSettingsSync()
+    }
+
+    fun setHapticsEnabled(enabled: Boolean) {
+        settings.hapticsEnabled = enabled
+        notifyToast(if (enabled) "Haptická odezva zapnuta" else "Haptická odezva vypnuta")
+    }
+
+    fun setEnableBlur(enabled: Boolean) {
+        settings.enableBlur = enabled
+        notifyToast(if (enabled) "Blur zapnut" else "Blur vypnut")
+    }
+
+    fun setBiometricLock(enabled: Boolean) {
+        settings.biometricLock = enabled
+        notifyToast(if (enabled) "Zamykání aplikace zapnuto" else "Zamykání aplikace vypnuto")
+    }
+
+    fun setPrivacyBlur(enabled: Boolean) {
+        settings.privacyBlur = enabled
+        notifyToast(if (enabled) "Rozostření známek zapnuto" else "Rozostření známek vypnuto")
+        scheduleCloudSettingsSync()
+    }
+
+    fun setBlurName(enabled: Boolean) {
+        settings.blurName = enabled
+        notifyToast(if (enabled) "Skrytí jména zapnuto" else "Skrytí jména vypnuto")
+        scheduleCloudSettingsSync()
+    }
+
+    fun setShowRecordedHighlight(enabled: Boolean) {
+        settings.showRecordedHighlight = enabled
+        notifyToast(if (enabled) "Zvýraznění zapsaných hodin zapnuto" else "Zvýraznění zapsaných hodin vypnuto")
+        scheduleCloudSettingsSync()
+    }
+
+    fun setHideTips(hidden: Boolean) {
+        settings.hideTips = hidden
+        notifyToast(if (hidden) "Tipy byly trvale skryty (lze znovu zapnout v Nastavení)" else "Tipy v Menu znovu zapnuty")
+        scheduleCloudSettingsSync()
+    }
+
+    fun setIncludePointMarks(enabled: Boolean) {
+        settings.includePointMarks = enabled
+        notifyToast(if (enabled) "Bodové známky zahrnuty v průměru" else "Bodové známky vyřazeny z průměru")
+        scheduleCloudSettingsSync()
+        viewModelScope.launch {
+            publishComputedData(rawDashboard, _uiState.value.timetableDays)
+        }
+    }
+
+    fun setDefaultSimWeight(weight: Int) {
+        val clamped = weight.coerceIn(1, 100)
+        settings.defaultSimWeight = clamped
+        notifyToast("Výchozí váha simulátoru: $clamped")
+        scheduleCloudSettingsSync()
+    }
+
+    fun setWidgetsPrefs(prefs: DashboardWidgetsPrefs, toastMessage: String? = null) {
+        settings.widgetsPrefs = prefs
+        if (!toastMessage.isNullOrBlank()) notifyToast(toastMessage)
+        scheduleCloudSettingsSync()
+    }
+
+    fun updateNotifConfig(cfg: AccountNotifConfig, toastMessage: String? = null) {
+        val key = _uiState.value.activeAccountId.ifBlank { settings.activeUserId }
+        NotificationPrefs.saveForAccount(settings.prefs, key, cfg)
+        syncSettingsIntoState()
+        LessonAlarmScheduler.scheduleFromPrefs(studentApp)
+        if (!toastMessage.isNullOrBlank()) notifyToast(toastMessage)
+    }
+
+    fun updateCentralProfile(
+        displayName: String,
+        username: String,
+        email: String,
+        currentPassword: String?,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        val token = settings.sessionToken
+        if (token.isBlank()) return
+        viewModelScope.launch {
+            repo.updateCentralProfile(token, displayName, username, email, currentPassword)
+                .onSuccess { res ->
+                    val payload = SessionPayload(
+                        user = res.user ?: _uiState.value.centralUser,
+                        linkedAccounts = res.linkedAccounts.ifEmpty { _uiState.value.linkedAccounts },
+                        strava = res.strava
+                    )
+                    applySessionPayload(payload, _uiState.value.activeAccountId, persistToken = false)
+                    notifyToast(if (res.emailChanged) "Profil uložen. Nový e-mail je potřeba ověřit." else "Údaje účtu byly uloženy")
+                    onResult(true, null)
+                }
+                .onFailure { err ->
+                    onResult(false, err.message ?: "Uložení údajů se nezdařilo.")
+                }
+        }
+    }
+
+    fun verifyEmailCode(code: String, onResult: (Boolean, String?) -> Unit) {
+        val token = settings.sessionToken
+        if (token.isBlank()) return
+        viewModelScope.launch {
+            repo.verifyEmailCode(token, code)
+                .onSuccess { res ->
+                    val payload = SessionPayload(
+                        user = res.user ?: _uiState.value.centralUser?.copy(emailVerified = true),
+                        linkedAccounts = res.linkedAccounts.ifEmpty { _uiState.value.linkedAccounts },
+                        strava = res.strava
+                    )
+                    applySessionPayload(payload, _uiState.value.activeAccountId, persistToken = false)
+                    _uiState.update { it.copy(devVerificationCode = null) }
+                    notifyToast("E-mail úspěšně ověřen")
+                    onResult(true, null)
+                }
+                .onFailure { err ->
+                    onResult(false, err.message ?: "Neplatný kód.")
+                }
+        }
+    }
+
+    fun resendVerificationEmail(onResult: (Boolean, String?) -> Unit) {
+        val token = settings.sessionToken
+        if (token.isBlank()) return
+        viewModelScope.launch {
+            repo.resendVerificationEmail(token)
+                .onSuccess { devCode ->
+                    _uiState.update { it.copy(devVerificationCode = devCode) }
+                    notifyToast("Ověřovací e-mail byl odeslán")
+                    onResult(true, null)
+                }
+                .onFailure { err ->
+                    onResult(false, err.message ?: "Odeslání selhalo.")
+                }
+        }
+    }
+
+    fun toggleAccountSync(accountId: String) {
+        val token = settings.sessionToken
+        if (token.isBlank()) return
+        val acc = _uiState.value.linkedAccounts.firstOrNull { it.id == accountId } ?: return
+        val next = !acc.syncSettingsEnabled
+        _uiState.update { state ->
+            state.copy(
+                linkedAccounts = state.linkedAccounts.map {
+                    if (it.id == accountId) it.copy(syncSettingsEnabled = next) else it
+                }
+            )
+        }
+        viewModelScope.launch {
+            repo.setAccountSyncSettings(
+                token = token,
+                accountId = accountId,
+                syncEnabled = next,
+                settingsJson = if (next) buildSyncSettingsJsonString() else null
+            ).onSuccess {
+                notifyToast(if (next) "Sync nastavení zapnut" else "Sync nastavení vypnut")
+            }.onFailure { err ->
+                notifyToast(err.message ?: "Změna synchronizace selhala", true)
+            }
+        }
+    }
+
+    fun deleteCentralAccount(password: String, onResult: (Boolean, String?) -> Unit) {
+        val token = settings.sessionToken
+        if (token.isBlank()) return
+        viewModelScope.launch {
+            repo.deleteCentralAccount(token, password)
+                .onSuccess {
+                    withContext(Dispatchers.IO) { repo.clearAllCache() }
+                    settings.clearSession()
+                    rawDashboard = null
+                    excludedMarkKeys.clear()
+                    simulatedMarks.clear()
+                    _uiState.value = readInitialSettingsState().copy(isBootstrapped = true, isAuthenticated = false)
+                    notifyToast("Účet i všechna data byly trvale smazány")
+                    onResult(true, null)
+                }
+                .onFailure { err ->
+                    onResult(false, err.message ?: "Smazání účtu se nezdařilo.")
+                }
+        }
+    }
+
+    fun exportSettingsBackupJson(): String {
+        val notif = NotificationPrefs.getForActiveAccount(settings.prefs)
+        val settingsObj = JSONObject(buildSyncSettingsJsonString()).apply {
+            put("biometricLock", settings.biometricLock)
+            put("hapticsEnabled", settings.hapticsEnabled)
+            put("enableBlur", settings.enableBlur)
+            put("notifMarks", notif.notifMarks)
+            put("notifTasks", notif.notifTasks)
+            put("notifMessages", notif.notifMessages)
+            put("notifNextLesson", notif.notifNextLesson)
+            put("notifNextLessonMinutes", notif.notifNextLessonMinutes)
+            put("notifWeightThreshold", notif.notifWeightThreshold.toDouble())
+            put("notifQuietHours", notif.notifQuietHours)
+        }
+        return JSONObject().apply {
+            put("app", "Student+ Native")
+            put("version", BuildConfig.VERSION_NAME)
+            put("exportedAt", System.currentTimeMillis())
+            put("settings", settingsObj)
+        }.toString(2)
+    }
+
+    fun importSettingsBackupJson(rawJson: String) {
+        runCatching {
+            val root = JSONObject(rawJson)
+            val s = root.optJSONObject("settings") ?: root
+            if (s.has("nativeThemeMode")) {
+                settings.themeMode = AppThemeMode.fromValue(s.optInt("nativeThemeMode"))
+            } else if (s.has("lightMode") || s.has("amoledMode")) {
+                settings.themeMode = when {
+                    s.optBoolean("lightMode", false) -> AppThemeMode.LIGHT
+                    !s.optBoolean("amoledMode", true) -> AppThemeMode.DARK
+                    else -> AppThemeMode.AMOLED
+                }
+            }
+            if (s.has("defaultTab")) settings.defaultTab = MainTab.fromId(s.optString("defaultTab"))
+            if (s.has("defaultMarksView")) settings.defaultMarksView = s.optString("defaultMarksView")
+            if (s.has("colorMarks")) settings.colorMarks = s.optBoolean("colorMarks", true)
+            if (s.has("hapticsEnabled")) settings.hapticsEnabled = s.optBoolean("hapticsEnabled", true)
+            if (s.has("enableBlur")) settings.enableBlur = s.optBoolean("enableBlur", false)
+            if (s.has("biometricLock")) settings.biometricLock = s.optBoolean("biometricLock", false)
+            if (s.has("privacyBlur")) settings.privacyBlur = s.optBoolean("privacyBlur", false)
+            if (s.has("blurName")) settings.blurName = s.optBoolean("blurName", false)
+            if (s.has("hideTips")) settings.hideTips = s.optBoolean("hideTips", false)
+            if (s.has("showRecordedHighlight")) settings.showRecordedHighlight = s.optBoolean("showRecordedHighlight", true)
+            if (s.has("includePointMarks")) settings.includePointMarks = s.optBoolean("includePointMarks", false)
+            if (s.has("defaultSimWeight")) settings.defaultSimWeight = s.optInt("defaultSimWeight", 1)
+            s.optJSONObject("dashboardWidgets")?.let { dw ->
+                val cur = settings.widgetsPrefs
+                settings.widgetsPrefs = cur.copy(
+                    showAverage = dw.optBoolean("average", cur.showAverage),
+                    showHomeworks = dw.optBoolean("homeworks", cur.showHomeworks),
+                    showPermanentBtn = dw.optBoolean("permanentTimetableBtn", cur.showPermanentBtn),
+                    showDownloadBtn = dw.optBoolean("downloadTimetableBtn", cur.showDownloadBtn)
+                )
+            }
+            val key = _uiState.value.activeAccountId.ifBlank { settings.activeUserId }
+            val curNotif = NotificationPrefs.getForActiveAccount(settings.prefs)
+            NotificationPrefs.saveForAccount(
+                settings.prefs,
+                key,
+                curNotif.copy(
+                    notifMarks = s.optBoolean("notifMarks", curNotif.notifMarks),
+                    notifTasks = s.optBoolean("notifTasks", curNotif.notifTasks),
+                    notifMessages = s.optBoolean("notifMessages", curNotif.notifMessages),
+                    notifNextLesson = s.optBoolean("notifNextLesson", curNotif.notifNextLesson),
+                    notifNextLessonMinutes = s.optInt("notifNextLessonMinutes", curNotif.notifNextLessonMinutes).coerceIn(1, 60),
+                    notifWeightThreshold = s.optDouble("notifWeightThreshold", curNotif.notifWeightThreshold.toDouble()).toFloat().coerceAtLeast(1f),
+                    notifQuietHours = s.optBoolean("notifQuietHours", curNotif.notifQuietHours)
+                )
+            )
+            syncSettingsIntoState()
+            LessonAlarmScheduler.scheduleFromPrefs(studentApp)
+            scheduleCloudSettingsSync()
+            viewModelScope.launch { publishComputedData(rawDashboard, _uiState.value.timetableDays) }
+            notifyToast("Záloha obnovena")
+        }.onFailure {
+            notifyToast("Chybný soubor zálohy", true)
+        }
+    }
+
+    fun checkForUpdates() {
+        viewModelScope.launch {
+            repo.checkLatestRelease()
+                .onSuccess { rel ->
+                    _uiState.update { it.copy(latestRelease = rel) }
+                    val apk = rel.apkUrl ?: rel.downloadUrl
+                    if (rel.ok && !apk.isNullOrBlank()) {
+                        val remoteDigits = rel.version.ifBlank { rel.tag }.removePrefix("v")
+                        if (remoteDigits.isNotBlank() && remoteDigits != BuildConfig.VERSION_NAME) {
+                            _effects.trySend(UiEffect.Toast("Dostupná aktualizace $remoteDigits"))
+                        } else {
+                            _effects.trySend(UiEffect.Toast("Používáte nejnovější verzi"))
+                        }
+                    }
+                }
+                .onFailure {
+                    _effects.trySend(UiEffect.Toast("Nepodařilo se zkontrolovat aktualizace", true))
+                }
+        }
+    }
+
+    fun installLatestRelease() {
+        val rel = _uiState.value.latestRelease ?: return
+        val apk = rel.apkUrl ?: rel.downloadUrl ?: return
+        _effects.trySend(UiEffect.TriggerApkUpdate(apk))
+    }
+
+    fun setUpdateProgress(progress: Int?) {
+        _uiState.update { it.copy(updateProgress = progress) }
+    }
+
+    fun clearLocalCache() {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.clearAllCache()
+            _effects.trySend(UiEffect.Toast("Mezipaměť vymazána"))
+            refreshAll(silent = false)
+        }
+    }
+
+    fun logout(onLoggedOut: () -> Unit = {}) {
+        viewModelScope.launch {
+            val token = settings.sessionToken
+            val fcm = settings.fcmToken
+            if (token.isNotBlank()) {
+                repo.logout(token, fcm)
+            }
+            withContext(Dispatchers.IO) { repo.clearAllCache() }
+            settings.clearSession()
+            rawDashboard = null
+            excludedMarkKeys.clear()
+            simulatedMarks.clear()
+            _uiState.value = readInitialSettingsState().copy(isBootstrapped = true, isAuthenticated = false)
+            onLoggedOut()
+        }
+    }
+
+    private fun handleExpiredSession() {
+        settings.clearSession()
+        rawDashboard = null
+        _uiState.update {
+            it.copy(
+                isAuthenticated = false,
+                isLoading = false,
+                isRefreshing = false,
+                authError = "Relace vypršela, přihlas se prosím znovu."
+            )
+        }
+    }
+
+    private fun applySessionPayload(payload: SessionPayload, activeAccountId: String, persistToken: Boolean) {
+        if (persistToken && activeAccountId.isNotBlank()) {
+            settings.activeAccountId = activeAccountId
+        }
+        val activeAcc = payload.linkedAccounts.firstOrNull { it.id == activeAccountId }
+            ?: payload.linkedAccounts.firstOrNull()
+        val display = activeAcc?.name?.ifBlank { activeAcc.username }
+            ?: payload.user?.displayName?.ifBlank { payload.user.username ?: "" }
+            ?: "Student"
+
+        if (payload.settings != null && !payload.isGuest && (activeAcc == null || activeAcc.syncSettingsEnabled)) {
+            applyCloudSettingsObject(payload.settings)
+        }
+
+        _uiState.update {
+            it.copy(
+                centralUser = payload.user,
+                linkedAccounts = payload.linkedAccounts,
+                activeAccountId = activeAccountId,
+                studentDisplayName = display,
+                stravaSummary = payload.strava
+            )
+        }
+    }
+
+    private fun resolveAccountId(payload: SessionPayload?, savedId: String): String {
+        val accounts = payload?.linkedAccounts.orEmpty()
+        if (savedId.isNotBlank() && accounts.any { it.id == savedId }) return savedId
+        val primary = payload?.user?.primaryAccountId
+        if (!primary.isNullOrBlank() && accounts.any { it.id == primary }) return primary
+        return accounts.firstOrNull()?.id ?: savedId
+    }
+
+    private suspend fun publishComputedData(dash: DashboardDataResponse?, tt: List<TimetableDay>) {
+        dataMutex.withLock {
+            publishComputedDataLocked(dash, tt)
+        }
+    }
+
+    private suspend fun publishComputedDataLocked(dash: DashboardDataResponse?, tt: List<TimetableDay>) {
+        rawDashboard = dash
+        val snapshotExcluded = excludedMarkKeys.toMap()
+        val snapshotSim = simulatedMarks.toMap()
+        val includePoints = settings.includePointMarks
+
+        val computed = withContext(Dispatchers.Default) {
+            val marks = (dash?.marks ?: emptyList()).map { s ->
+                computeSubjectMarks(s, snapshotExcluded[s.subjectName].orEmpty(), snapshotSim[s.subjectName].orEmpty(), includePoints)
+            }
+            val numericSubjectAvgs = marks.mapNotNull { it.computedAverage.replace(",", ".").toDoubleOrNull() }
+            val overallAvg = if (numericSubjectAvgs.isNotEmpty()) {
+                String.format(Locale.US, "%.2f", numericSubjectAvgs.average())
+            } else {
+                "—"
+            }
+
+            val today = LocalDate.now()
+            val schoolYearStart = computeSchoolYearStart(today)
+            val mappedHomeworks = (dash?.homeworksList ?: emptyList()).map { hw -> toUiHomework(hw, today, schoolYearStart) }
+            val activeHw = mappedHomeworks.filter { !it.isLocked }
+                .sortedByDescending { it.deadlineIso }
+            val historyHw = mappedHomeworks.filter { it.isLocked }
+                .sortedByDescending { it.deadlineIso }
+            val pendingCount = activeHw.count { !it.isDone }
+
+            val received = (dash?.messages ?: emptyList()).map(::toUiKomens)
+            val sent = (dash?.sentMessages ?: emptyList()).map(::toUiKomens)
+            val unreadCount = received.count { it.raw.unread || (it.raw.canConfirm && !it.raw.confirmed) }
+
+            ComputedSnapshot(
+                subjects = marks,
+                overallAverage = overallAvg,
+                activeHomeworks = activeHw,
+                historyHomeworks = historyHw,
+                pendingCount = pendingCount,
+                received = received,
+                sent = sent,
+                unreadCount = unreadCount,
+                displayName = dash?.user?.displayName?.takeIf { it.isNotBlank() }
+            )
+        }
+
+        _uiState.update { state ->
+            state.copy(
+                timetableDays = tt,
+                subjects = computed.subjects,
+                overallAverage = computed.overallAverage,
+                activeHomeworks = computed.activeHomeworks,
+                historyHomeworks = computed.historyHomeworks,
+                pendingHomeworkCount = computed.pendingCount,
+                receivedMessages = computed.received,
+                sentMessages = computed.sent,
+                unreadMessagesCount = computed.unreadCount,
+                certificates = dash?.certificates ?: state.certificates,
+                absence = dash?.absence ?: state.absence,
+                measures = dash?.measures ?: state.measures,
+                studentDisplayName = computed.displayName ?: state.studentDisplayName
+            )
+        }
+    }
+
+    private fun registerPushIfPossible(token: String, accountId: String) {
+        val fcm = settings.fcmToken
+        if (token.isBlank() || fcm.isBlank()) return
+        val deviceId = Settings.Secure.getString(studentApp.contentResolver, Settings.Secure.ANDROID_ID)
+            ?: "${Build.MANUFACTURER}-${Build.MODEL}"
+        viewModelScope.launch {
+            repo.registerPushDevice(token, accountId, fcm, deviceId)
+        }
+    }
+
+    private fun computeSubjectMarks(
+        subject: MarkSubject,
+        excluded: Set<Int>,
+        simulated: List<Pair<Double, Double>>,
+        includePoints: Boolean
+    ): UiMarkSubject {
+        var weightedSum = 0.0
+        var totalWeight = 0.0
+        val entries = subject.marks.mapIndexed { idx, mark ->
+            val numeric = parseGradeValue(mark.grade)
+            val isExcl = idx in excluded
+            val includeThisMark = (!subject.isPointsOnly && !mark.isPoints) || (includePoints && mark.isPoints && numeric != null)
+            if (includeThisMark && !isExcl && numeric != null) {
+                val w = if (mark.weight > 0.0) mark.weight else 1.0
+                weightedSum += numeric * w
+                totalWeight += w
+            }
+            UiMarkEntry(raw = mark, displayGrade = mark.grade, numericValue = numeric, isExcluded = isExcl)
+        } + simulated.map { (simVal, simWeight) ->
+            val w = if (simWeight > 0.0) simWeight else 1.0
+            weightedSum += simVal * w
+            totalWeight += w
+            val label = when (simVal) {
+                1.5 -> "1-"
+                2.5 -> "2-"
+                3.5 -> "3-"
+                4.5 -> "4-"
+                else -> if (simVal % 1.0 == 0.0) simVal.toInt().toString() else String.format(Locale.US, "%.1f", simVal)
+            }
+            UiMarkEntry(
+                raw = MarkItem(grade = label, caption = "Simulace", weight = w),
+                displayGrade = label,
+                numericValue = simVal,
+                isSimulated = true
+            )
+        }
+
+        val avg = when {
+            subject.isPointsOnly -> subject.average
+            totalWeight > 0.0 -> String.format(Locale.US, "%.2f", weightedSum / totalWeight)
+            else -> subject.average.ifBlank { "-" }
+        }
+        return UiMarkSubject(
+            subjectName = subject.subjectName,
+            subjectAbbrev = subject.subjectAbbrev,
+            isPointsOnly = subject.isPointsOnly,
+            serverAverage = subject.average,
+            computedAverage = avg,
+            entries = entries
+        )
+    }
+
+    private fun parseGradeValue(grade: String): Double? {
+        val clean = grade.trim().replace(",", ".")
+        if (clean.isEmpty()) return null
+        if (clean.endsWith("-")) {
+            return clean.dropLast(1).toDoubleOrNull()?.let { it + 0.5 }
+        }
+        if (clean.endsWith("+")) {
+            return clean.dropLast(1).toDoubleOrNull()?.let { (it - 0.25).coerceAtLeast(1.0) }
+        }
+        return clean.toDoubleOrNull()
+    }
+
+    private fun computeSchoolYearStart(today: LocalDate): LocalDate {
+        val m = today.monthValue
+        val y = today.year
+        return when {
+            m == 7 || m == 8 -> LocalDate.of(y, 7, 1)
+            m < 7 -> LocalDate.of(y - 1, 9, 1)
+            else -> LocalDate.of(y, 9, 1)
+        }
+    }
+
+    private fun toUiHomework(hw: HomeworkItem, today: LocalDate, schoolYearStart: LocalDate): UiHomework {
+        val parsedDate = runCatching { LocalDate.parse(hw.deadline.take(10)) }.getOrNull()
+        val delta = parsedDate?.let { java.time.temporal.ChronoUnit.DAYS.between(today, it) } ?: 99L
+        val label = when {
+            delta == 0L -> "Dnes"
+            delta == 1L -> "Zítra"
+            delta == -1L -> "Včera"
+            parsedDate != null -> "${parsedDate.dayOfMonth}. ${parsedDate.monthValue}. ${parsedDate.year}"
+            else -> ""
+        }
+        val formattedDate = parsedDate?.let { "${it.dayOfMonth}. ${it.monthValue}. ${it.year}" }.orEmpty()
+        val termLabel = if (parsedDate != null) {
+            val y = parsedDate.year
+            val m = parsedDate.monthValue
+            val sy = if (m >= 9 || m == 1) (if (m == 1) y - 1 else y) else y - 1
+            val term = if (m >= 9 || m == 1) "1. pololetí" else "2. pololetí"
+            "Školní rok $sy/${sy + 1} • $term"
+        } else "Archiv"
+        val locked = parsedDate != null && parsedDate.isBefore(schoolYearStart)
+        return UiHomework(
+            id = hw.id,
+            subject = hw.subject,
+            plainText = stripHtml(hw.text),
+            deadlineIso = hw.deadline,
+            deadlineLabel = label,
+            formattedDate = formattedDate,
+            schoolYearTermLabel = termLabel,
+            deadlineDaysDelta = delta,
+            isDone = hw.bakalariDone,
+            isLocked = locked
+        )
+    }
+
+    private fun toUiKomens(msg: KomensMessage): UiKomensMessage {
+        val plain = stripHtml(msg.text)
+        val preview = plain.replace("\n", " ").take(160)
+        val date = runCatching {
+            val ld = LocalDate.parse(msg.date?.take(10))
+            "${ld.dayOfMonth}. ${ld.monthValue}. ${ld.year}"
+        }.getOrDefault("")
+        return UiKomensMessage(
+            raw = msg,
+            plainPreview = preview,
+            plainFull = plain,
+            formattedDate = date
+        )
+    }
+
+    private fun stripHtml(raw: String): String {
+        if (raw.isBlank()) return ""
+        return Html.fromHtml(raw, Html.FROM_HTML_MODE_COMPACT)
+            .toString()
+            .replace(Regex("\n{3,}"), "\n\n")
+            .trim()
+    }
+
+    private fun currentWeekDateIso(weekOffset: Int): String {
+        val monday = LocalDate.now()
+            .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+            .plusWeeks(weekOffset.toLong())
+        return monday.format(DateTimeFormatter.ISO_LOCAL_DATE)
+    }
+
+    private data class ComputedSnapshot(
+        val subjects: List<UiMarkSubject>,
+        val overallAverage: String,
+        val activeHomeworks: List<UiHomework>,
+        val historyHomeworks: List<UiHomework>,
+        val pendingCount: Int,
+        val received: List<UiKomensMessage>,
+        val sent: List<UiKomensMessage>,
+        val unreadCount: Int,
+        val displayName: String?
+    )
+
+    companion object {
+        private const val KEY_SELECTED_PAGE = "selected_main_page"
+    }
+}

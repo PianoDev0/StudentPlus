@@ -1,0 +1,88 @@
+package cz.jonas.bakaplus.data.repository
+
+import cz.jonas.bakaplus.data.model.CentralProfileResponse
+import cz.jonas.bakaplus.data.model.DashboardDataResponse
+import cz.jonas.bakaplus.data.model.HistorySubjectGroup
+import cz.jonas.bakaplus.data.model.KomensMessage
+import cz.jonas.bakaplus.data.model.LatestReleaseInfo
+import cz.jonas.bakaplus.data.model.LinkAccountResponse
+import cz.jonas.bakaplus.data.model.SchoolInfo
+import cz.jonas.bakaplus.data.model.SessionPayload
+import cz.jonas.bakaplus.data.model.StravaCanteen
+import cz.jonas.bakaplus.data.model.StravaParsedData
+import cz.jonas.bakaplus.data.model.StravaSummary
+import cz.jonas.bakaplus.data.model.TimetableDay
+
+interface StudentRepository {
+    suspend fun getSchools(): Result<List<SchoolInfo>>
+
+    suspend fun loginCentral(identifier: String, password: String): Result<SessionPayload>
+    suspend fun registerCentral(email: String, username: String, password: String, displayName: String): Result<SessionPayload>
+    suspend fun loginOneTime(
+        baseUrl: String,
+        username: String,
+        password: String,
+        provider: String = "bakalari",
+        selectedSubdomain: String? = null,
+        selectedUserId: String? = null
+    ): Result<SessionPayload>
+
+    suspend fun getSessionMe(token: String): Result<SessionPayload>
+    suspend fun getCachedSession(): SessionPayload?
+    suspend fun cacheSession(payload: SessionPayload)
+
+    suspend fun linkSchoolAccount(
+        token: String,
+        baseUrl: String,
+        username: String,
+        password: String,
+        provider: String = "bakalari",
+        selectedSubdomain: String? = null,
+        selectedUserId: String? = null
+    ): Result<LinkAccountResponse>
+
+    suspend fun setPrimaryAccount(token: String, accountId: String): Result<SessionPayload>
+    suspend fun removeSchoolAccount(token: String, accountId: String): Result<SessionPayload>
+    suspend fun logout(token: String, fcmToken: String?): Result<Unit>
+
+    suspend fun updateCentralProfile(
+        token: String,
+        displayName: String,
+        username: String,
+        email: String,
+        currentPassword: String?
+    ): Result<CentralProfileResponse>
+    suspend fun verifyEmailCode(token: String, code: String): Result<CentralProfileResponse>
+    suspend fun resendVerificationEmail(token: String): Result<String?>
+    suspend fun deleteCentralAccount(token: String, password: String): Result<Unit>
+    suspend fun saveCentralSettings(token: String, settingsJson: String): Result<Unit>
+    suspend fun setAccountSyncSettings(token: String, accountId: String, syncEnabled: Boolean, settingsJson: String? = null): Result<Unit>
+
+    suspend fun getCachedDashboard(accountId: String): DashboardDataResponse?
+    suspend fun fetchDashboard(token: String, accountId: String): Result<DashboardDataResponse>
+
+    suspend fun getCachedTimetable(accountId: String, cacheKey: String): List<TimetableDay>?
+    suspend fun fetchTimetable(token: String, accountId: String, type: String = "actual", date: String? = null): Result<List<TimetableDay>>
+
+    suspend fun setHomeworkDone(token: String, accountId: String, homeworkId: String, done: Boolean): Result<Unit>
+    suspend fun markMessageRead(token: String, accountId: String, messageId: String): Result<Unit>
+    suspend fun confirmMessage(token: String, accountId: String, messageId: String): Result<Unit>
+    suspend fun fetchNoticeboard(token: String, accountId: String): Result<List<KomensMessage>>
+
+    suspend fun fetchStravaCanteens(): Result<List<StravaCanteen>>
+    suspend fun getStravaStatus(token: String): Result<StravaSummary>
+    suspend fun saveStravaCredentials(token: String, cislo: String, jmeno: String, heslo: String): Result<StravaSummary>
+    suspend fun unlinkStrava(token: String): Result<Unit>
+    suspend fun fetchStravaMenu(token: String, accountId: String, preferEdupage: Boolean = false): Result<StravaParsedData>
+    suspend fun stageStravaMeal(token: String, veta: String, pocet: Int): Result<Unit>
+    suspend fun saveStravaOrders(token: String, changes: List<Pair<String, Int>>): Result<Unit>
+
+    suspend fun fetchHistory(token: String, accountId: String): Result<List<HistorySubjectGroup>>
+    suspend fun submitAbsenceExcuse(token: String, accountId: String, dateFrom: String, dateTo: String, text: String): Result<Unit>
+
+    suspend fun registerPushDevice(token: String, accountId: String, fcmToken: String, deviceId: String)
+    suspend fun checkLatestRelease(): Result<LatestReleaseInfo>
+
+    fun syncTimetableWidget(days: List<TimetableDay>)
+    fun clearAllCache()
+}
