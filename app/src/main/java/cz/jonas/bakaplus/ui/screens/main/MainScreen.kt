@@ -83,7 +83,6 @@ import cz.jonas.bakaplus.system.LocalHaptic
 import cz.jonas.bakaplus.ui.components.LocalWindowLayout
 import cz.jonas.bakaplus.ui.navigation.EnforcePagerSnap
 import cz.jonas.bakaplus.ui.navigation.LocalMainPagerState
-import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
 import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
 import cz.jonas.bakaplus.ui.navigation.rememberMainPagerState
 import cz.jonas.bakaplus.ui.navigation.rememberStagedBeyondPageCount
@@ -234,7 +233,7 @@ fun MainScreen(
         }
 
         val defaultViewConfig = LocalViewConfiguration.current
-        val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 2.2f)
+        val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.8f)
 
         val density = LocalDensity.current
         val baseFling = PagerDefaults.flingBehavior(
@@ -408,11 +407,6 @@ fun MainScreen(
                                 beyondViewportPageCount = 1
                             ) { page ->
                                 CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .enforceHorizontalSwipeAngle()
-                                    ) {
                                     when (visibleSlots[page]) {
                                         NavSlot.TIMETABLE -> TimetablePage(
                                             uiState = uiState,
@@ -458,7 +452,6 @@ fun MainScreen(
                                             viewModel = viewModel,
                                             bottomPadding = contentBottomPad
                                         )
-                                    }
                                     }
                                 }
                             }

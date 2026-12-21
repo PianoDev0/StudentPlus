@@ -107,7 +107,7 @@ fun rememberMainPagerState(
  * interactive cards do not accidentally initiate horizontal pager swipes.
  */
 @Composable
-fun rememberDeliberatePagerViewConfig(slopMultiplier: Float = 2.2f): ViewConfiguration {
+fun rememberDeliberatePagerViewConfig(slopMultiplier: Float = 1.8f): ViewConfiguration {
     val base = LocalViewConfiguration.current
     return remember(base, slopMultiplier) {
         object : ViewConfiguration by base {
@@ -118,14 +118,14 @@ fun rememberDeliberatePagerViewConfig(slopMultiplier: Float = 2.2f): ViewConfigu
 }
 
 /**
- * Sits between page content (LazyColumn, clickables) and an ancestor HorizontalPager on
- * PointerEventPass.Main (bottom-up). Consumes diagonal/vertical drags and minor tap wobble
- * before the HorizontalPager sees them, while still letting deliberate predominantly-horizontal
- * swipes pass through cleanly.
+ * Sits on a page wrapper between scrollable content and an ancestor HorizontalPager on
+ * PointerEventPass.Main (bottom-up). Never consumes events while direction is undecided so
+ * legitimate horizontal drags are never aborted; only consumes once movement is clearly
+ * vertical or diagonal, and exits cleanly when the tracked pointer lifts.
  */
 fun Modifier.enforceHorizontalSwipeAngle(
-    minHorizontalSlopMultiplier: Float = 2.0f,
-    minAxisRatio: Float = 1.65f
+    minHorizontalSlopMultiplier: Float = 1.1f,
+    minAxisRatio: Float = 1.35f
 ): Modifier = this.pointerInput(minHorizontalSlopMultiplier, minAxisRatio) {
     val baseSlop = viewConfiguration.touchSlop
     awaitEachGesture {
@@ -133,28 +133,25 @@ fun Modifier.enforceHorizontalSwipeAngle(
         val startPos = down.position
         // 0 = undecided, 1 = allow horizontal pager swipe, -1 = block horizontal pager swipe
         var state = 0
-        do {
+        while (true) {
             val event = awaitPointerEvent(pass = PointerEventPass.Main)
             val change = event.changes.firstOrNull { it.id == down.id }
-            if (change != null && change.pressed) {
-                val dx = change.position.x - startPos.x
-                val dy = change.position.y - startPos.y
-                val absX = abs(dx)
-                val absY = abs(dy)
-                if (state == 0) {
-                    if (absY > baseSlop * 0.55f && absX < absY * minAxisRatio) {
-                        state = -1
-                    } else if (absX > baseSlop * minHorizontalSlopMultiplier && absX >= absY * minAxisRatio) {
-                        state = 1
-                    }
-                }
-                val shouldConsume = state == -1 ||
-                    (state == 0 && absX > baseSlop * 0.45f && absX < absY * minAxisRatio)
-                if (shouldConsume && !change.isConsumed) {
-                    change.consume()
+            if (change == null || !change.pressed) break
+            val dx = change.position.x - startPos.x
+            val dy = change.position.y - startPos.y
+            val absX = abs(dx)
+            val absY = abs(dy)
+            if (state == 0) {
+                if (absY > baseSlop * 0.9f && absY > absX * 0.75f) {
+                    state = -1
+                } else if (absX > baseSlop * minHorizontalSlopMultiplier && absX >= absY * minAxisRatio) {
+                    state = 1
                 }
             }
-        } while (event.changes.any { it.pressed })
+            if (state == -1 && !change.isConsumed) {
+                change.consume()
+            }
+        }
     }
 }
 

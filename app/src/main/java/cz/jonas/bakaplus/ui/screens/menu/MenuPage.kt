@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Email
@@ -44,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import cz.jonas.bakaplus.system.LocalHaptic
 import cz.jonas.bakaplus.ui.components.FastCard
 import cz.jonas.bakaplus.ui.components.LocalWindowLayout
+import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
 import cz.jonas.bakaplus.ui.viewmodel.MenuSection
 import top.yukonga.miuix.kmp.basic.Icon
@@ -171,7 +173,9 @@ fun MenuPage(
     }
 
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .enforceHorizontalSwipeAngle(),
         contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
     ) {
     LazyColumn(
@@ -247,39 +251,88 @@ fun MenuPage(
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
             )
             Spacer(Modifier.height(6.dp))
-            FastCard(modifier = Modifier.fillMaxWidth()) {
-                if (!uiState.isGuest && uiState.linkedAccounts.isEmpty()) {
-                    ArrowPreference(
-                        title = "Připojit školní účet",
-                        summary = "Bakaláři nebo EduPage",
-                        startAction = {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .background(Color(0xFF3B82F6).copy(alpha = 0.16f), RoundedCornerShape(10.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Rounded.School, contentDescription = null, tint = Color(0xFF3B82F6), modifier = Modifier.size(18.dp))
-                            }
-                        },
-                        onClick = onOpenAccountSwitcher
-                    )
-                }
-                ArrowPreference(
-                    title = "Nastavení",
-                    summary = "Vzhled, chat, notifikace, widgety, účty a záloha",
-                    startAction = {
+            if (!uiState.isGuest && uiState.linkedAccounts.isEmpty()) {
+                FastCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        haptic("tick")
+                        onOpenAccountSwitcher()
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(11.dp)
+                    ) {
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
-                                .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp)),
+                                .size(32.dp)
+                                .background(Color(0xFF3B82F6).copy(alpha = 0.16f), RoundedCornerShape(9.dp)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.School, contentDescription = null, tint = Color(0xFF3B82F6), modifier = Modifier.size(17.dp))
                         }
-                    },
-                    onClick = { onOpenSection(MenuSection.SETTINGS) }
-                )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Připojit školní účet", fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text(
+                                text = "Bakaláři nebo EduPage",
+                                fontSize = 11.5.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.55f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+            FastCard(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    haptic("tick")
+                    onOpenSection(MenuSection.SETTINGS)
+                }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(11.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(9.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(17.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Nastavení", fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(
+                            text = "Vzhled, chat, notifikace, účty a záloha",
+                            fontSize = 11.5.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.55f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
 

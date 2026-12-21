@@ -229,7 +229,7 @@ fun HomeworksPage(
             )
 
             val defaultViewConfig = LocalViewConfiguration.current
-            val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 2.2f)
+            val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.8f)
 
             SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
             CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
@@ -245,11 +245,15 @@ fun HomeworksPage(
             ) { mode ->
                 val listState = rememberLazyListState()
                 CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .enforceHorizontalSwipeAngle()
+                ) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .enforceHorizontalSwipeAngle()
                         .overScrollVertical(),
                     overscrollEffect = null,
                     contentPadding = PaddingValues(
@@ -445,6 +449,7 @@ fun HomeworksPage(
                             }
                         }
                     }
+                }
                 }
                 }
             }

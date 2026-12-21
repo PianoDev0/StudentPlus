@@ -173,7 +173,7 @@ fun AbsenceScreen(
 
     val windowLayout = LocalWindowLayout.current
     val defaultViewConfig = LocalViewConfiguration.current
-    val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 2.2f)
+    val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.8f)
 
     Box(modifier = Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
