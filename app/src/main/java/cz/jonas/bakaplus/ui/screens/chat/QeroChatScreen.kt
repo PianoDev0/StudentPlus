@@ -27,7 +27,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -56,6 +59,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
@@ -94,7 +98,9 @@ import androidx.compose.ui.platform.LocalDensity
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -841,7 +847,30 @@ private fun QeroAuthView(
                                     state = if (agreeTerms) ToggleableState.On else ToggleableState.Off,
                                     onClick = { agreeTerms = !agreeTerms }
                                 )
-                                Text("Souhlasím s podmínkami používání Qero", fontSize = 12.sp)
+                                val termsText = remember(sem.accentBlue) {
+                                    buildAnnotatedString {
+                                        append("Souhlasím s ")
+                                        pushLink(
+                                            LinkAnnotation.Url(
+                                                url = "https://qero.chat/conditions",
+                                                styles = TextLinkStyles(
+                                                    style = SpanStyle(
+                                                        color = sem.accentBlue,
+                                                        textDecoration = TextDecoration.Underline,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                )
+                                            )
+                                        )
+                                        append("podmínkami používání")
+                                        pop()
+                                    }
+                                }
+                                Text(
+                                    text = termsText,
+                                    fontSize = 12.sp,
+                                    color = MiuixTheme.colorScheme.onSurface
+                                )
                             }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -852,7 +881,7 @@ private fun QeroAuthView(
                                     state = if (ageConfirmed) ToggleableState.On else ToggleableState.Off,
                                     onClick = { ageConfirmed = !ageConfirmed }
                                 )
-                                Text("Potvrzuji, že splňuji věkovou hranici (13+)", fontSize = 12.sp)
+                                Text("Potvrzuji, že splňuji věkovou hranici dle podmínek", fontSize = 12.sp)
                             }
                         }
                         else -> {
@@ -929,357 +958,733 @@ private fun QeroHubView(
     val sem = LocalStudentColors.current
     val haptic = LocalHaptic.current
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     var contextMenuState by remember { mutableStateOf<ContextMenuState?>(null) }
     val me = qero.user ?: return
-    val live = qero.wsState == QeroWsState.CONNECTED
+    val wsBadgeText = when {
+        qero.isOffline -> "Offline"
+        qero.wsState == QeroWsState.CONNECTED -> "Live"
+        qero.wsState == QeroWsState.RECONNECTING -> "Obnovuji…"
+        qero.wsState == QeroWsState.CONNECTING -> "Připojování…"
+        else -> "Offline"
+    }
+    val wsLive = !qero.isOffline && qero.wsState == QeroWsState.CONNECTED
+    val subtleBorder = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
     val selectedContact = remember(qero.contacts, qero.selectedContactId) {
         qero.selectedContactId?.let { id -> qero.contacts.firstOrNull { it.id == id } } ?: qero.contacts.firstOrNull()
     }
     val visibleChats = remember(qero.chats, selectedContact) {
-        if (selectedContact == null) qero.chats
-        else qero.chats.filter { it.contactId == selectedContact.id || it.global }
+        if (selectedContact == null) emptyList()
+        else qero.chats.filter { it.contactId == selectedContact.id }
             .sortedWith(compareByDescending<QeroChat> { it.global }.thenBy { it.name.lowercase() })
     }
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .overScrollVertical(),
-        overscrollEffect = null,
-        contentPadding = PaddingValues(
-            start = 12.dp,
-            end = 12.dp,
-            top = 8.dp,
-            bottom = bottomPadding.calculateBottomPadding() + 20.dp
-        ),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(
+                start = 12.dp,
+                end = 12.dp,
+                top = 8.dp,
+                bottom = bottomPadding.calculateBottomPadding() + 8.dp
+            ),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Own profile & live status header (s reálnou profilovkou!)
-        item(key = "qero_me") {
-            FastCard(Modifier.fillMaxWidth()) {
+        // 1. Own profile header (1:1 se Svelte ownProfileHeader)
+        FastCard(Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(13.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            haptic("light")
+                            onOpenProfile()
+                        },
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     QeroAvatar(
                         name = me.name,
                         avatarUrl = me.avatarUrl,
-                        size = 42.dp,
+                        size = 36.dp,
+                        cornerRadius = 11.dp,
                         status = me.status,
                         tint = sem.accentBlue,
-                        onClick = onOpenProfile
+                        ringColor = MiuixTheme.colorScheme.surfaceContainer
                     )
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(me.name.ifBlank { "Qero" }, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, maxLines = 1)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .background(if (live) Color(0xFF22C55E) else Color(0xFFF59E0B), CircleShape)
-                            )
-                            Text(
-                                text = if (live) "Live" else "Offline",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (live) Color(0xFF22C55E) else Color(0xFFF59E0B)
-                            )
-                            if (!me.statusText.isNullOrBlank()) {
-                                Text("• ${me.statusText}", fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))
-                            .clickable(onClick = onOpenFriends),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.Group, contentDescription = "Přátelé", modifier = Modifier.size(18.dp))
-                        if (qero.incomingCount > 0) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .size(14.dp)
-                                    .background(Color(0xFFF43F5E), CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(qero.incomingCount.toString(), fontSize = 8.sp, color = Color.White, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))
-                            .clickable { manager.refreshAll() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Obnovit", modifier = Modifier.size(17.dp))
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))
-                            .clickable(onClick = onOpenProfile),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.Settings, contentDescription = "Profil", modifier = Modifier.size(17.dp))
-                    }
-                }
-            }
-        }
-
-        // Contacts dock s reálnými profilovkami a unread badge
-        if (qero.contacts.isNotEmpty()) {
-            item(key = "qero_contacts_dock") {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(qero.contacts, key = { it.id }) { contact ->
-                        val sel = selectedContact?.id == contact.id
-                        val unread = qero.chats.filter { it.contactId == contact.id }.sumOf { it.unread.coerceAtLeast(0) }
-                        Column(
-                            modifier = Modifier
-                                .background(
-                                    if (sel) sem.accentBlue.copy(alpha = 0.18f) else MiuixTheme.colorScheme.surfaceContainer,
-                                    RoundedCornerShape(14.dp)
-                                )
-                                .border(
-                                    1.dp,
-                                    if (sel) sem.accentBlue.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.06f),
-                                    RoundedCornerShape(14.dp)
-                                )
-                                .combinedClickable(
-                                    onClick = {
-                                        haptic("tick")
-                                        manager.selectContact(contact.id)
-                                    },
-                                    onLongClick = {
-                                        haptic("medium")
-                                        val globalChat = qero.chats.firstOrNull { it.contactId == contact.id && it.global }
-                                            ?: qero.chats.firstOrNull { it.contactId == contact.id }
-                                        val actions = buildList {
-                                            if (globalChat != null) {
-                                                add(
-                                                    ContextMenuAction(
-                                                        label = "Otevřít hlavní chat",
-                                                        icon = Icons.AutoMirrored.Rounded.Chat,
-                                                        primary = true,
-                                                        onSelect = { manager.openChat(globalChat.id) }
-                                                    )
-                                                )
-                                            }
-                                            add(
-                                                ContextMenuAction(
-                                                    label = "Profil kontaktu",
-                                                    icon = Icons.Rounded.Person,
-                                                    onSelect = { onOpenContactProfile(contact.id) }
-                                                )
-                                            )
-                                            if (!contact.isDisabled) {
-                                                add(
-                                                    ContextMenuAction(
-                                                        label = "Nový kanál",
-                                                        icon = Icons.Rounded.Add,
-                                                        onSelect = {
-                                                            manager.selectContact(contact.id)
-                                                            onCreateChannel()
-                                                        }
-                                                    )
-                                                )
-                                            }
-                                        }
-                                        contextMenuState = ContextMenuState(
-                                            title = contact.name,
-                                            subtitle = contact.statusText.orEmpty(),
-                                            actions = actions
-                                        )
-                                    }
-                                )
-                                .padding(horizontal = 11.dp, vertical = 9.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Box {
-                                QeroAvatar(
-                                    name = contact.name,
-                                    avatarUrl = if (contact.deleted) null else contact.avatarUrl,
-                                    size = 38.dp,
-                                    status = if (contact.isDisabled) null else contact.status,
-                                    tint = sem.accentBlue
-                                )
-                                if (unread > 0) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .background(Color(0xFFF43F5E), CircleShape)
-                                            .padding(horizontal = 5.dp, vertical = 1.dp)
-                                    ) {
-                                        Text(unread.toString(), fontSize = 9.sp, fontWeight = FontWeight.Black, color = Color.White)
-                                    }
-                                }
-                            }
-                            Text(contact.name, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-            }
-        }
-
-        // Channels header
-        item(key = "qero_channels_header") {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.clickable(enabled = selectedContact != null) {
-                        selectedContact?.let { onOpenContactProfile(it.id) }
-                    }
-                ) {
-                    Text(
-                        text = selectedContact?.let { "Kanály • ${it.name}" } ?: "Konverzace a kanály",
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    if (selectedContact != null) {
-                        Text("Profil", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = sem.accentBlue)
-                    }
-                }
-                if (selectedContact != null && !selectedContact.isDisabled) {
-                    Surface(
-                        modifier = Modifier.clickable(onClick = onCreateChannel),
-                        shape = RoundedCornerShape(8.dp),
-                        color = sem.accentBlue.copy(alpha = 0.16f)
-                    ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, tint = sem.accentBlue, modifier = Modifier.size(14.dp))
-                            Text("Kanál", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = sem.accentBlue)
-                        }
-                    }
-                }
-            }
-        }
-
-        if (visibleChats.isEmpty()) {
-            item {
-                FastCard(Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Rounded.Group, contentDescription = null, tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.6f), modifier = Modifier.size(30.dp))
-                        Text(
-                            text = if (qero.contacts.isEmpty()) "Zatím nemáš žádné přátele" else "Žádné kanály",
-                            fontSize = 13.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                        )
-                        Button(onClick = onOpenFriends, colors = ButtonDefaults.buttonColorsPrimary()) {
-                            Text("Přidat přítele", color = Color.White, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-        } else {
-            items(visibleChats, key = { it.id }) { chat ->
-                val contact = qero.contacts.firstOrNull { it.id == chat.contactId }
-                FastCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = {
-                        haptic("tick")
-                        manager.openChat(chat.id)
-                    },
-                    onLongClick = {
-                        haptic("medium")
-                        val actions = buildList {
-                            add(
-                                ContextMenuAction(
-                                    label = "Otevřít kanál",
-                                    icon = Icons.AutoMirrored.Rounded.Chat,
-                                    primary = true,
-                                    onSelect = { manager.openChat(chat.id) }
-                                )
+                            Text(
+                                text = me.name.ifBlank { "Qero" },
+                                fontWeight = FontWeight.Black,
+                                fontSize = 13.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
-                            add(
-                                ContextMenuAction(
-                                    label = "Zkopírovat #${chat.name}",
-                                    icon = Icons.Rounded.ContentCopy,
-                                    onSelect = {
-                                        clipboard.setText(AnnotatedString("#${chat.name}"))
-                                        onNotify("Název kanálu zkopírován", false)
-                                    }
-                                )
-                            )
-                            if (!chat.global) {
-                                add(
-                                    ContextMenuAction(
-                                        label = "Upravit kanál",
-                                        icon = Icons.Rounded.Edit,
-                                        onSelect = { onEditChannel(chat) }
-                                    )
-                                )
-                            }
-                        }
-                        contextMenuState = ContextMenuState(
-                            title = "#${chat.name}",
-                            subtitle = contact?.name.orEmpty(),
-                            actions = actions
-                        )
-                    }
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(13.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (chat.global && contact != null) {
-                            QeroAvatar(
-                                name = contact.name,
-                                avatarUrl = if (contact.deleted) null else contact.avatarUrl,
-                                size = 40.dp,
-                                status = if (contact.isDisabled) null else contact.status,
-                                tint = sem.accentBlue
-                            )
-                        } else {
                             Box(
                                 modifier = Modifier
-                                    .size(40.dp)
-                                    .background(sem.accentBlue.copy(alpha = 0.16f), RoundedCornerShape(12.dp)),
-                                contentAlignment = Alignment.Center
+                                    .background(
+                                        (if (wsLive) Color(0xFF10B981) else Color(0xFFF59E0B)).copy(alpha = 0.16f),
+                                        RoundedCornerShape(6.dp)
+                                    )
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
                             ) {
-                                val ico = chat.icon
-                                if (!ico.isNullOrBlank()) Text(ico.take(2), fontSize = 17.sp)
-                                else Icon(Icons.Rounded.Tag, contentDescription = null, tint = sem.accentBlue, modifier = Modifier.size(19.dp))
-                            }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(chat.name.ifBlank { contact?.name ?: "Chat" }, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
-                            if (contact != null) {
                                 Text(
-                                    text = if (chat.global) "Hlavní chat · ${contact.name}" else contact.name,
-                                    fontSize = 11.5.sp,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    text = wsBadgeText,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = if (wsLive) Color(0xFF34D399) else Color(0xFFFBBF24),
                                     maxLines = 1
                                 )
                             }
                         }
-                        if (chat.unread > 0) {
+                        Text(
+                            text = me.statusText?.takeIf { it.isNotBlank() } ?: me.status.label,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .heightIn(min = 36.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MiuixTheme.colorScheme.surfaceContainerHigh)
+                            .border(1.dp, subtleBorder, RoundedCornerShape(12.dp))
+                            .clickable {
+                                haptic("tick")
+                                onOpenFriends()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Přátelé",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Black,
+                            color = MiuixTheme.colorScheme.onSurface
+                        )
+                        if (qero.incomingCount > 0) {
                             Box(
                                 modifier = Modifier
                                     .background(Color(0xFFF43F5E), CircleShape)
-                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                                    .padding(horizontal = 6.dp, vertical = 1.dp),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Text(chat.unread.toString(), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                Text(
+                                    text = qero.incomingCount.toString(),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = Color.White
+                                )
                             }
                         }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MiuixTheme.colorScheme.surfaceContainerHigh)
+                            .border(1.dp, subtleBorder, RoundedCornerShape(12.dp))
+                            .clickable {
+                                haptic("tick")
+                                manager.refreshAll()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Obnovit",
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2. Offline / WS error banner
+        if (qero.isOffline) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFFF59E0B).copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                    .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Offline režim – chat není připojen",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFFBBF24),
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFFF59E0B).copy(alpha = 0.20f))
+                        .clickable {
+                            haptic("tick")
+                            manager.retryConnection()
+                        }
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "Zkusit znovu",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Color(0xFFFCD34D)
+                    )
+                }
+            }
+        } else if (!qero.wsError.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFFF59E0B).copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                    .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = "Připojení k chatu: ${qero.wsError}",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFFBBF24)
+                )
+            }
+        }
+
+        // 3. Main channels card (1:1 se Svelte channelsSection)
+        FastCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .clip(RoundedCornerShape(16.dp))
+        ) {
+            if (selectedContact != null) {
+                val disabled = selectedContact.isDisabled
+                val hasBanner = !selectedContact.deleted && !selectedContact.bannerUrl.isNullOrBlank()
+                val bannerHeight = if (hasBanner) 56.dp else 36.dp
+                val bannerGradient = Brush.horizontalGradient(
+                    listOf(
+                        Color(0xFF2563EB).copy(alpha = if (hasBanner) 0.35f else 0.30f),
+                        Color(0xFF0EA5E9).copy(alpha = if (hasBanner) 0.20f else 0.15f),
+                        Color(0xFF9333EA).copy(alpha = if (hasBanner) 0.30f else 0.25f)
+                    )
+                )
+
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Banner + overlapping avatar contact header
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(bannerHeight)
+                                    .background(bannerGradient)
+                            ) {
+                                if (hasBanner) {
+                                    RemoteImage(
+                                        url = selectedContact.bannerUrl,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 66.dp, end = 12.dp, top = 7.dp, bottom = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable {
+                                            haptic("light")
+                                            onOpenContactProfile(selectedContact.id)
+                                        }
+                                ) {
+                                    Text(
+                                        text = if (selectedContact.deleted) "Smazaný uživatel" else selectedContact.name,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Black,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = MiuixTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = if (disabled) {
+                                            selectedContact.lockReason
+                                        } else {
+                                            selectedContact.statusText?.takeIf { it.isNotBlank() }
+                                                ?: "${selectedContact.status.label} · profil"
+                                        },
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
+                                }
+                                if (!disabled) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .heightIn(min = 30.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color(0xFF3B82F6).copy(alpha = 0.15f))
+                                            .clickable {
+                                                haptic("tick")
+                                                onCreateChannel()
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "+ Kanál",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = Color(0xFF60A5FA)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Overlapping avatar positioned cleanly across banner bottom edge
+                        Box(
+                            modifier = Modifier
+                                .padding(start = 12.dp, top = bannerHeight - 20.dp)
+                                .clickable {
+                                    haptic("light")
+                                    onOpenContactProfile(selectedContact.id)
+                                }
+                        ) {
+                            QeroAvatar(
+                                name = if (selectedContact.deleted) "×" else selectedContact.name,
+                                avatarUrl = if (selectedContact.deleted) null else selectedContact.avatarUrl,
+                                size = 44.dp,
+                                cornerRadius = 12.dp,
+                                status = if (disabled) null else selectedContact.status,
+                                tint = sem.accentBlue,
+                                ringColor = MiuixTheme.colorScheme.surfaceContainer
+                            )
+                        }
+                    }
+
+                    // Thin horizontal divider
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(subtleBorder)
+                    )
+
+                    // Channels LazyColumn
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .overScrollVertical(),
+                        overscrollEffect = null,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(visibleChats, key = { it.id }) { ch ->
+                            val iconBg = if (ch.global) Color(0xFF3B82F6).copy(alpha = 0.15f) else Color(0xFF0EA5E9).copy(alpha = 0.15f)
+                            val iconTint = if (ch.global) Color(0xFF60A5FA) else Color(0xFF38BDF8)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 46.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MiuixTheme.colorScheme.surfaceContainerHigh)
+                                    .border(1.dp, subtleBorder, RoundedCornerShape(12.dp))
+                                    .combinedClickable(
+                                        onClick = {
+                                            haptic("light")
+                                            manager.openChat(ch.id)
+                                        },
+                                        onLongClick = {
+                                            haptic("medium")
+                                            val actions = buildList {
+                                                add(
+                                                    ContextMenuAction(
+                                                        label = "Otevřít kanál",
+                                                        icon = Icons.AutoMirrored.Rounded.Chat,
+                                                        primary = true,
+                                                        onSelect = { manager.openChat(ch.id) }
+                                                    )
+                                                )
+                                                add(
+                                                    ContextMenuAction(
+                                                        label = "Zkopírovat #${ch.name}",
+                                                        icon = Icons.Rounded.ContentCopy,
+                                                        onSelect = {
+                                                            clipboard.setText(AnnotatedString("#${ch.name}"))
+                                                            onNotify("Název kanálu zkopírován", false)
+                                                        }
+                                                    )
+                                                )
+                                                if (!ch.global) {
+                                                    add(
+                                                        ContextMenuAction(
+                                                            label = "Upravit kanál",
+                                                            icon = Icons.Rounded.Edit,
+                                                            onSelect = { onEditChannel(ch) }
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                            contextMenuState = ContextMenuState(
+                                                title = "#${ch.name}",
+                                                subtitle = if (ch.global) "Hlavní chat" else "Vedlejší kanál",
+                                                actions = actions
+                                            )
+                                        }
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(iconBg),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        val ico = ch.icon?.trim().orEmpty()
+                                        if (ico.startsWith("http://") || ico.startsWith("https://")) {
+                                            RemoteImage(
+                                                url = ico,
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(16.dp)
+                                                    .clip(RoundedCornerShape(4.dp))
+                                            )
+                                        } else if (ico.isNotEmpty()) {
+                                            Text(ico.take(2), fontSize = 13.5.sp)
+                                        } else {
+                                            Text(
+                                                text = "#",
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Black,
+                                                color = iconTint
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = ch.name.ifBlank { selectedContact.name },
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = MiuixTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (ch.global) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .background(
+                                                        if (sem.isDark) Color(0xFF3B82F6).copy(alpha = 0.15f) else Color(0xFFDBEAFE).copy(alpha = 0.8f),
+                                                        RoundedCornerShape(6.dp)
+                                                    )
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Hlavní",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (sem.isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (ch.unread > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .heightIn(min = 20.dp)
+                                                .widthIn(min = 20.dp)
+                                                .background(Color(0xFFF43F5E), CircleShape)
+                                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = if (ch.unread > 99) "99+" else ch.unread.toString(),
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Black,
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.40f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        item(key = "qero_powered_footer") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 8.dp, bottom = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                QeroPoweredBadge(context)
+                            }
+                        }
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
+                ) {
+                    Text(
+                        text = "Zatím nemáš žádné přátele ani chaty.",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                    Button(
+                        onClick = onOpenFriends,
+                        colors = ButtonDefaults.buttonColorsPrimary()
+                    ) {
+                        Text(
+                            text = "Přidat přítele přes kód",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color.White
+                        )
+                    }
+                    QeroPoweredBadge(context)
+                }
+            }
+        }
+
+        // 4. Bottom People Dock (1:1 se Svelte peopleDock)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .background(MiuixTheme.colorScheme.surfaceContainer)
+                .border(1.dp, subtleBorder, RoundedCornerShape(24.dp))
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+        ) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items(qero.contacts, key = { it.id }) { contact ->
+                    val sel = selectedContact?.id == contact.id
+                    val unread = qero.chats.filter { it.contactId == contact.id }.sumOf { it.unread.coerceAtLeast(0) }
+                    val disabled = contact.isDisabled
+                    Column(
+                        modifier = Modifier
+                            .widthIn(min = 58.dp, max = 68.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(
+                                if (sel) MiuixTheme.colorScheme.surfaceContainerHigh else Color.Transparent
+                            )
+                            .combinedClickable(
+                                onClick = {
+                                    haptic("tick")
+                                    manager.selectContact(contact.id)
+                                },
+                                onLongClick = {
+                                    haptic("medium")
+                                    val globalChat = qero.chats.firstOrNull { it.contactId == contact.id && it.global }
+                                        ?: qero.chats.firstOrNull { it.contactId == contact.id }
+                                    val actions = buildList {
+                                        add(
+                                            ContextMenuAction(
+                                                label = "Otevřít profil kontaktu",
+                                                icon = Icons.Rounded.Person,
+                                                primary = true,
+                                                onSelect = { onOpenContactProfile(contact.id) }
+                                            )
+                                        )
+                                        if (globalChat != null) {
+                                            add(
+                                                ContextMenuAction(
+                                                    label = "Otevřít hlavní chat",
+                                                    icon = Icons.AutoMirrored.Rounded.Chat,
+                                                    onSelect = { manager.openChat(globalChat.id) }
+                                                )
+                                            )
+                                        }
+                                        if (!disabled) {
+                                            add(
+                                                ContextMenuAction(
+                                                    label = "Nový kanál s přítelem",
+                                                    icon = Icons.Rounded.Add,
+                                                    onSelect = {
+                                                        manager.selectContact(contact.id)
+                                                        onCreateChannel()
+                                                    }
+                                                )
+                                            )
+                                        }
+                                    }
+                                    contextMenuState = ContextMenuState(
+                                        title = if (contact.deleted) "Smazaný uživatel" else contact.name,
+                                        subtitle = if (disabled) contact.lockReason else (contact.statusText ?: contact.status.label),
+                                        actions = actions
+                                    )
+                                }
+                            )
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .border(
+                                        width = if (sel) 2.dp else 1.dp,
+                                        color = if (sel) sem.accentBlue else subtleBorder,
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                            ) {
+                                QeroAvatar(
+                                    name = if (contact.deleted) "×" else contact.name,
+                                    avatarUrl = if (contact.deleted) null else contact.avatarUrl,
+                                    size = 40.dp,
+                                    cornerRadius = 12.dp,
+                                    status = null,
+                                    tint = sem.accentBlue,
+                                    ringColor = MiuixTheme.colorScheme.surfaceContainer
+                                )
+                            }
+                            if (!disabled) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .offset(x = 2.dp, y = 2.dp)
+                                        .size(11.dp)
+                                        .background(statusColor(contact.status), CircleShape)
+                                        .border(2.dp, MiuixTheme.colorScheme.surfaceContainer, CircleShape)
+                                )
+                            }
+                            if (unread > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 4.dp, y = (-4).dp)
+                                        .heightIn(min = 16.dp)
+                                        .widthIn(min = 16.dp)
+                                        .background(Color(0xFFF43F5E), CircleShape)
+                                        .border(2.dp, MiuixTheme.colorScheme.surfaceContainer, CircleShape)
+                                        .padding(horizontal = 4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (unread > 99) "99+" else unread.toString(),
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = if (contact.deleted) "Smazaný" else contact.name,
+                            fontSize = 10.sp,
+                            fontWeight = if (sel) FontWeight.Black else FontWeight.Bold,
+                            color = if (sel) Color(0xFF60A5FA) else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                item(key = "qero_dock_add") {
+                    Column(
+                        modifier = Modifier
+                            .widthIn(min = 52.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable {
+                                haptic("tick")
+                                onOpenFriends()
+                            }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MiuixTheme.colorScheme.surfaceContainerHigh)
+                                .border(1.dp, subtleBorder, RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "+",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            )
+                        }
+                        Text(
+                            text = "Přidat",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.75f),
+                            maxLines = 1
+                        )
                     }
                 }
             }
@@ -1290,6 +1695,48 @@ private fun QeroHubView(
         state = contextMenuState,
         onDismiss = { contextMenuState = null }
     )
+}
+
+@Composable
+private fun QeroPoweredBadge(context: android.content.Context) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable {
+                runCatching {
+                    val intent = android.content.Intent(
+                        android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse("https://qero.chat")
+                    )
+                    context.startActivity(intent)
+                }
+            }
+            .padding(horizontal = 6.dp, vertical = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Powered by Qero chat",
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.55f)
+        )
+        Box(
+            modifier = Modifier
+                .background(
+                    MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.14f),
+                    RoundedCornerShape(4.dp)
+                )
+                .padding(horizontal = 4.dp, vertical = 1.dp)
+        ) {
+            Text(
+                text = "BETA",
+                fontSize = 8.5.sp,
+                fontWeight = FontWeight.Black,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f)
+            )
+        }
+    }
 }
 
 @Immutable
@@ -2009,7 +2456,7 @@ private fun QeroThreadView(
     ) {
         val m = actionMessage ?: return@OverlayBottomSheet
         val isMine = m.authorId == myId
-        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(m.text.take(80), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 2)
             SheetActionRow(Icons.AutoMirrored.Rounded.Reply, "Odpovědět") {
                 replyTarget = m; editTarget = null; actionMessage = null
@@ -2061,6 +2508,7 @@ private fun QeroContactProfileSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .heightIn(max = 580.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = 18.dp),
@@ -2178,6 +2626,8 @@ private fun QeroFriendsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .navigationBarsPadding()
                 .heightIn(max = 560.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = 18.dp),
@@ -2302,7 +2752,7 @@ private fun QeroChannelSheet(
     val targetContactId = editing?.contactId ?: qero.selectedContactId ?: qero.contacts.firstOrNull()?.id.orEmpty()
 
     OverlayBottomSheet(show = show, backgroundColor = sem.sheetBackground, onDismissRequest = onDismiss) {
-        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(if (editing != null) "Upravit kanál" else "Nový kanál", fontSize = 18.sp, fontWeight = FontWeight.Black)
             QeroInput(name, { name = it }, "Název kanálu")
             QeroInput(icon, { icon = it }, "Emoji ikona (volitelné)")
@@ -2384,6 +2834,8 @@ private fun QeroProfileSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .navigationBarsPadding()
                 .heightIn(max = 600.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = 18.dp),
