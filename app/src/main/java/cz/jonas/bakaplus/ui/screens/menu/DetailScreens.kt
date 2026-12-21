@@ -119,11 +119,14 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
-import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
-import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.VisualTransformation
+import kotlinx.coroutines.flow.distinctUntilChanged
+import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
@@ -628,8 +631,7 @@ fun HistoryScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: P
 @Composable
 fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: PaddingValues) {
     val sem = LocalStudentColors.current
-    val listBackdrop = rememberBlurBackdrop(LocalEnableBlur.current)
-    var tab by remember { mutableIntStateOf(0) } // 0 = Nová, 1 = Archiv
+        var tab by remember { mutableIntStateOf(0) } // 0 = Nová, 1 = Archiv
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
     val scope = rememberCoroutineScope()
     val todayIso = remember { LocalDate.now().toString() }
@@ -644,6 +646,12 @@ fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding:
         )
     }
 
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.currentPage }
+            .distinctUntilChanged()
+            .collect { tab = it }
+    }
+
     val unsolvedDays = remember(uiState.absence) {
         uiState.absence?.absences.orEmpty().filter { it.unsolved > 0 }
     }
@@ -653,15 +661,14 @@ fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding:
         Box(modifier = Modifier.fillMaxSize()) {
             HorizontalPager(
                 state = pagerState,
-                userScrollEnabled = false,
+                userScrollEnabled = true,
                 beyondViewportPageCount = 1,
                 modifier = Modifier.fillMaxSize()
             ) { activeTab ->
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        .then(if (listBackdrop != null) Modifier.layerBackdrop(listBackdrop) else Modifier)
-                        .overScrollVertical(),
+                                                .overScrollVertical(),
                     overscrollEffect = null,
                     contentPadding = PaddingValues(
                         start = 12.dp,
@@ -804,7 +811,7 @@ fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding:
                 }
             }
 
-            CompositionLocalProvider(LocalPageBackdrop provides listBackdrop) {
+            run {
                 SubNavPillBar(
                     items = subItems,
                     selectedIndex = tab,
@@ -1042,11 +1049,6 @@ fun SettingsScreen(
 
     val innerPadding = bottomPadding
     run {
-        val pageBackdrop = LocalPageBackdrop.current
-        val popupVisuals = GlassPopupDefaults.visuals(
-            containerColor = MiuixTheme.colorScheme.surfaceContainerHigh
-        )
-
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -1410,10 +1412,7 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SettingsSectionHeader("Vzhled a chování")
                     FastCard(Modifier.fillMaxWidth()) {
-                        GlassDropdownPreference(
-                            backdrop = pageBackdrop,
-                            renderInRootScaffold = false,
-                            visuals = popupVisuals,
+                        WindowDropdownPreference(
                             startAction = { SettingSquircleIcon(Icons.Rounded.DarkMode) },
                             title = "Motiv vzhledu",
                             summary = "Vzhled a barevný režim aplikace",
@@ -1424,22 +1423,16 @@ fun SettingsScreen(
                         if (!uiState.isGuest) {
                             val chatItems = listOf("V dolní liště", "V menu", "Skrytý")
                             val chatKeys = listOf("navbar", "menu", "hidden")
-                            GlassDropdownPreference(
-                                backdrop = pageBackdrop,
-                                renderInRootScaffold = false,
-                                visuals = popupVisuals,
+                            WindowDropdownPreference(
                                 startAction = { SettingSquircleIcon(Icons.AutoMirrored.Rounded.Chat, Color(0xFF8B5CF6)) },
                                 title = "Qero Chat",
                                 summary = "Kde zobrazit chat v aplikaci",
                                 items = chatItems,
-                                selectedIndex = chatKeys.indexOf(uiState.chatPlacement).coerceAtLeast(1),
+                                selectedIndex = chatKeys.indexOf(uiState.chatPlacement).coerceAtLeast(0),
                                 onSelectedIndexChange = { idx -> viewModel.setChatPlacement(chatKeys[idx]) }
                             )
                         }
-                        GlassDropdownPreference(
-                            backdrop = pageBackdrop,
-                            renderInRootScaffold = false,
-                            visuals = popupVisuals,
+                        WindowDropdownPreference(
                             startAction = { SettingSquircleIcon(Icons.Rounded.Home) },
                             title = "Výchozí obrazovka",
                             summary = "Co se otevře po spuštění",
@@ -1447,10 +1440,7 @@ fun SettingsScreen(
                             selectedIndex = tabs.indexOf(uiState.defaultTab).coerceAtLeast(0),
                             onSelectedIndexChange = { idx -> viewModel.updateDefaultTab(tabs[idx]) }
                         )
-                        GlassDropdownPreference(
-                            backdrop = pageBackdrop,
-                            renderInRootScaffold = false,
-                            visuals = popupVisuals,
+                        WindowDropdownPreference(
                             startAction = { SettingSquircleIcon(Icons.AutoMirrored.Rounded.FormatListBulleted) },
                             title = "Výchozí rozložení známek",
                             summary = "První zobrazení po otevření známek",
@@ -2050,3 +2040,53 @@ fun SettingsScreen(
     }
 }
 
+
+@Composable
+private fun TextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String = "",
+    modifier: Modifier = Modifier,
+    singleLine: Boolean = true,
+    visualTransformation: VisualTransformation = VisualTransformation.None
+) {
+    val sem = LocalStudentColors.current
+    val bg = if (sem.isDark) Color(0xFF141418) else Color.White
+    val border = if (sem.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.10f)
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (label.isNotBlank()) {
+            Text(
+                text = label,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(bg, RoundedCornerShape(10.dp))
+                .border(1.dp, border, RoundedCornerShape(10.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            if (value.isEmpty() && label.isNotBlank()) {
+                Text(
+                    text = label,
+                    fontSize = 13.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = singleLine,
+                visualTransformation = visualTransformation,
+                textStyle = TextStyle(color = MiuixTheme.colorScheme.onSurface, fontSize = 13.5.sp),
+                cursorBrush = SolidColor(sem.accentBlue),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}

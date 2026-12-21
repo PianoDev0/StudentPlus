@@ -187,6 +187,26 @@ class StudentRepositoryImpl(
         raw["devCode"]?.toString()?.trim('"')?.takeIf { it.isNotBlank() }
     }
 
+    override suspend fun requestPasswordReset(identifier: String): Result<Pair<String, String?>> = runCatching {
+        val body = JSONObject().put("identifier", identifier.trim()).toString()
+        val raw = api.postJson("/api/auth/forgot-password", body, kotlinx.serialization.json.JsonObject.serializer())
+        val msg = raw["message"]?.toString()?.trim('"').orEmpty().ifBlank {
+            "Pokud účet existuje, poslali jsme na e-mail pokyny pro obnovení hesla."
+        }
+        val devCode = raw["devCode"]?.toString()?.trim('"')?.takeIf { it.isNotBlank() }
+        msg to devCode
+    }
+
+    override suspend fun confirmPasswordReset(identifier: String, code: String, newPassword: String): Result<Unit> = runCatching {
+        val body = JSONObject()
+            .put("identifier", identifier.trim())
+            .put("code", code.trim())
+            .put("newPassword", newPassword)
+            .toString()
+        api.postJson("/api/auth/reset-password", body, kotlinx.serialization.json.JsonObject.serializer())
+        Unit
+    }
+
     override suspend fun deleteCentralAccount(token: String, password: String): Result<Unit> = runCatching {
         val body = JSONObject().put("password", password).toString()
         api.delete("/api/auth/account", token = token, payloadJson = body)

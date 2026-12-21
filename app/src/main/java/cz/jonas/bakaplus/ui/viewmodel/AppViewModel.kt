@@ -39,6 +39,8 @@ import cz.jonas.bakaplus.data.network.ApiException
 import cz.jonas.bakaplus.data.network.BffApiClient
 import cz.jonas.bakaplus.data.qero.QeroManager
 import cz.jonas.bakaplus.data.qero.QeroUiState
+import cz.jonas.bakaplus.ui.components.ToastMessage
+import cz.jonas.bakaplus.ui.components.ToastTone
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import cz.jonas.bakaplus.data.repository.AppThemeMode
@@ -139,6 +141,16 @@ enum class MenuSection(val title: String) {
 }
 
 @Immutable
+data class NotificationDeepLink(
+    val targetTab: String,
+    val targetSubject: String? = null,
+    val messageId: String? = null,
+    val accountId: String? = null,
+    val userId: String? = null,
+    val seq: Long = System.nanoTime()
+)
+
+@Immutable
 data class AppUiState(
     val isBootstrapped: Boolean = false,
     val isAuthenticated: Boolean = false,
@@ -157,6 +169,7 @@ data class AppUiState(
     val autoLoginEnabled: Boolean = true,
     val showAccountSwitcher: Boolean = false,
     val isAddingAccount: Boolean = false,
+    val pendingDeepLink: NotificationDeepLink? = null,
 
     val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,
@@ -421,14 +434,95 @@ class AppViewModel(
     private val _pageRequests = Channel<Int>(Channel.BUFFERED)
     val pageRequests: Flow<Int> = _pageRequests.receiveAsFlow()
 
+    private val _tabIdRequests = Channel<String>(Channel.BUFFERED)
+    val tabIdRequests: Flow<String> = _tabIdRequests.receiveAsFlow()
+
+    private val _toasts = MutableStateFlow<List<ToastMessage>>(emptyList())
+    val toasts: StateFlow<List<ToastMessage>> = _toasts.asStateFlow()
+    private var nextToastSeq = 1L
+
     fun selectMainPage(page: Int) {
         savedStateHandle[KEY_SELECTED_PAGE] = page.coerceIn(0, MainTab.entries.lastIndex)
     }
 
     fun selectMainTabById(tabId: String) {
+        if (tabId == "chat") {
+            _tabIdRequests.trySend("chat")
+            return
+        }
         val idx = MainTab.fromId(tabId).index
         selectMainPage(idx)
         _pageRequests.trySend(idx)
+        _tabIdRequests.trySend(MainTab.fromIndex(idx).id)
+    }
+
+    fun handleNotificationDeepLink(
+        targetTab: String,
+        targetSubject: String? = null,
+        messageId: String? = null,
+        accountId: String? = null,
+        userId: String? = null
+    ) {
+        val state = _uiState.value
+        if (!userId.isNullOrBlank() && userId != state.centralUser?.id && state.savedCentralAccounts.any { it.userId == userId }) {
+            switchCentralAccount(userId)
+        } else if (!accountId.isNullOrBlank() && accountId != state.activeAccountId && state.linkedAccounts.any { it.id == accountId }) {
+            switchAccount(accountId)
+        } else {
+            refreshAll(silent = true)
+        }
+
+        val cleanTab = targetTab.trim().lowercase()
+        when (cleanTab) {
+            "komens" -> {
+                openMenuSection(MenuSection.KOMENS)
+                selectMainTabById("menu")
+            }
+            "absence" -> {
+                openMenuSection(MenuSection.ABSENCE)
+                selectMainTabById("menu")
+            }
+            "transit" -> {
+                openMenuSection(MenuSection.TRANSIT)
+                selectMainTabById("menu")
+            }
+            "chat" -> {
+                if (state.chatPlacement == "navbar" && !state.isGuest) {
+                    selectMainTabById("chat")
+                } else {
+                    openMenuSection(MenuSection.CHAT)
+                    selectMainTabById("menu")
+                }
+            }
+            "marks", "homeworks", "dashboard", "menu" -> {
+                closeMenuSection()
+                selectMainTabById(cleanTab)
+            }
+            else -> {
+                closeMenuSection()
+                selectMainTabById("dashboard")
+            }
+        }
+
+        _uiState.update {
+            it.copy(
+                pendingDeepLink = NotificationDeepLink(
+                    targetTab = cleanTab,
+                    targetSubject = targetSubject?.takeIf { s -> s.isNotBlank() },
+                    messageId = messageId?.takeIf { s -> s.isNotBlank() },
+                    accountId = accountId?.takeIf { s -> s.isNotBlank() },
+                    userId = userId?.takeIf { s -> s.isNotBlank() }
+                )
+            )
+        }
+    }
+
+    fun consumeDeepLink() {
+        _uiState.update { it.copy(pendingDeepLink = null) }
+    }
+
+    fun dismissToast(id: Long) {
+        _toasts.update { list -> list.filterNot { it.id == id } }
     }
 
     fun setUnlocked(unlocked: Boolean) {
@@ -492,9 +586,9 @@ class AppViewModel(
                         val cachedTt = repo.getCachedTimetable(resolvedAccId, currentWeekDateIso(0))
                         if (cachedDash != null || cachedTt != null) {
                             publishComputedData(cachedDash, cachedTt ?: emptyList())
-                            _effects.trySend(UiEffect.Toast("Offline režim – zobrazena uložená data"))
+                            notifyToast("Offline režim – zobrazena uložená data")
                         } else {
-                            _effects.trySend(UiEffect.Toast(err.message ?: "Nepodařilo se spojit se serverem", true))
+                            notifyToast(err.message ?: "Nepodařilo se spojit se serverem", true)
                         }
                         _uiState.update { it.copy(isLoading = false, isRefreshing = false) }
                     }
@@ -752,13 +846,96 @@ class AppViewModel(
                         _uiState.update {
                             it.copy(authLoading = false, pendingLinkChoices = emptyList())
                         }
-                        _effects.trySend(UiEffect.Toast("Školní účet připojen"))
+                        notifyToast("Školní účet připojen")
                         onLinked()
                         refreshAll(silent = false)
                     }
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(authLoading = false, authError = err.message ?: "Připojení účtu selhalo.") }
+                }
+        }
+    }
+
+    fun quickLoginSavedAccount(userId: String) {
+        val target = loadSavedCentralAccounts().firstOrNull { it.userId == userId } ?: return
+        if (target.token.isBlank()) {
+            _uiState.update { it.copy(authError = "Platnost relace pro @${target.username} vypršela, přihlas se heslem.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(authLoading = true, authError = null) }
+            repo.getSessionMe(target.token)
+                .onSuccess { session ->
+                    val accId = resolveAccountId(session, "")
+                    settings.saveSession(target.token, target.userId, accId, false)
+                    repo.cacheSession(session)
+                    applySessionPayload(session, accId, persistToken = true)
+                    upsertSavedCentralAccount(target.token, session)
+                    qeroManager.syncStudentContext(session.user?.id, target.token, false)
+                    _uiState.update {
+                        it.copy(
+                            authLoading = false,
+                            authError = null,
+                            isAuthenticated = true,
+                            isUnlocked = true,
+                            isGuest = false,
+                            isAddingAccount = false,
+                            transitConfig = loadTransitConfig(target.userId)
+                        )
+                    }
+                    if (accId.isNotBlank()) {
+                        refreshAll(silent = false)
+                        registerPushIfPossible(target.token, accId)
+                    }
+                }
+                .onFailure { err ->
+                    if (err is ApiException && err.isSessionExpired) {
+                        removeSavedCentralAccount(userId)
+                        _uiState.update {
+                            it.copy(
+                                authLoading = false,
+                                authError = "Platnost relace pro @${target.username} vypršela, přihlas se prosím heslem."
+                            )
+                        }
+                    } else {
+                        _uiState.update { it.copy(authLoading = false, authError = err.message ?: "Přihlášení selhalo.") }
+                    }
+                }
+        }
+    }
+
+    fun requestPasswordReset(identifier: String, onDone: (Boolean, String, String?) -> Unit) {
+        if (identifier.isBlank()) {
+            onDone(false, "Zadej svůj e-mail nebo uživatelské jméno.", null)
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(authLoading = true, authError = null) }
+            repo.requestPasswordReset(identifier)
+                .onSuccess { (msg, devCode) ->
+                    _uiState.update { it.copy(authLoading = false) }
+                    onDone(true, msg, devCode)
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(authLoading = false) }
+                    onDone(false, err.message ?: "Nepodařilo se odeslat pokyny pro obnovení hesla.", null)
+                }
+        }
+    }
+
+    fun confirmPasswordReset(identifier: String, code: String, newPassword: String, onDone: (Boolean, String?) -> Unit) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(authLoading = true, authError = null) }
+            repo.confirmPasswordReset(identifier, code, newPassword)
+                .onSuccess {
+                    _uiState.update { it.copy(authLoading = false) }
+                    notifyToast("Heslo bylo úspěšně změněno. Přihlas se novým heslem.")
+                    onDone(true, null)
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(authLoading = false) }
+                    onDone(false, err.message ?: "Obnovení hesla se nezdařilo.")
                 }
         }
     }
@@ -797,10 +974,10 @@ class AppViewModel(
                 .onSuccess { session ->
                     repo.cacheSession(session)
                     applySessionPayload(session, settings.activeAccountId, persistToken = false)
-                    _effects.trySend(UiEffect.Toast("Primární účet uložen"))
+                    notifyToast("Primární účet uložen")
                 }
                 .onFailure { err ->
-                    _effects.trySend(UiEffect.Toast(err.message ?: "Nepodařilo se uložit primární účet", true))
+                    notifyToast(err.message ?: "Nepodařilo se uložit primární účet", true)
                 }
         }
     }
@@ -814,12 +991,12 @@ class AppViewModel(
                     val nextActive = resolveAccountId(session, "")
                     repo.cacheSession(session)
                     applySessionPayload(session, nextActive, persistToken = true)
-                    _effects.trySend(UiEffect.Toast("Školní účet odebrán"))
+                    notifyToast("Školní účet odebrán")
                     if (nextActive.isNotBlank()) refreshAll(silent = false)
                     else publishComputedData(null, emptyList())
                 }
                 .onFailure { err ->
-                    _effects.trySend(UiEffect.Toast(err.message ?: "Odebrání účtu selhalo", true))
+                    notifyToast(err.message ?: "Odebrání účtu selhalo", true)
                 }
         }
     }
@@ -853,16 +1030,16 @@ class AppViewModel(
                     if (err is ApiException && err.isSessionExpired) {
                         handleExpiredSession()
                     } else if (err is ApiException && err.isProviderAuthExpired) {
-                        _effects.trySend(UiEffect.Toast("Relace školního účtu vypršela — obnov přihlášení v Účtech", true))
+                        notifyToast("Relace školního účtu vypršela — obnov přihlášení v Účtech", true)
                     } else {
                         val offlineDash = if (dash == null) repo.getCachedDashboard(accountId) else null
                         val offlineTt = if (tt.isEmpty()) repo.getCachedTimetable(accountId, if (permanentOrActualKey(_uiState.value.isPermanentTimetable, _uiState.value.weekOffset)) "permanent" else currentWeekDateIso(_uiState.value.weekOffset)) else null
                         if (offlineDash != null) {
                             dash = offlineDash
                             if (offlineTt != null) tt = offlineTt
-                            if (!silent) _effects.trySend(UiEffect.Toast("Offline režim – zobrazena uložená data"))
+                            if (!silent) notifyToast("Offline režim – zobrazena uložená data")
                         } else if (!silent) {
-                            _effects.trySend(UiEffect.Toast(err.message ?: "Nepodařilo se načíst data", true))
+                            notifyToast(err.message ?: "Nepodařilo se načíst data", true)
                         }
                     }
                 }
@@ -911,10 +1088,10 @@ class AppViewModel(
                     val cached = repo.getCachedTimetable(accountId, cacheKey)
                     if (cached != null) {
                         _uiState.update { it.copy(timetableDays = cached, isTimetableLoading = false) }
-                        _effects.trySend(UiEffect.Toast("Offline rozvrh z mezipaměti"))
+                        notifyToast("Offline rozvrh z mezipaměti")
                     } else {
                         _uiState.update { it.copy(isTimetableLoading = false) }
-                        _effects.trySend(UiEffect.Toast(err.message ?: "Chyba načítání rozvrhu", true))
+                        notifyToast(err.message ?: "Chyba načítání rozvrhu", true)
                     }
                 }
         }
@@ -942,7 +1119,7 @@ class AppViewModel(
             }
             repo.setHomeworkDone(token, accountId, hw.id, nextDone)
                 .onFailure { err ->
-                    _effects.trySend(UiEffect.Toast(err.message ?: "Uložení úkolu selhalo", true))
+                    notifyToast(err.message ?: "Uložení úkolu selhalo", true)
                     refreshAll(silent = true)
                 }
         }
@@ -1009,7 +1186,7 @@ class AppViewModel(
         if (token.isBlank() || accountId.isBlank()) return
         viewModelScope.launch {
             repo.confirmMessage(token, accountId, msg.raw.id).onSuccess {
-                _effects.trySend(UiEffect.Toast("Zpráva potvrzena"))
+                notifyToast("Zpráva potvrzena")
                 val updated = rawDashboard?.let { dash ->
                     dash.copy(
                         messages = dash.messages.map {
@@ -1204,7 +1381,20 @@ class AppViewModel(
     }
 
     fun notifyToast(message: String, isError: Boolean = false) {
-        _effects.trySend(UiEffect.Toast(message, isError))
+        val clean = message.trim()
+        if (clean.isEmpty()) return
+        val id = nextToastSeq++
+        val tone = when {
+            isError -> ToastTone.ERROR
+            clean.startsWith("Offline", ignoreCase = true) -> ToastTone.INFO
+            else -> ToastTone.SUCCESS
+        }
+        val msg = ToastMessage(id = id, text = clean, tone = tone)
+        _toasts.update { cur -> (cur + msg).takeLast(2) }
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(if (isError) 3600L else 2600L)
+            dismissToast(id)
+        }
     }
 
     fun loadStravaCanteens() {
@@ -1240,7 +1430,7 @@ class AppViewModel(
                 .onFailure { err ->
                     _uiState.update { it.copy(stravaLoading = false) }
                     if (!useEdupage && summary.isLinked) {
-                        _effects.trySend(UiEffect.Toast(err.message ?: "Strava.cz není dostupná", true))
+                        notifyToast(err.message ?: "Strava.cz není dostupná", true)
                     }
                 }
         }
@@ -1250,7 +1440,7 @@ class AppViewModel(
         val token = settings.sessionToken
         if (token.isBlank()) return
         if (cislo.isBlank() || jmeno.isBlank() || heslo.isBlank()) {
-            _effects.trySend(UiEffect.Toast("Vyplň číslo jídelny, uživatelské jméno i heslo.", true))
+            notifyToast("Vyplň číslo jídelny, uživatelské jméno i heslo.", true)
             return
         }
         viewModelScope.launch {
@@ -1258,12 +1448,12 @@ class AppViewModel(
             repo.saveStravaCredentials(token, cislo.trim(), jmeno.trim(), heslo)
                 .onSuccess { summary ->
                     _uiState.update { it.copy(stravaSummary = summary) }
-                    _effects.trySend(UiEffect.Toast("Jídelna Strava.cz připojena"))
+                    notifyToast("Jídelna Strava.cz připojena")
                     loadStravaMenu()
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(stravaLoading = false) }
-                    _effects.trySend(UiEffect.Toast(err.message ?: "Přihlášení ke Strava.cz selhalo", true))
+                    notifyToast(err.message ?: "Přihlášení ke Strava.cz selhalo", true)
                 }
         }
     }
@@ -1283,11 +1473,11 @@ class AppViewModel(
                             stravaLoading = false
                         )
                     }
-                    _effects.trySend(UiEffect.Toast("Strava.cz odpojena"))
+                    notifyToast("Strava.cz odpojena")
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(stravaLoading = false) }
-                    _effects.trySend(UiEffect.Toast(err.message ?: "Odpojení selhalo", true))
+                    notifyToast(err.message ?: "Odpojení selhalo", true)
                 }
         }
     }
@@ -1317,7 +1507,7 @@ class AppViewModel(
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(stravaStagingVeta = null) }
-                    _effects.trySend(UiEffect.Toast(err.message ?: "Nepodařilo se změnit objednávku", true))
+                    notifyToast(err.message ?: "Nepodařilo se změnit objednávku", true)
                 }
         }
     }
@@ -1331,12 +1521,12 @@ class AppViewModel(
             repo.saveStravaOrders(token, changes.entries.map { it.key to it.value })
                 .onSuccess {
                     _uiState.update { it.copy(stravaSaving = false, stravaChanges = emptyMap()) }
-                    _effects.trySend(UiEffect.Toast("Objednávky jídelny uloženy"))
+                    notifyToast("Objednávky jídelny uloženy")
                     loadStravaMenu()
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(stravaSaving = false) }
-                    _effects.trySend(UiEffect.Toast(err.message ?: "Uložení objednávek selhalo", true))
+                    notifyToast(err.message ?: "Uložení objednávek selhalo", true)
                 }
         }
     }
@@ -1353,7 +1543,7 @@ class AppViewModel(
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(historyLoading = false) }
-                    _effects.trySend(UiEffect.Toast(err.message ?: "Nepodařilo se načíst historii učiva", true))
+                    notifyToast(err.message ?: "Nepodařilo se načíst historii učiva", true)
                 }
         }
     }
@@ -1363,7 +1553,7 @@ class AppViewModel(
         val accountId = _uiState.value.activeAccountId
         if (token.isBlank() || accountId.isBlank()) return
         if (dateFrom.isBlank() || dateTo.isBlank() || text.isBlank()) {
-            _effects.trySend(UiEffect.Toast("Vyplň datum i důvod omluvenky.", true))
+            notifyToast("Vyplň datum i důvod omluvenky.", true)
             return
         }
         viewModelScope.launch {
@@ -1371,13 +1561,13 @@ class AppViewModel(
             repo.submitAbsenceExcuse(token, accountId, dateFrom.trim(), dateTo.trim(), text.trim())
                 .onSuccess {
                     _uiState.update { it.copy(excuseSubmitting = false) }
-                    _effects.trySend(UiEffect.Toast("Omluvenka odeslána"))
+                    notifyToast("Omluvenka odeslána")
                     onSuccess()
                     refreshAll(silent = true)
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(excuseSubmitting = false) }
-                    _effects.trySend(UiEffect.Toast(err.message ?: "Odeslání omluvenky selhalo", true))
+                    notifyToast(err.message ?: "Odeslání omluvenky selhalo", true)
                 }
         }
     }
@@ -1757,14 +1947,14 @@ class AppViewModel(
                     if (rel.ok && !apk.isNullOrBlank()) {
                         val remoteDigits = rel.version.ifBlank { rel.tag }.removePrefix("v")
                         if (remoteDigits.isNotBlank() && remoteDigits != BuildConfig.VERSION_NAME) {
-                            _effects.trySend(UiEffect.Toast("Dostupná aktualizace $remoteDigits"))
+                            notifyToast("Dostupná aktualizace $remoteDigits")
                         } else {
-                            _effects.trySend(UiEffect.Toast("Používáte nejnovější verzi"))
+                            notifyToast("Používáte nejnovější verzi")
                         }
                     }
                 }
                 .onFailure {
-                    _effects.trySend(UiEffect.Toast("Nepodařilo se zkontrolovat aktualizace", true))
+                    notifyToast("Nepodařilo se zkontrolovat aktualizace", true)
                 }
         }
     }
@@ -1782,7 +1972,7 @@ class AppViewModel(
     fun clearLocalCache() {
         viewModelScope.launch(Dispatchers.IO) {
             repo.clearAllCache()
-            _effects.trySend(UiEffect.Toast("Mezipaměť vymazána"))
+            notifyToast("Mezipaměť vymazána")
             refreshAll(silent = false)
         }
     }

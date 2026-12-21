@@ -47,6 +47,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -133,9 +135,34 @@ fun KomensScreen(
         }
     }
 
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.currentPage }
+            .distinctUntilChanged()
+            .collect { tab = it }
+    }
+
     LaunchedEffect(tab) {
         if (tab == 2 && uiState.noticeboardMessages.isEmpty()) {
             viewModel.loadNoticeboard(force = true)
+        }
+    }
+
+    LaunchedEffect(uiState.pendingDeepLink, uiState.receivedMessages) {
+        val link = uiState.pendingDeepLink ?: return@LaunchedEffect
+        if (link.targetTab == "komens") {
+            tab = 0
+            pagerState.animateScrollToPage(0)
+            val msgId = link.messageId
+            if (!msgId.isNullOrBlank()) {
+                val found = uiState.receivedMessages.firstOrNull { it.raw.id == msgId }
+                if (found != null) {
+                    selectedMessage = found
+                    viewModel.markMessageRead(found)
+                    viewModel.consumeDeepLink()
+                }
+            } else {
+                viewModel.consumeDeepLink()
+            }
         }
     }
 
@@ -217,7 +244,7 @@ fun KomensScreen(
 
             HorizontalPager(
                 state = pagerState,
-                userScrollEnabled = false,
+                userScrollEnabled = true,
                 beyondViewportPageCount = 2,
                 modifier = Modifier.weight(1f).fillMaxWidth()
             ) { activeTab ->

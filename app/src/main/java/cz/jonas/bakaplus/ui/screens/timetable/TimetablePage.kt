@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.overscroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -72,7 +73,7 @@ import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.utils.overScrollHorizontal
+import top.yukonga.miuix.kmp.utils.MiuixOverscrollFactory
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -218,8 +219,8 @@ fun TimetablePage(
                                     textColor = if (!sem.isDark) Color(0xFF075985) else Color(0xFF7DD3FC)
                                 }
                                 else -> {
-                                    bg = if (!sem.isDark) Color(0xFFF1F5F9) else Color.White.copy(alpha = 0.05f)
-                                    borderColor = if (!sem.isDark) Color(0xFFE2E8F0) else Color.White.copy(alpha = 0.10f)
+                                    bg = if (!sem.isDark) Color(0xFFF1F5F9) else Color(0xFF24242C)
+                                    borderColor = if (!sem.isDark) Color(0xFFE2E8F0) else Color.White.copy(alpha = 0.12f)
                                     textColor = onSurface
                                 }
                             }
@@ -409,8 +410,8 @@ fun TimetablePage(
             val hScrollState = rememberScrollState()
             val vScrollState = rememberScrollState()
 
-            val cardBg = if (!sem.isDark) Color.White else Color(0xFF0E0E12)
-            val cardBorder = if (sem.isDark) Color.White.copy(alpha = 0.13f) else Color(0xFFE2E8F0)
+            val cardBg = if (!sem.isDark) Color.White else MiuixTheme.colorScheme.surfaceContainer
+            val cardBorder = if (sem.isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFE2E8F0)
 
             Box(
                 modifier = Modifier
@@ -532,13 +533,14 @@ fun TimetablePage(
                             }
                         }
 
-                        // Pravá horizontálně posuvná mřížka (vše v jednom horizontalScroll — GPU RenderThread bez rekompozic!)
+                        // Pravá horizontálně posuvná mřížka (skutečný MiuixOverscrollEffect napojený přímo na horizontalScroll!)
+                        val hOverscroll = remember { MiuixOverscrollFactory.createOverscrollEffect() }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .nestedScroll(blockPagerHorizontalSwipe)
-                                .overScrollHorizontal()
-                                .horizontalScroll(hScrollState, overscrollEffect = null)
+                                .overscroll(hOverscroll)
+                                .horizontalScroll(hScrollState, overscrollEffect = hOverscroll)
                         ) {
                             Column(
                                 modifier = Modifier
@@ -606,7 +608,7 @@ fun TimetablePage(
                                 precomputedRows.forEach { row ->
                                     if (row.isFreeDay) {
                                         val freeBg = if (row.isReditelske) Color(0xFF22C55E).copy(alpha = 0.14f)
-                                        else if (sem.isDark) Color(0xFF141418) else Color(0xFFF8FAFC)
+                                        else if (sem.isDark) MiuixTheme.colorScheme.surfaceContainerHigh else Color(0xFFF8FAFC)
                                         val freeBorder = if (row.isReditelske) Color(0xFF22C55E).copy(alpha = 0.4f) else cardBorder
                                         Box(
                                             modifier = Modifier

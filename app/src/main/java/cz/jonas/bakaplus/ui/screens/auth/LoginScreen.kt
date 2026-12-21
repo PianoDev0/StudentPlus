@@ -1,10 +1,18 @@
 package cz.jonas.bakaplus.ui.screens.auth
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -12,13 +20,28 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,23 +51,33 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cz.jonas.bakaplus.data.model.SchoolInfo
+import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -55,268 +88,953 @@ fun LoginScreen(
     onLoginCentral: (String, String) -> Unit,
     onRegisterCentral: (String, String, String, String) -> Unit,
     onLoginOneTime: (baseUrl: String, username: String, password: String, provider: String) -> Unit,
+    onQuickLogin: (userId: String) -> Unit = {},
+    onForgotPassword: (identifier: String, onDone: (Boolean, String, String?) -> Unit) -> Unit = { _, cb -> cb(false, "Nedostupné", null) },
+    onResetPassword: (identifier: String, code: String, newPassword: String, onDone: (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Nedostupné") },
     onCancel: (() -> Unit)? = null
 ) {
     LaunchedEffect(Unit) { onLoadSchools() }
 
-    var mode by remember(initialMode) { mutableIntStateOf(initialMode) } // 0 = Student+, 1 = Registrace, 2 = Jednorázově
+    val sem = LocalStudentColors.current
+    val isDark = sem.isDark
+
+    // Modes: 0 = login, 1 = register, 2 = onetime, 3 = forgot
+    var mode by remember(initialMode) { mutableIntStateOf(initialMode) }
+    var showManualAuth by remember(onCancel, uiState.savedCentralAccounts.size) {
+        mutableStateOf(onCancel != null || uiState.savedCentralAccounts.isEmpty())
+    }
+    var switchingUserId by remember { mutableStateOf<String?>(null) }
+
     var identifier by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf("") }
     var displayName by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+
+    // Forgot password state
+    var forgotStep by remember { mutableIntStateOf(0) } // 0 = request, 1 = confirm
+    var forgotCode by remember { mutableStateOf("") }
+    var forgotInfo by remember { mutableStateOf("") }
+    var forgotDevCode by remember { mutableStateOf<String?>(null) }
+    var localError by remember { mutableStateOf<String?>(null) }
+
+    // One-time school login state
+    var provider by remember { mutableStateOf("bakalari") }
     var schoolSearch by remember { mutableStateOf("") }
     var selectedSchool by remember { mutableStateOf<SchoolInfo?>(null) }
-    var provider by remember { mutableStateOf("bakalari") }
+    var edupageSubdomain by remember { mutableStateOf("") }
+
+    var showPrivacyInfo by remember { mutableStateOf(false) }
+
+    val isAccountPickerView = onCancel == null && uiState.savedCentralAccounts.isNotEmpty() && !showManualAuth
+    val effectiveError = localError ?: uiState.authError
 
     val filteredSchools = remember(uiState.schools, schoolSearch) {
         val q = schoolSearch.trim().lowercase()
         if (q.length < 2) emptyList()
         else uiState.schools.filter {
             it.name.lowercase().contains(q) || it.city.lowercase().contains(q) || it.url.lowercase().contains(q)
-        }.take(25)
+        }.take(20)
     }
 
-    Scaffold { _ ->
-        Column(
+    val surfaceBg = if (isDark) Color(0xFF121215) else Color.White
+    val borderColor = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f)
+    val subText = if (isDark) Color.White.copy(alpha = 0.50f) else Color(0xFF71717A)
+
+    LaunchedEffect(uiState.authLoading) {
+        if (!uiState.authLoading) switchingUserId = null
+    }
+
+    Scaffold(containerColor = if (isDark) Color.Black else Color(0xFFF4F4F5)) { _ ->
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .imePadding(),
+            contentAlignment = Alignment.Center
         ) {
-            Spacer(Modifier.height(8.dp))
-            if (onCancel != null) {
-                Text(
-                    text = "← Zpět do aplikace",
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF3B82F6),
-                    modifier = Modifier.clickable { onCancel() }.padding(vertical = 4.dp)
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Student+",
-                    fontSize = 30.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MiuixTheme.colorScheme.onBackground
-                )
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = Color(0xFF2563EB)
-                ) {
-                    Text(
-                        text = "NATIVE",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-            }
-            Text(
-                text = "Nativní rozvrh, známky, úkoly a Komens bez WebView",
-                fontSize = 14.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 400.dp)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                listOf("Účet Student+", "Registrace", "Jednorázově").forEachIndexed { idx, label ->
-                    val active = mode == idx
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { mode = idx },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (active) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.surfaceContainer
+                // Header: Student + red PLUS badge + blue pill + contextual subtitle
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = label,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (active) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp)
+                            text = "Student",
+                            fontSize = 34.sp,
+                            fontWeight = FontWeight.Black,
+                            color = if (isDark) Color.White else Color(0xFF18181B)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .background(Color(0xFFEF4444), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text("PLUS", fontSize = 14.sp, fontWeight = FontWeight.Black, color = Color.White)
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .background(Color(0xFF3B82F6).copy(alpha = if (isDark) 0.16f else 0.10f), RoundedCornerShape(999.dp))
+                            .border(1.dp, Color(0xFF3B82F6).copy(alpha = 0.25f), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 11.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "Centrální účet Student+",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isDark) Color(0xFF93C5FD) else Color(0xFF2563EB)
+                        )
+                    }
+
+                    val subtitle = when {
+                        isAccountPickerView -> "Vyber uložený účet nebo se přihlas jiným účtem."
+                        mode == 0 -> "Přihlašuješ se účtem Student+, ne přímo heslem ze školy."
+                        mode == 1 -> "Nejprve si vytvoř vlastní účet Student+ – Bakaláře nebo EduPage k němu připojíš hned poté."
+                        else -> ""
+                    }
+                    if (subtitle.isNotEmpty()) {
+                        Text(
+                            text = subtitle,
+                            fontSize = 11.5.sp,
+                            color = subText,
+                            textAlign = TextAlign.Center,
+                            lineHeight = 16.sp,
+                            modifier = Modifier.widthIn(max = 300.dp)
                         )
                     }
                 }
-            }
 
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    when (mode) {
-                        0 -> {
-                            TextField(
-                                value = identifier,
-                                onValueChange = { identifier = it },
-                                label = "E-mail nebo uživatelské jméno",
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            TextField(
-                                value = password,
-                                onValueChange = { password = it },
-                                label = "Heslo",
-                                visualTransformation = PasswordVisualTransformation(),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        1 -> {
-                            TextField(
-                                value = displayName,
-                                onValueChange = { displayName = it },
-                                label = "Zobrazované jméno",
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            TextField(
-                                value = username,
-                                onValueChange = { username = it },
-                                label = "Uživatelské jméno",
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            TextField(
-                                value = email,
-                                onValueChange = { email = it },
-                                label = "E-mail",
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            TextField(
-                                value = password,
-                                onValueChange = { password = it },
-                                label = "Heslo",
-                                visualTransformation = PasswordVisualTransformation(),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        else -> {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf("bakalari" to "Bakaláři", "edupage" to "EduPage").forEach { (id, title) ->
-                                    val selected = provider == id
-                                    Surface(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable { provider = id },
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.surfaceContainerHigh
-                                    ) {
+                // Back button (adding account or returning to saved accounts)
+                if (onCancel != null) {
+                    LoginGhostBackButton("← Zpět do přehledu", isDark, onCancel)
+                } else if (uiState.savedCentralAccounts.isNotEmpty() && showManualAuth) {
+                    LoginGhostBackButton("← Zpět na uložené účty (${uiState.savedCentralAccounts.size})", isDark) {
+                        showManualAuth = false
+                        localError = null
+                        mode = 0
+                    }
+                }
+
+                if (isAccountPickerView) {
+                    // Saved central accounts picker
+                    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "ULOŽENÉ ÚČTY STUDENT+",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.8.sp,
+                            color = subText,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+
+                        uiState.savedCentralAccounts.forEach { acc ->
+                            val isPrimary = uiState.primaryCentralUserId.isNotBlank() && uiState.primaryCentralUserId == acc.userId
+                            val isSwitching = switchingUserId == acc.userId && uiState.authLoading
+                            val title = acc.displayName.ifBlank { acc.username.ifBlank { "Student+" } }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(surfaceBg, RoundedCornerShape(16.dp))
+                                    .border(1.dp, borderColor, RoundedCornerShape(16.dp))
+                                    .clickable(enabled = !uiState.authLoading) {
+                                        switchingUserId = acc.userId
+                                        localError = null
+                                        onQuickLogin(acc.userId)
+                                    }
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .background(Color(0xFF3B82F6).copy(alpha = 0.16f), RoundedCornerShape(12.dp))
+                                        .border(1.dp, Color(0xFF3B82F6).copy(alpha = 0.25f), RoundedCornerShape(12.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = title.firstOrNull()?.uppercaseChar()?.toString() ?: "?",
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = Color(0xFF60A5FA)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text(
                                             text = title,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (selected) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onSurface,
-                                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 12.dp)
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Black,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
                                         )
+                                        if (isPrimary) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .background(
+                                                        if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f),
+                                                        RoundedCornerShape(5.dp)
+                                                    )
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Primární",
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (isDark) Color.White.copy(alpha = 0.75f) else Color(0xFF3F3F46)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    val sub = buildString {
+                                        if (acc.username.isNotBlank()) append("@${acc.username}")
+                                        if (acc.linkedSchoolProvider.isNotBlank()) {
+                                            if (isNotEmpty()) append(" · ")
+                                            append(if (acc.linkedSchoolProvider == "edupage") "EduPage" else "Bakaláři")
+                                        }
+                                    }
+                                    if (sub.isNotBlank()) {
+                                        Text(sub, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = subText, maxLines = 1)
+                                    }
+                                }
+
+                                if (isSwitching) {
+                                    Row(
+                                        modifier = Modifier
+                                            .background(if (isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.05f), RoundedCornerShape(8.dp))
+                                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        CircularProgressIndicator(
+                                            strokeWidth = 2.dp,
+                                            color = if (isDark) Color.White.copy(alpha = 0.8f) else Color(0xFF52525B),
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text("Načítám…", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = subText)
+                                    }
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .background(if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f), RoundedCornerShape(8.dp)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = subText, modifier = Modifier.size(18.dp))
                                     }
                                 }
                             }
-                            if (provider == "bakalari") {
-                                TextField(
-                                    value = selectedSchool?.name ?: schoolSearch,
-                                    onValueChange = {
-                                        selectedSchool = null
-                                        schoolSearch = it
+                        }
+
+                        if (!effectiveError.isNullOrBlank()) {
+                            LoginErrorBox(effectiveError, null, isDark)
+                        }
+
+                        Spacer(Modifier.height(2.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color(0xFF2563EB), RoundedCornerShape(12.dp))
+                                .clickable {
+                                    showManualAuth = true
+                                    localError = null
+                                    mode = 0
+                                }
+                                .padding(vertical = 14.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                                Text("Přihlásit se jiným účtem", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(if (isDark) Color.White.copy(alpha = 0.07f) else Color(0xFFE4E4E7), RoundedCornerShape(12.dp))
+                                .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                                .clickable {
+                                    showManualAuth = true
+                                    localError = null
+                                    mode = 2
+                                }
+                                .padding(vertical = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Jednorázové přihlášení (bez účtu)",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = if (isDark) Color.White.copy(alpha = 0.78f) else Color(0xFF3F3F46)
+                            )
+                        }
+                    }
+                } else {
+                    // Sliding pill tab switcher (Přihlášení | Registrace) or back header
+                    if (mode == 0 || mode == 1) {
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(if (isDark) Color(0xFF121215) else Color.Black.copy(alpha = 0.05f), RoundedCornerShape(12.dp))
+                                .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                                .padding(4.dp)
+                        ) {
+                            val halfW = maxWidth / 2
+                            val halfWPx = with(LocalDensity.current) { halfW.toPx() }
+                            val slide by animateFloatAsState(
+                                targetValue = if (mode == 1) 1f else 0f,
+                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
+                                label = "loginTabSlide"
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .graphicsLayer { translationX = slide * halfWPx }
+                                    .width(halfW)
+                                    .height(38.dp)
+                                    .background(Color(0xFF2563EB), RoundedCornerShape(9.dp))
+                            )
+                            Row(Modifier.fillMaxWidth().height(38.dp)) {
+                                Box(
+                                    modifier = Modifier.weight(1f).fillMaxHeight().clickable {
+                                        mode = 0
+                                        localError = null
                                     },
-                                    label = "Vyhledej školu nebo město",
-                                    modifier = Modifier.fillMaxWidth()
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Přihlášení",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (mode == 0) Color.White else subText
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier.weight(1f).fillMaxHeight().clickable {
+                                        mode = 1
+                                        localError = null
+                                    },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Registrace",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (mode == 1) Color.White else subText
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(surfaceBg, RoundedCornerShape(12.dp))
+                                .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (mode == 2) "Jednorázové přihlášení" else "Obnovení hesla",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Black
+                            )
+                            Text(
+                                text = "← Zpět na přihlášení",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF60A5FA),
+                                modifier = Modifier.clickable {
+                                    mode = 0
+                                    localError = null
+                                    forgotStep = 0
+                                }
+                            )
+                        }
+                    }
+
+                    // Form fields per mode
+                    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        when (mode) {
+                            0 -> {
+                                // Blue info notice card (matching Svelte)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(Color(0xFF3B82F6).copy(alpha = if (isDark) 0.10f else 0.08f), RoundedCornerShape(12.dp))
+                                        .border(1.dp, Color(0xFF3B82F6).copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                                        .padding(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Icon(Icons.Rounded.Info, contentDescription = null, tint = Color(0xFF60A5FA), modifier = Modifier.size(16.dp).padding(top = 1.dp))
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = "Nejde o přihlášení do Bakalářů / EduPage",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isDark) Color(0xFFDBEAFE) else Color(0xFF1E3A8A)
+                                        )
+                                        val note = buildAnnotatedString {
+                                            append("Jsi tu poprvé? Nejprve se ")
+                                            withStyle(SpanStyle(fontWeight = FontWeight.Bold, textDecoration = TextDecoration.Underline, color = if (isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8))) {
+                                                append("zaregistruj")
+                                            }
+                                            append(" a školu pak připojíš jedním klikem uvnitř, nebo zvol Jednorázové přihlášení níže.")
+                                        }
+                                        Text(
+                                            text = note,
+                                            fontSize = 11.sp,
+                                            lineHeight = 15.sp,
+                                            color = if (isDark) Color(0xFFBFDBFE).copy(alpha = 0.78f) else Color(0xFF1E40AF).copy(alpha = 0.8f),
+                                            modifier = Modifier.clickable {
+                                                mode = 1
+                                                localError = null
+                                            }
+                                        )
+                                    }
+                                }
+
+                                LoginInput(
+                                    value = identifier,
+                                    onValueChange = { identifier = it },
+                                    placeholder = "E-mail nebo jméno účtu Student+",
+                                    icon = Icons.Rounded.Person,
+                                    isDark = isDark
                                 )
-                                if (filteredSchools.isNotEmpty() && selectedSchool == null) {
-                                    LazyColumn(
+                            }
+
+                            1 -> {
+                                LoginInput(displayName, { displayName = it }, "Jméno (např. Pepa Novák)", Icons.Rounded.Person, isDark)
+                                LoginInput(username, { username = it }, "Přezdívka / uživatelské jméno (min. 3 znaky)", Icons.Rounded.Person, isDark, prefixText = "@")
+                                LoginInput(email, { email = it }, "E-mail", Icons.Rounded.Email, isDark, keyboardType = KeyboardType.Email)
+                            }
+
+                            2 -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(Color(0xFFF59E0B).copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                                        .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.28f), RoundedCornerShape(12.dp))
+                                        .padding(12.dp)
+                                ) {
+                                    Text(
+                                        text = "Jednorázová relace se smaže po zavření aplikace. Bez Strava.cz, spojů, notifikací, synchronizace a chatu.",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isDark) Color(0xFFFDE68A) else Color(0xFF92400E)
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(if (isDark) Color.Black.copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.05f), RoundedCornerShape(11.dp))
+                                        .border(1.dp, borderColor, RoundedCornerShape(11.dp))
+                                        .padding(4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Box(
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(max = 180.dp)
+                                            .weight(1f)
+                                            .background(if (provider == "bakalari") Color(0xFF2563EB) else Color.Transparent, RoundedCornerShape(8.dp))
+                                            .clickable { provider = "bakalari"; localError = null }
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        items(filteredSchools, key = { it.url + it.name }) { school ->
+                                        Text("Bakaláři", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (provider == "bakalari") Color.White else subText)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .background(if (provider == "edupage") Color(0xFF16A34A) else Color.Transparent, RoundedCornerShape(8.dp))
+                                            .clickable { provider = "edupage"; localError = null }
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("EduPage", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (provider == "edupage") Color.White else subText)
+                                    }
+                                }
+
+                                if (provider == "bakalari") {
+                                    val picked = selectedSchool
+                                    if (picked != null) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(Color(0xFF3B82F6).copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                                                .border(1.dp, Color(0xFF3B82F6).copy(alpha = 0.30f), RoundedCornerShape(12.dp))
+                                                .clickable { selectedSchool = null; schoolSearch = "" }
+                                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                Text("Vybraná škola", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF60A5FA))
+                                                Text(picked.name, fontSize = 13.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Text("Změnit", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF60A5FA))
+                                        }
+                                    } else {
+                                        LoginInput(schoolSearch, { schoolSearch = it }, "Název/město školy nebo https://…", Icons.Rounded.Person, isDark)
+                                        if (filteredSchools.isNotEmpty()) {
                                             Column(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clickable {
-                                                        selectedSchool = school
-                                                        schoolSearch = school.name
-                                                    }
-                                                    .padding(vertical = 8.dp, horizontal = 4.dp)
+                                                    .heightIn(max = 180.dp)
+                                                    .verticalScroll(rememberScrollState())
+                                                    .background(if (isDark) Color(0xFF1A1A20) else Color.White, RoundedCornerShape(12.dp))
+                                                    .border(1.dp, borderColor, RoundedCornerShape(12.dp))
                                             ) {
-                                                Text(school.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                                if (school.city.isNotBlank()) {
-                                                    Text(
-                                                        school.city,
-                                                        fontSize = 11.sp,
-                                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                                    )
+                                                filteredSchools.forEach { s ->
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .clickable {
+                                                                selectedSchool = s
+                                                                schoolSearch = s.name
+                                                            }
+                                                            .padding(horizontal = 13.dp, vertical = 9.dp)
+                                                    ) {
+                                                        Text(s.name, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        if (s.city.isNotBlank()) Text(s.city, fontSize = 11.sp, color = subText, maxLines = 1)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    LoginInput(edupageSubdomain, { edupageSubdomain = it }, "Subdoména (nepovinné, např. nazevskoly)", Icons.Rounded.Person, isDark)
+                                }
+
+                                LoginInput(
+                                    value = identifier,
+                                    onValueChange = { identifier = it },
+                                    placeholder = if (provider == "edupage") "Přihlašovací jméno / e-mail" else "Uživatelské jméno",
+                                    icon = Icons.Rounded.Person,
+                                    isDark = isDark
+                                )
+                            }
+
+                            3 -> {
+                                if (forgotStep == 0) {
+                                    LoginInput(identifier, { identifier = it }, "E-mail nebo uživatelské jméno", Icons.Rounded.Email, isDark)
+                                } else {
+                                    if (forgotInfo.isNotBlank()) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(Color(0xFF3B82F6).copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                                                .border(1.dp, Color(0xFF3B82F6).copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                                                .padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(forgotInfo, fontSize = 12.sp, color = if (isDark) Color(0xFFDBEAFE) else Color(0xFF1E3A8A))
+                                            if (!forgotDevCode.isNullOrBlank()) {
+                                                Text("Dev kód: $forgotDevCode", fontSize = 12.sp, fontWeight = FontWeight.Black, color = Color(0xFF60A5FA))
+                                            }
+                                        }
+                                    }
+                                    LoginInput(forgotCode, { forgotCode = it.filter(Char::isDigit).take(6) }, "6místný kód z e-mailu", Icons.Rounded.Lock, isDark, prefixText = "#", keyboardType = KeyboardType.Number)
+                                }
+                            }
+                        }
+
+                        if (mode != 3 || forgotStep == 1) {
+                            LoginInput(
+                                value = password,
+                                onValueChange = { password = it },
+                                placeholder = when (mode) {
+                                    0 -> "Heslo k účtu Student+"
+                                    2 -> "Heslo ke školnímu účtu"
+                                    3 -> "Nové heslo (min. 6 znaků)"
+                                    else -> "Nové heslo pro Student+ (min. 6 znaků)"
+                                },
+                                icon = Icons.Rounded.Lock,
+                                isDark = isDark,
+                                isPassword = !showPassword,
+                                trailing = {
+                                    if (password.isNotEmpty()) {
+                                        Icon(
+                                            imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                            contentDescription = "Zobrazit heslo",
+                                            tint = subText,
+                                            modifier = Modifier.size(18.dp).clickable { showPassword = !showPassword }
+                                        )
+                                    }
+                                }
+                            )
+                        }
+
+                        if (mode == 0) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                Text(
+                                    text = "Zapomenuté heslo?",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isDark) Color(0xFF60A5FA) else Color(0xFF2563EB),
+                                    modifier = Modifier.clickable {
+                                        mode = 3
+                                        forgotStep = 0
+                                        forgotCode = ""
+                                        forgotInfo = ""
+                                        localError = null
+                                    }
+                                )
+                            }
+                        }
+
+                        if (mode == 1 || (mode == 3 && forgotStep == 1)) {
+                            LoginInput(
+                                value = confirmPassword,
+                                onValueChange = { confirmPassword = it },
+                                placeholder = "Potvrzení hesla",
+                                icon = Icons.Rounded.Lock,
+                                isDark = isDark,
+                                isPassword = !showPassword
+                            )
+                        }
+
+                        if (!effectiveError.isNullOrBlank()) {
+                            LoginErrorBox(
+                                message = effectiveError,
+                                tip = if (mode == 0) "Tip: Zadej heslo ke svému centrálnímu účtu Student+, nikoli heslo ze školy (Bakaláři / EduPage)." else null,
+                                isDark = isDark
+                            )
+                        }
+
+                        // Primary submit button
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    if (uiState.authLoading) Color(0xFF2563EB).copy(alpha = 0.6f) else Color(0xFF2563EB),
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .clickable(enabled = !uiState.authLoading) {
+                                    localError = null
+                                    when (mode) {
+                                        0 -> onLoginCentral(identifier.trim(), password)
+                                        1 -> {
+                                            if (username.trim().length < 3 || email.isBlank() || password.length < 6) {
+                                                localError = "Vyplň jméno (min. 3 znaky), e-mail a heslo (min. 6 znaků)."
+                                            } else if (password != confirmPassword) {
+                                                localError = "Hesla se neshodují."
+                                            } else {
+                                                onRegisterCentral(email.trim(), username.trim(), password, displayName.trim().ifBlank { username.trim() })
+                                            }
+                                        }
+                                        2 -> {
+                                            val url = when {
+                                                provider == "edupage" -> {
+                                                    val sub = edupageSubdomain.trim()
+                                                    if (sub.isNotBlank()) "https://${sub.removePrefix("https://").removePrefix("http://").trimEnd('/')}" else "https://edupage.org"
+                                                }
+                                                selectedSchool != null -> selectedSchool!!.url
+                                                schoolSearch.trim().startsWith("http", ignoreCase = true) -> schoolSearch.trim().trimEnd('/')
+                                                else -> ""
+                                            }
+                                            if (provider == "bakalari" && url.isBlank()) {
+                                                localError = "Vyber školu ze seznamu nebo zadej URL Bakalářů."
+                                            } else if (identifier.isBlank() || password.isBlank()) {
+                                                localError = "Vyplň přihlašovací jméno i heslo."
+                                            } else {
+                                                onLoginOneTime(url, identifier.trim(), password, provider)
+                                            }
+                                        }
+                                        3 -> {
+                                            if (forgotStep == 0) {
+                                                onForgotPassword(identifier.trim()) { ok, msg, dev ->
+                                                    if (ok) {
+                                                        forgotInfo = msg
+                                                        forgotDevCode = dev
+                                                        forgotStep = 1
+                                                    } else {
+                                                        localError = msg
+                                                    }
+                                                }
+                                            } else {
+                                                if (forgotCode.length != 6) localError = "Zadej 6místný kód z e-mailu."
+                                                else if (password.length < 6) localError = "Nové heslo musí mít alespoň 6 znaků."
+                                                else if (password != confirmPassword) localError = "Hesla se neshodují."
+                                                else onResetPassword(identifier.trim(), forgotCode, password) { ok, err ->
+                                                    if (ok) {
+                                                        mode = 0
+                                                        forgotStep = 0
+                                                        password = ""
+                                                        confirmPassword = ""
+                                                        forgotCode = ""
+                                                    } else {
+                                                        localError = err
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                 }
+                                .padding(vertical = 15.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (uiState.authLoading) {
+                                    CircularProgressIndicator(strokeWidth = 2.dp, color = Color.White, modifier = Modifier.size(16.dp))
+                                }
+                                Text(
+                                    text = when {
+                                        uiState.authLoading && mode == 0 -> "Přihlašuji…"
+                                        uiState.authLoading && mode == 1 -> "Vytvářím účet…"
+                                        uiState.authLoading && mode == 2 -> "Přihlašuji hosta…"
+                                        uiState.authLoading -> "Odesílám…"
+                                        mode == 0 -> "Přihlásit se do Student+"
+                                        mode == 1 -> "Vytvořit účet Student+"
+                                        mode == 2 -> "Pokračovat jednorázově"
+                                        forgotStep == 0 -> "Odeslat pokyny na e-mail"
+                                        else -> "Nastavit nové heslo"
+                                    },
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                )
+                                if (!uiState.authLoading) {
+                                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                                }
                             }
-                            TextField(
-                                value = username,
-                                onValueChange = { username = it },
-                                label = if (provider == "edupage") "E-mail / jméno EduPage" else "Školní login",
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            TextField(
-                                value = password,
-                                onValueChange = { password = it },
-                                label = "Školní heslo",
-                                visualTransformation = PasswordVisualTransformation(),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                modifier = Modifier.fillMaxWidth()
-                            )
                         }
-                    }
 
-                    if (!uiState.authError.isNullOrBlank()) {
-                        Text(
-                            text = uiState.authError,
-                            color = Color(0xFFEF4444),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-
-                    Button(
-                        onClick = {
-                            when (mode) {
-                                0 -> onLoginCentral(identifier, password)
-                                1 -> onRegisterCentral(email, username, password, displayName)
-                                else -> onLoginOneTime(
-                                    selectedSchool?.url ?: schoolSearch,
-                                    username,
-                                    password,
-                                    provider
+                        if (mode == 0 || mode == 1) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(if (isDark) Color.White.copy(alpha = 0.07f) else Color(0xFFE4E4E7), RoundedCornerShape(12.dp))
+                                    .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        mode = 2
+                                        localError = null
+                                    }
+                                    .padding(vertical = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Jednorázové přihlášení (bez účtu)",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = if (isDark) Color.White.copy(alpha = 0.78f) else Color(0xFF3F3F46)
                                 )
                             }
-                        },
-                        enabled = !uiState.authLoading,
-                        colors = ButtonDefaults.buttonColorsPrimary(),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = when {
-                                uiState.authLoading -> "Přihlašování…"
-                                mode == 0 -> "Přihlásit se"
-                                mode == 1 -> "Vytvořit účet"
-                                else -> "Přihlásit se ke škole"
-                            },
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
+                        }
                     }
                 }
+
+                // Footer: Centrální účet & zabezpečení · Jak to funguje?
+                Box(
+                    modifier = Modifier
+                        .padding(top = 6.dp)
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(if (isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.06f))
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showPrivacyInfo = true }
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Security, contentDescription = null, tint = Color(0xFF10B981), modifier = Modifier.size(15.dp))
+                        Text(
+                            text = "Centrální účet & zabezpečení · Jak to funguje?",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = subText
+                        )
+                    }
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = subText, modifier = Modifier.size(16.dp))
+                }
             }
+        }
+
+        // Pure black modal sheet explaining how Student+ central account works
+        OverlayBottomSheet(
+            show = showPrivacyInfo,
+            backgroundColor = sem.sheetBackground,
+            onDismissRequest = { showPrivacyInfo = false }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .background(Color(0xFF10B981).copy(alpha = 0.16f), RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Security, contentDescription = null, tint = Color(0xFF10B981), modifier = Modifier.size(19.dp))
+                        }
+                        Column {
+                            Text("Jak funguje účet Student+", fontSize = 16.5.sp, fontWeight = FontWeight.Black)
+                            Text("Přehledné a bezpečné propojení se školou", fontSize = 11.5.sp, color = subText)
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .background(if (isDark) Color(0xFF1A1A20) else Color(0xFFF1F5F9), RoundedCornerShape(10.dp))
+                            .clickable { showPrivacyInfo = false },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Zavřít", modifier = Modifier.size(17.dp))
+                    }
+                }
+
+                InfoStepCard("1", Color(0xFF3B82F6), "Jeden centrální účet pro vše", "Pod jedním přihlášením do Student+ si spravuješ propojené školy (Bakaláři / EduPage), jídelnu Strava.cz i předvolby napříč zařízeními.", isDark)
+                InfoStepCard("2", Color(0xFF10B981), "Hesla ke škole neukládáme", "Údaje ke škole či Strava.cz se použijí jen jednou při ověření k získání šifrovaného tokenu a okamžitě se zahodí.", isDark)
+                InfoStepCard("3", Color(0xFF0EA5E9), "Plná kontrola nad daty", "V nastavení můžeš kdykoliv odpojit školu i jídelnu nebo trvale smazat celý účet včetně všech uložených dat.", isDark)
+
+                Button(
+                    onClick = { showPrivacyInfo = false },
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Rozumím", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoginGhostBackButton(label: String, isDark: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.05f), RoundedCornerShape(12.dp))
+            .border(1.dp, if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (isDark) Color.White.copy(alpha = 0.8f) else Color(0xFF3F3F46))
+    }
+}
+
+@Composable
+private fun LoginInput(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    icon: ImageVector,
+    isDark: Boolean,
+    prefixText: String? = null,
+    isPassword: Boolean = false,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    val bg = if (isDark) Color(0xFF121215) else Color.White
+    val border = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.10f)
+    val hint = if (isDark) Color.White.copy(alpha = 0.32f) else Color(0xFFA1A1AA)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(bg, RoundedCornerShape(12.dp))
+            .border(1.dp, border, RoundedCornerShape(12.dp))
+            .padding(horizontal = 13.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (prefixText != null) {
+            Text(prefixText, fontSize = 14.sp, fontWeight = FontWeight.Black, color = hint)
+        } else {
+            Icon(icon, contentDescription = null, tint = hint, modifier = Modifier.size(18.dp))
+        }
+        Box(modifier = Modifier.weight(1f)) {
+            if (value.isEmpty()) {
+                Text(placeholder, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = hint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+                visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
+                textStyle = TextStyle(color = if (isDark) Color.White else Color(0xFF18181B), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold),
+                cursorBrush = SolidColor(Color(0xFF3B82F6)),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        trailing?.invoke()
+    }
+}
+
+@Composable
+private fun LoginErrorBox(message: String, tip: String?, isDark: Boolean) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFFEF4444).copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+            .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+            .padding(11.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Text(message, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (isDark) Color(0xFFF87171) else Color(0xFFB91C1C), textAlign = TextAlign.Center)
+        if (!tip.isNullOrBlank()) {
+            Text(tip, fontSize = 11.sp, color = if (isDark) Color(0xFFFCA5A5).copy(alpha = 0.8f) else Color(0xFFB91C1C).copy(alpha = 0.8f), textAlign = TextAlign.Center)
+        }
+    }
+}
+
+@Composable
+private fun InfoStepCard(num: String, accent: Color, title: String, desc: String, isDark: Boolean) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(if (isDark) Color(0xFF18181E) else Color(0xFFF8FAFC), RoundedCornerShape(14.dp))
+            .border(1.dp, if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f), RoundedCornerShape(14.dp))
+            .padding(13.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Box(
+            modifier = Modifier
+                .size(24.dp)
+                .background(accent.copy(alpha = 0.18f), RoundedCornerShape(7.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(num, fontSize = 12.sp, fontWeight = FontWeight.Black, color = accent)
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text(desc, fontSize = 11.5.sp, color = if (isDark) Color.White.copy(alpha = 0.7f) else Color(0xFF52525B), lineHeight = 16.sp)
         }
     }
 }

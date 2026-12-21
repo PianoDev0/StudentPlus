@@ -34,12 +34,15 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -87,6 +90,21 @@ fun HomeworksPage(
     val pagerState = rememberPagerState(initialPage = 1, pageCount = { 4 })
     val beyondCount = rememberStagedBeyondPageCount(3)
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.currentPage }
+            .distinctUntilChanged()
+            .collect { filterMode = it }
+    }
+
+    LaunchedEffect(uiState.pendingDeepLink) {
+        val link = uiState.pendingDeepLink ?: return@LaunchedEffect
+        if (link.targetTab == "homeworks") {
+            filterMode = 1
+            pagerState.animateScrollToPage(1)
+            if (!link.targetSubject.isNullOrBlank()) query = link.targetSubject
+        }
+    }
 
     val subItems = remember {
         listOf(
@@ -187,7 +205,7 @@ fun HomeworksPage(
 
             HorizontalPager(
                 state = pagerState,
-                userScrollEnabled = false,
+                userScrollEnabled = true,
                 beyondViewportPageCount = beyondCount,
                 key = { it },
                 modifier = Modifier

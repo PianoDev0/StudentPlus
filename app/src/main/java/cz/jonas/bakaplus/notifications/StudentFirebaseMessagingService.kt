@@ -56,11 +56,24 @@ class StudentFirebaseMessagingService : FirebaseMessagingService() {
             }
         }
 
+        val resolvedTab = remoteMessage.data["targetTab"]?.trim()?.takeIf { it.isNotBlank() } ?: when (type) {
+            "grade" -> "marks"
+            "homework" -> "homeworks"
+            "message" -> "komens"
+            "timetable" -> "dashboard"
+            "absence" -> "absence"
+            "chat" -> "chat"
+            else -> "dashboard"
+        }
+
         val intent = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            remoteMessage.data["targetTab"]?.let { putExtra("targetTab", it) }
+            putExtra("targetTab", resolvedTab)
+            if (!type.isNullOrBlank()) putExtra("type", type)
             remoteMessage.data["targetSubject"]?.let { putExtra("targetSubject", it) }
-            if (accountId != null) putExtra("accountId", accountId)
+            remoteMessage.data["messageId"]?.let { putExtra("messageId", it) }
+            if (!accountId.isNullOrBlank()) putExtra("accountId", accountId)
+            if (!userId.isNullOrBlank()) putExtra("userId", userId)
         }
 
         val id = System.currentTimeMillis().toInt()

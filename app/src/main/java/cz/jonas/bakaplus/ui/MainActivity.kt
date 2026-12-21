@@ -7,7 +7,6 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import android.widget.Toast
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -25,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,6 +41,8 @@ import com.google.firebase.messaging.FirebaseMessaging
 import cz.jonas.bakaplus.data.repository.SettingsRepositoryImpl
 import cz.jonas.bakaplus.notifications.LessonAlarmScheduler
 import cz.jonas.bakaplus.system.DeviceSupport
+import cz.jonas.bakaplus.ui.components.StudentLoadingScreen
+import cz.jonas.bakaplus.ui.components.StudentToastHost
 import cz.jonas.bakaplus.ui.navigation.LocalNavigator
 import cz.jonas.bakaplus.ui.navigation.Route
 import cz.jonas.bakaplus.ui.navigation.rememberNavigator
@@ -50,7 +52,6 @@ import cz.jonas.bakaplus.ui.theme.LocalEnableBlur
 import cz.jonas.bakaplus.ui.theme.StudentNativeTheme
 import cz.jonas.bakaplus.ui.theme.isThemeDark
 import cz.jonas.bakaplus.ui.viewmodel.AppViewModel
-import cz.jonas.bakaplus.ui.viewmodel.MenuSection
 import cz.jonas.bakaplus.ui.viewmodel.UiEffect
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -65,14 +66,16 @@ class MainActivity : AppCompatActivity() {
 
     private var contentReady = false
     private var splashStartedAt = 0L
+    private var pendingIntentState = mutableStateOf<Intent?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val splash = installSplashScreen()
         splashStartedAt = SystemClock.uptimeMillis()
         super.onCreate(savedInstanceState)
+        pendingIntentState.value = intent
 
         splash.setKeepOnScreenCondition {
-            !contentReady || SystemClock.uptimeMillis() - splashStartedAt < 250L
+            !contentReady || SystemClock.uptimeMillis() - splashStartedAt < 200L
         }
 
         requestHighRefreshRate()
@@ -82,14 +85,14 @@ class MainActivity : AppCompatActivity() {
         setContent {
             val viewModel = viewModel<AppViewModel>()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val toasts by viewModel.toasts.collectAsStateWithLifecycle()
+            val activeIntent by pendingIntentState
             var loginInitialMode by remember { mutableIntStateOf(0) }
 
             LaunchedEffect(Unit) {
                 viewModel.effects.collect { effect ->
                     when (effect) {
-                        is UiEffect.Toast -> {
-                            Toast.makeText(this@MainActivity, effect.message, Toast.LENGTH_SHORT).show()
-                        }
+                        is UiEffect.Toast -> viewModel.notifyToast(effect.message, effect.isError)
                         is UiEffect.TriggerApkUpdate -> {
                             DeviceSupport.downloadAndInstallApk(
                                 context = this@MainActivity,
@@ -97,11 +100,44 @@ class MainActivity : AppCompatActivity() {
                                 onProgress = { viewModel.setUpdateProgress(if (it >= 100) null else it) },
                                 onError = { msg ->
                                     viewModel.setUpdateProgress(null)
-                                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                                    viewModel.notifyToast(msg, isError = true)
                                 }
                             )
                         }
                     }
+                }
+            }
+
+            // Spolehlivý direct z notifikace (cold-start i warm-start) až po dokončení bootstrapu a přihlášení
+            LaunchedEffect(activeIntent, uiState.isBootstrapped, uiState.isAuthenticated) {
+                if (uiState.isBootstrapped && uiState.isAuthenticated && activeIntent != null) {
+                    val i = activeIntent!!
+                    val targetTab = i.getStringExtra("targetTab")
+                        ?: when (i.getStringExtra("type")) {
+                            "grade" -> "marks"
+                            "homework" -> "homeworks"
+                            "message" -> "komens"
+                            "timetable" -> "dashboard"
+                            "absence" -> "absence"
+                            "chat" -> "chat"
+                            else -> null
+                        }
+                    if (!targetTab.isNullOrBlank()) {
+                        viewModel.handleNotificationDeepLink(
+                            targetTab = targetTab,
+                            targetSubject = i.getStringExtra("targetSubject"),
+                            messageId = i.getStringExtra("messageId"),
+                            accountId = i.getStringExtra("accountId"),
+                            userId = i.getStringExtra("userId")
+                        )
+                        i.removeExtra("targetTab")
+                        i.removeExtra("type")
+                        i.removeExtra("targetSubject")
+                        i.removeExtra("messageId")
+                        i.removeExtra("accountId")
+                        i.removeExtra("userId")
+                    }
+                    pendingIntentState.value = null
                 }
             }
 
@@ -118,79 +154,88 @@ class MainActivity : AppCompatActivity() {
             }
 
             StudentNativeTheme(themeMode = uiState.themeMode) {
-                if (!uiState.isBootstrapped) {
-                    Scaffold { Box(Modifier.fillMaxSize()) }
-                } else if (uiState.isAuthenticated && !uiState.isUnlocked) {
-                    BiometricLockGate(
-                        onRequestUnlock = {
-                            DeviceSupport.authenticate(
-                                activity = this@MainActivity,
-                                onSuccess = { viewModel.setUnlocked(true) },
-                                onError = { msg ->
-                                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
-                                }
-                            )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (!uiState.isBootstrapped) {
+                        StudentLoadingScreen()
+                    } else if (uiState.isAuthenticated && !uiState.isUnlocked) {
+                        BiometricLockGate(
+                            onRequestUnlock = {
+                                DeviceSupport.authenticate(
+                                    activity = this@MainActivity,
+                                    onSuccess = { viewModel.setUnlocked(true) },
+                                    onError = { msg -> viewModel.notifyToast(msg, isError = true) }
+                                )
+                            }
+                        )
+                    } else {
+                        val startRoute = if (uiState.isAuthenticated) Route.Main else Route.Login
+                        val navigator = rememberNavigator(startRoute)
+
+                        LaunchedEffect(uiState.isAuthenticated) {
+                            val current = navigator.current()
+                            if (uiState.isAuthenticated && current == Route.Login) {
+                                navigator.replaceAll(Route.Main)
+                            } else if (!uiState.isAuthenticated && current != Route.Login) {
+                                navigator.replaceAll(Route.Login)
+                            }
                         }
-                    )
-                } else {
-                    val startRoute = if (uiState.isAuthenticated) Route.Main else Route.Login
-                    val navigator = rememberNavigator(startRoute)
 
-                    LaunchedEffect(uiState.isAuthenticated) {
-                        val current = navigator.current()
-                        if (uiState.isAuthenticated && current == Route.Login) {
-                            navigator.replaceAll(Route.Main)
-                        } else if (!uiState.isAuthenticated && current != Route.Login) {
-                            navigator.replaceAll(Route.Login)
-                        }
-                    }
-
-                    LaunchedEffect(intent) {
-                        handleNotificationTarget(intent, viewModel)
-                    }
-
-                    CompositionLocalProvider(
-                        LocalNavigator provides navigator,
-                        LocalEnableBlur provides uiState.enableBlur
-                    ) {
-                        if (uiState.isAuthenticated && uiState.isAddingAccount) {
-                            BackHandler { viewModel.cancelAddAccount() }
-                            LoginScreen(
-                                uiState = uiState,
-                                initialMode = loginInitialMode,
-                                onLoadSchools = viewModel::preloadSchools,
-                                onLoginCentral = viewModel::loginCentral,
-                                onRegisterCentral = viewModel::registerCentral,
-                                onLoginOneTime = viewModel::loginOneTime,
-                                onCancel = viewModel::cancelAddAccount
-                            )
-                        } else {
-                            NavDisplay(
-                                backStack = navigator.backStack,
-                                effects = NavDisplayEffects(cornerClipRadius = rememberNavSystemCornerRadius()),
-                                onBack = { navigator.pop() }
-                            ) {
-                                entry<Route.Login>(swipeDismiss = NavSwipeDirection.None) {
-                                    LoginScreen(
-                                        uiState = uiState,
-                                        initialMode = loginInitialMode,
-                                        onLoadSchools = viewModel::preloadSchools,
-                                        onLoginCentral = viewModel::loginCentral,
-                                        onRegisterCentral = viewModel::registerCentral,
-                                        onLoginOneTime = viewModel::loginOneTime
-                                    )
-                                }
-                                entry<Route.Main>(swipeDismiss = NavSwipeDirection.None) {
-                                    val initialPage = remember { viewModel.initialMainPage() }
-                                    MainScreen(
-                                        initialPage = initialPage,
-                                        uiState = uiState,
-                                        viewModel = viewModel
-                                    )
+                        CompositionLocalProvider(
+                            LocalNavigator provides navigator,
+                            LocalEnableBlur provides uiState.enableBlur
+                        ) {
+                            if (uiState.isAuthenticated && uiState.isAddingAccount) {
+                                BackHandler { viewModel.cancelAddAccount() }
+                                LoginScreen(
+                                    uiState = uiState,
+                                    initialMode = loginInitialMode,
+                                    onLoadSchools = viewModel::preloadSchools,
+                                    onLoginCentral = viewModel::loginCentral,
+                                    onRegisterCentral = viewModel::registerCentral,
+                                    onLoginOneTime = viewModel::loginOneTime,
+                                    onQuickLogin = viewModel::quickLoginSavedAccount,
+                                    onForgotPassword = viewModel::requestPasswordReset,
+                                    onResetPassword = viewModel::confirmPasswordReset,
+                                    onCancel = viewModel::cancelAddAccount
+                                )
+                            } else {
+                                NavDisplay(
+                                    backStack = navigator.backStack,
+                                    effects = NavDisplayEffects(cornerClipRadius = rememberNavSystemCornerRadius()),
+                                    onBack = { navigator.pop() }
+                                ) {
+                                    entry<Route.Login>(swipeDismiss = NavSwipeDirection.None) {
+                                        LoginScreen(
+                                            uiState = uiState,
+                                            initialMode = loginInitialMode,
+                                            onLoadSchools = viewModel::preloadSchools,
+                                            onLoginCentral = viewModel::loginCentral,
+                                            onRegisterCentral = viewModel::registerCentral,
+                                            onLoginOneTime = viewModel::loginOneTime,
+                                            onQuickLogin = viewModel::quickLoginSavedAccount,
+                                            onForgotPassword = viewModel::requestPasswordReset,
+                                            onResetPassword = viewModel::confirmPasswordReset
+                                        )
+                                    }
+                                    entry<Route.Main>(swipeDismiss = NavSwipeDirection.None) {
+                                        val initialPage = remember { viewModel.initialMainPage() }
+                                        MainScreen(
+                                            initialPage = initialPage,
+                                            uiState = uiState,
+                                            viewModel = viewModel
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
+
+                    // Vlastní pilulkové toasty přes celou aplikaci (místo Android Toast)
+                    StudentToastHost(
+                        toasts = toasts,
+                        onDismiss = viewModel::dismissToast,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
                 }
                 SideEffect { contentReady = true }
             }
@@ -200,32 +245,7 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-    }
-
-    private fun handleNotificationTarget(intent: Intent?, viewModel: AppViewModel) {
-        val targetTab = intent?.getStringExtra("targetTab") ?: return
-        intent.removeExtra("targetTab")
-        when (targetTab) {
-            "komens" -> {
-                viewModel.openMenuSection(MenuSection.KOMENS)
-                viewModel.selectMainTabById("menu")
-            }
-            "absence" -> {
-                viewModel.openMenuSection(MenuSection.ABSENCE)
-                viewModel.selectMainTabById("menu")
-            }
-            "transit" -> {
-                viewModel.openMenuSection(MenuSection.TRANSIT)
-                viewModel.selectMainTabById("menu")
-            }
-            "chat" -> {
-                if (viewModel.uiState.value.chatPlacement == "menu") {
-                    viewModel.openMenuSection(MenuSection.CHAT)
-                    viewModel.selectMainTabById("menu")
-                }
-            }
-            "marks", "homeworks", "dashboard", "menu" -> viewModel.selectMainTabById(targetTab)
-        }
+        pendingIntentState.value = intent
     }
 
     private fun requestHighRefreshRate() {
@@ -245,11 +265,13 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
         }
-        FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
-            if (!token.isNullOrBlank()) {
-                SettingsRepositoryImpl(this).fcmToken = token
+        runCatching {
+            FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
+                if (!token.isNullOrBlank()) {
+                    SettingsRepositoryImpl(this).fcmToken = token
+                }
             }
         }
     }
@@ -258,21 +280,19 @@ class MainActivity : AppCompatActivity() {
 @Composable
 private fun BiometricLockGate(onRequestUnlock: () -> Unit) {
     LaunchedEffect(Unit) { onRequestUnlock() }
-    Scaffold {
+    Scaffold { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .padding(innerPadding)
                 .padding(24.dp),
-            verticalArrangement = Arrangement.Center,
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text("Student+ je zamčeno", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Button(
-                onClick = onRequestUnlock,
-                colors = ButtonDefaults.buttonColorsPrimary(),
-                modifier = Modifier.padding(top = 16.dp)
-            ) {
-                Text("Odemknout", color = androidx.compose.ui.graphics.Color.White)
+            Text("Student+ je uzamčen", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text("Ověř se pro zobrazení školních dat.", fontSize = 14.sp)
+            Button(onClick = onRequestUnlock, colors = ButtonDefaults.buttonColorsPrimary()) {
+                Text("Odemknout", color = androidx.compose.ui.graphics.Color.White, fontWeight = FontWeight.Bold)
             }
         }
     }

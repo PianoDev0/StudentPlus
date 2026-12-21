@@ -42,11 +42,11 @@ data class StudentSemanticColors(
 val LocalStudentColors = staticCompositionLocalOf {
     StudentSemanticColors(
         isDark = true,
-        isAmoled = true,
-        sheetBackground = Color(0xFF07070A),
-        modalBackground = Color(0xFF09090C),
+        isAmoled = false,
+        sheetBackground = Color.Black,
+        modalBackground = Color(0xFF08080A),
         accentBlue = Color(0xFF3B82F6),
-        recordedBg = Color(0xFF0A1629),
+        recordedBg = Color(0xFF132238),
         recordedBorder = Color(0xFF2563EB),
         changedBg = Color(0xFF291C07),
         changedBorder = Color(0xFFD97706),
@@ -93,11 +93,11 @@ fun StudentNativeTheme(
         if (darkTheme) {
             StudentSemanticColors(
                 isDark = true,
-                isAmoled = true,
-                sheetBackground = Color(0xFF07070A),
-                modalBackground = Color(0xFF09090C),
+                isAmoled = false,
+                sheetBackground = Color.Black,
+                modalBackground = Color(0xFF08080A),
                 accentBlue = Color(0xFF3B82F6),
-                recordedBg = Color(0xFF0A1629),
+                recordedBg = Color(0xFF132238),
                 recordedBorder = Color(0xFF2563EB),
                 changedBg = Color(0xFF291C07),
                 changedBorder = Color(0xFFD97706),
@@ -142,14 +142,15 @@ fun StudentNativeTheme(
             }
         }
         val baseColors: Colors = MiuixTheme.colorScheme
+        // Pure AMOLED black background/modals, elevated Dark-mode card surfaces everywhere else
         val finalColors = if (darkTheme) {
             baseColors.copy(
                 background = Color.Black,
                 surface = Color.Black,
-                surfaceVariant = Color(0xFF0A0A0E),
-                surfaceContainer = Color(0xFF0E0E12),
-                surfaceContainerHigh = Color(0xFF16161C),
-                surfaceContainerHighest = Color(0xFF1E1E26)
+                surfaceVariant = Color(0xFF1E1E24),
+                surfaceContainer = Color(0xFF1A1A20),
+                surfaceContainerHigh = Color(0xFF24242C),
+                surfaceContainerHighest = Color(0xFF2E2E38)
             )
         } else {
             baseColors

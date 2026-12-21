@@ -25,6 +25,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -742,7 +743,14 @@ class QeroManager(
         }
     }
 
-    fun updateProfile(name: String, status: QeroStatus, statusText: String?, onDone: (Boolean) -> Unit = {}) {
+    fun updateProfile(
+        name: String,
+        status: QeroStatus,
+        statusText: String?,
+        avatarUrl: String? = _state.value.user?.avatarUrl,
+        bannerUrl: String? = _state.value.user?.bannerUrl,
+        onDone: (Boolean) -> Unit = {}
+    ) {
         val clean = name.trim()
         if (clean.length !in 3..20) {
             onToast("Jméno musí mít 3 až 20 znaků.", true)
@@ -751,13 +759,12 @@ class QeroManager(
         }
         scope.launch {
             try {
-                val cur = _state.value.user
                 val body = JSONObject()
                     .put("name", clean)
                     .put("status", status.name)
                     .put("statusText", statusText?.trim()?.takeIf { it.isNotEmpty() } ?: "")
-                    .put("avatarUrl", cur?.avatarUrl ?: JSONObject.NULL)
-                    .put("bannerUrl", cur?.bannerUrl ?: JSONObject.NULL)
+                    .put("avatarUrl", avatarUrl ?: JSONObject.NULL)
+                    .put("bannerUrl", bannerUrl ?: JSONObject.NULL)
                     .toString()
                 val res = request("/users/me", QeroUserWrapper.serializer(), method = "PATCH", bodyJson = body)
                 res.user?.let { u -> _state.update { it.copy(user = u) } }
@@ -765,6 +772,84 @@ class QeroManager(
                 onDone(true)
             } catch (e: Exception) {
                 onToast(e.message ?: "Uložení profilu selhalo.", true)
+                onDone(false)
+            }
+        }
+    }
+
+    fun uploadImage(
+        bytes: ByteArray,
+        fileName: String,
+        mimeType: String,
+        fileType: String,
+        onDone: (String?) -> Unit
+    ) {
+        val tok = currentToken
+        if (tok.isBlank()) {
+            onToast("Nejsi přihlášen k Qero.", true)
+            onDone(null)
+            return
+        }
+        scope.launch {
+            try {
+                val url = withContext(Dispatchers.IO) {
+                    val host = _state.value.apiHost.trimEnd('/')
+                    val mediaType = mimeType.ifBlank { "image/jpeg" }.toMediaType()
+                    val body = MultipartBody.Builder()
+                        .setType(MultipartBody.FORM)
+                        .addFormDataPart("file", fileName.ifBlank { "image.jpg" }, bytes.toRequestBody(mediaType))
+                        .addFormDataPart("fileType", fileType)
+                        .build()
+                    val req = Request.Builder()
+                        .url("$host/upload")
+                        .header("Authorization", "Bearer $tok")
+                        .post(body)
+                        .build()
+                    httpClient.newCall(req).execute().use { resp ->
+                        val raw = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful) {
+                            throw QeroApiError(resp.code, "Nahrání obrázku selhalo (${resp.code}).")
+                        }
+                        JSONObject(raw).optString("url", "").takeIf { it.isNotBlank() }
+                    }
+                }
+                if (url != null) {
+                    onToast("Obrázek nahrán — ulož profil pro potvrzení.", false)
+                    onDone(url)
+                } else {
+                    onToast("Server nevrátil URL obrázku.", true)
+                    onDone(null)
+                }
+            } catch (e: Exception) {
+                onToast(e.message ?: "Nahrání obrázku selhalo.", true)
+                onDone(null)
+            }
+        }
+    }
+
+    fun deleteAvatar(onDone: (Boolean) -> Unit = {}) {
+        scope.launch {
+            try {
+                val res = request("/users/me/avatar", QeroUserWrapper.serializer(), method = "DELETE")
+                res.user?.let { u -> _state.update { it.copy(user = u) } }
+                onToast("Profilový obrázek odstraněn.", false)
+                onDone(true)
+            } catch (e: Exception) {
+                onToast(e.message ?: "Odstranění profilovky selhalo.", true)
+                onDone(false)
+            }
+        }
+    }
+
+    fun deleteBanner(onDone: (Boolean) -> Unit = {}) {
+        scope.launch {
+            try {
+                val res = request("/users/me/banner", QeroUserWrapper.serializer(), method = "DELETE")
+                res.user?.let { u -> _state.update { it.copy(user = u) } }
+                onToast("Banner odstraněn.", false)
+                onDone(true)
+            } catch (e: Exception) {
+                onToast(e.message ?: "Odstranění banneru selhalo.", true)
                 onDone(false)
             }
         }

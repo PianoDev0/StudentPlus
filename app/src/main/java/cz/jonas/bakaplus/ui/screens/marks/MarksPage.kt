@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -48,6 +49,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.utils.springAnimateToPage
 import androidx.compose.ui.Alignment
@@ -165,6 +168,35 @@ fun MarksPage(
     var selectedMark by remember { mutableStateOf<Pair<String, UiMarkEntry>?>(null) }
     var selectedCertificate by remember { mutableStateOf<CertificateTerm?>(null) }
 
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.currentPage }
+            .distinctUntilChanged()
+            .collect { subMode = it }
+    }
+
+    LaunchedEffect(uiState.pendingDeepLink) {
+        val link = uiState.pendingDeepLink ?: return@LaunchedEffect
+        if (link.targetTab == "marks") {
+            val targetSubj = link.targetSubject?.trim()?.lowercase()
+            if (!targetSubj.isNullOrBlank()) {
+                val match = uiState.subjects.firstOrNull {
+                    it.subjectName.lowercase().contains(targetSubj) || it.subjectAbbrev.equals(targetSubj, true)
+                }
+                if (match != null) {
+                    expandedSubject = match.subjectName
+                    subMode = 0
+                    pagerState.animateScrollToPage(0)
+                } else {
+                    subMode = 1
+                    pagerState.animateScrollToPage(1)
+                }
+            } else {
+                subMode = 1
+                pagerState.animateScrollToPage(1)
+            }
+        }
+    }
+
     val subItems = remember {
         listOf(
             SubNavItem("subjects", "Předměty", Icons.Rounded.GridView),
@@ -182,7 +214,7 @@ fun MarksPage(
     Box(modifier = Modifier.fillMaxSize()) {
         HorizontalPager(
             state = pagerState,
-            userScrollEnabled = false,
+            userScrollEnabled = true,
             beyondViewportPageCount = beyondCount,
             key = { it },
             modifier = Modifier.fillMaxSize()

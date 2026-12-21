@@ -33,8 +33,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -111,7 +113,8 @@ fun MainScreen(
 
     val visibleSlots = remember(showChatInNavbar) {
         if (showChatInNavbar) {
-            listOf(NavSlot.TIMETABLE, NavSlot.MARKS, NavSlot.HOMEWORKS, NavSlot.CHAT, NavSlot.MENU)
+            // Chat uprostřed (stejně jako Svelte: dashboard, marks, chat, homeworks, menu)
+            listOf(NavSlot.TIMETABLE, NavSlot.MARKS, NavSlot.CHAT, NavSlot.HOMEWORKS, NavSlot.MENU)
         } else {
             listOf(NavSlot.TIMETABLE, NavSlot.MARKS, NavSlot.HOMEWORKS, NavSlot.MENU)
         }
@@ -125,7 +128,15 @@ fun MainScreen(
     key(visibleSlots.size) {
         val safeInitial = remember(visibleSlots.size, initialPage, uiState.activeMenuSection) {
             if (uiState.activeMenuSection != MenuSection.MAIN) menuIdx
-            else initialPage.coerceIn(0, visibleSlots.lastIndex)
+            else {
+                val desiredId = when (initialPage) {
+                    0 -> NavSlot.TIMETABLE.id
+                    1 -> NavSlot.MARKS.id
+                    2 -> NavSlot.HOMEWORKS.id
+                    else -> NavSlot.MENU.id
+                }
+                visibleSlots.indexOfFirst { it.id == desiredId }.takeIf { it >= 0 } ?: 0
+            }
         }
         val pagerState = rememberPagerState(
             initialPage = safeInitial,
@@ -134,8 +145,9 @@ fun MainScreen(
         val mainPagerState = rememberMainPagerState(pagerState = pagerState)
         val beyondCount = rememberStagedBeyondPageCount(visibleSlots.lastIndex)
         val scope = rememberCoroutineScope()
+        var programmaticMenuTarget by remember { mutableStateOf(false) }
 
-        LaunchedEffect(pagerState) {
+        LaunchedEffect(pagerState, menuIdx) {
             snapshotFlow { pagerState.settledPage }
                 .distinctUntilChanged()
                 .collect { page ->
@@ -150,6 +162,12 @@ fun MainScreen(
                         }
                         viewModel.selectMainPage(mapped)
                     }
+                    // Při odchodu z Menu se podsekce resetuje, takže návrat na Menu neotevře starý tab
+                    if (page == menuIdx) {
+                        programmaticMenuTarget = false
+                    } else if (!programmaticMenuTarget && uiState.activeMenuSection != MenuSection.MAIN) {
+                        viewModel.closeMenuSection()
+                    }
                 }
         }
         LaunchedEffect(pagerState) {
@@ -158,15 +176,12 @@ fun MainScreen(
                 .collect { mainPagerState.syncPage() }
         }
         LaunchedEffect(viewModel, visibleSlots) {
-            viewModel.pageRequests.collect { targetPage ->
-                val targetSlot = when (targetPage) {
-                    0 -> NavSlot.TIMETABLE
-                    1 -> NavSlot.MARKS
-                    2 -> NavSlot.HOMEWORKS
-                    else -> NavSlot.MENU
-                }
-                val idx = visibleSlots.indexOf(targetSlot)
+            viewModel.tabIdRequests.collect { tabId ->
+                val idx = visibleSlots.indexOfFirst { it.id == tabId }
                 if (idx >= 0 && pagerState.currentPage != idx) {
+                    if (tabId == NavSlot.MENU.id && viewModel.uiState.value.activeMenuSection != MenuSection.MAIN) {
+                        programmaticMenuTarget = true
+                    }
                     mainPagerState.animateToPage(idx)
                 }
             }
@@ -218,6 +233,7 @@ fun MainScreen(
         }
 
         val openMenuSectionFromAnywhere: (MenuSection) -> Unit = { section ->
+            programmaticMenuTarget = true
             viewModel.openMenuSection(section)
             if (mainPagerState.selectedPage != menuIdx) {
                 mainPagerState.animateToPage(menuIdx)
@@ -225,8 +241,7 @@ fun MainScreen(
         }
 
         CompositionLocalProvider(
-            LocalMainPagerState provides mainPagerState,
-            LocalPageBackdrop provides blurBackdrop
+            LocalMainPagerState provides mainPagerState
         ) {
             Scaffold(
                 topBar = {
@@ -300,9 +315,11 @@ fun MainScreen(
                         selectedPage = mainPagerState.selectedPage,
                         onSelectPage = { idx ->
                             val tapped = visibleSlots.getOrNull(idx)
-                            if (tapped == NavSlot.MENU && idx == mainPagerState.selectedPage && uiState.activeMenuSection != MenuSection.MAIN) {
+                            if (tapped == NavSlot.MENU) {
+                                programmaticMenuTarget = false
                                 viewModel.closeMenuSection()
-                            } else {
+                            }
+                            if (idx != mainPagerState.selectedPage) {
                                 mainPagerState.animateToPage(idx)
                             }
                         },

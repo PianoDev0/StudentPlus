@@ -58,6 +58,8 @@ interface StudentRepository {
     ): Result<CentralProfileResponse>
     suspend fun verifyEmailCode(token: String, code: String): Result<CentralProfileResponse>
     suspend fun resendVerificationEmail(token: String): Result<String?>
+    suspend fun requestPasswordReset(identifier: String): Result<Pair<String, String?>>
+    suspend fun confirmPasswordReset(identifier: String, code: String, newPassword: String): Result<Unit>
     suspend fun deleteCentralAccount(token: String, password: String): Result<Unit>
     suspend fun saveCentralSettings(token: String, settingsJson: String): Result<Unit>
     suspend fun setAccountSyncSettings(token: String, accountId: String, syncEnabled: Boolean, settingsJson: String? = null): Result<Unit>
