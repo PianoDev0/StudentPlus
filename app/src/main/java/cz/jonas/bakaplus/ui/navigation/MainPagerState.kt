@@ -124,8 +124,8 @@ fun rememberDeliberatePagerViewConfig(slopMultiplier: Float = 1.8f): ViewConfigu
  * vertical or diagonal, and exits cleanly when the tracked pointer lifts.
  */
 fun Modifier.enforceHorizontalSwipeAngle(
-    minHorizontalSlopMultiplier: Float = 1.1f,
-    minAxisRatio: Float = 1.35f
+    minHorizontalSlopMultiplier: Float = 0.85f,
+    minAxisRatio: Float = 1.15f
 ): Modifier = this.pointerInput(minHorizontalSlopMultiplier, minAxisRatio) {
     val baseSlop = viewConfiguration.touchSlop
     awaitEachGesture {
@@ -142,7 +142,7 @@ fun Modifier.enforceHorizontalSwipeAngle(
             val absX = abs(dx)
             val absY = abs(dy)
             if (state == 0) {
-                if (absY > baseSlop * 0.9f && absY > absX * 0.75f) {
+                if (absY > baseSlop * 0.9f && absY > absX * 1.15f) {
                     state = -1
                 } else if (absX > baseSlop * minHorizontalSlopMultiplier && absX >= absY * minAxisRatio) {
                     state = 1
@@ -288,12 +288,14 @@ fun SyncSubPagerDirectionalEntry(
     LaunchedEffect(outer, mainPageIndex, subPagerState) {
         var lastSettled = outer.settledPage
         var lastCur = outer.currentPage
+        var alignedForCurrentVisit = outer.currentPage == mainPageIndex || outer.settledPage == mainPageIndex
         snapshotFlow {
             Triple(outer.currentPage, outer.currentPageOffsetFraction, outer.settledPage)
         }.collect { (cur, offset, settled) ->
             if (mainPagerState.isNavigating || mainPagerState.lastChangeWasProgrammatic) {
                 lastCur = cur
                 lastSettled = settled
+                alignedForCurrentVisit = cur == mainPageIndex || settled == mainPageIndex
                 return@collect
             }
             val enteringFromLeft = (cur == mainPageIndex - 1 && offset > 0.002f) ||
@@ -302,14 +304,20 @@ fun SyncSubPagerDirectionalEntry(
             val enteringFromRight = (cur == mainPageIndex + 1 && offset < -0.002f) ||
                 (cur == mainPageIndex && lastCur > mainPageIndex) ||
                 (settled == mainPageIndex && lastSettled > mainPageIndex)
-            if (enteringFromLeft) {
-                if (subPagerState.currentPage != 0 && !subPagerState.isScrollInProgress) {
-                    subPagerState.scrollToPage(0)
-                }
-            } else if (enteringFromRight) {
-                val lastSub = (subPagerState.pageCount - 1).coerceAtLeast(0)
-                if (subPagerState.currentPage != lastSub && !subPagerState.isScrollInProgress) {
-                    subPagerState.scrollToPage(lastSub)
+            if (!enteringFromLeft && !enteringFromRight && cur != mainPageIndex && settled != mainPageIndex) {
+                alignedForCurrentVisit = false
+            } else if (!alignedForCurrentVisit) {
+                if (enteringFromLeft) {
+                    if (subPagerState.currentPage != 0 && !subPagerState.isScrollInProgress) {
+                        subPagerState.scrollToPage(0)
+                    }
+                    alignedForCurrentVisit = true
+                } else if (enteringFromRight) {
+                    val lastSub = (subPagerState.pageCount - 1).coerceAtLeast(0)
+                    if (subPagerState.currentPage != lastSub && !subPagerState.isScrollInProgress) {
+                        subPagerState.scrollToPage(lastSub)
+                    }
+                    alignedForCurrentVisit = true
                 }
             }
             lastCur = cur

@@ -215,7 +215,7 @@ fun KomensScreen(
             )
 
             val defaultViewConfig = LocalViewConfiguration.current
-            val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.8f)
+            val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.25f)
             CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
             HorizontalPager(
                 state = pagerState,

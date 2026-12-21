@@ -236,7 +236,7 @@ fun MarksPage(
     }
 
     val defaultViewConfig = LocalViewConfiguration.current
-    val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.8f)
+    val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.25f)
 
     Box(modifier = Modifier.fillMaxSize()) {
         SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)

@@ -233,7 +233,7 @@ fun MainScreen(
         }
 
         val defaultViewConfig = LocalViewConfiguration.current
-        val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.8f)
+        val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.5f)
 
         val density = LocalDensity.current
         val baseFling = PagerDefaults.flingBehavior(

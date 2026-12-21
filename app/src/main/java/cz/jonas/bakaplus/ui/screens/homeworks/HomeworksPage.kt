@@ -229,7 +229,7 @@ fun HomeworksPage(
             )
 
             val defaultViewConfig = LocalViewConfiguration.current
-            val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.8f)
+            val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.25f)
 
             SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
             CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {

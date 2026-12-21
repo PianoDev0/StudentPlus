@@ -147,7 +147,7 @@ fun TransitScreen(
     }
 
     val defaultViewConfig = LocalViewConfiguration.current
-    val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.8f)
+    val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.25f)
 
     Box(modifier = Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
