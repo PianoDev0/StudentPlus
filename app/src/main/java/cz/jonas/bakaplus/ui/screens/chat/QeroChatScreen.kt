@@ -67,6 +67,8 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tag
+import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -270,11 +272,20 @@ fun QeroChatScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (!qero.isAuthenticated) {
-            QeroAuthView(
-                qero = qero,
-                manager = manager,
-                bottomPadding = bottomPadding
-            )
+            when {
+                qero.isOffline -> QeroOfflineCard(
+                    onRetry = { manager.retryConnection() },
+                    bottomPadding = bottomPadding
+                )
+                qero.initializing -> QeroConnectingCard(
+                    bottomPadding = bottomPadding
+                )
+                else -> QeroAuthView(
+                    qero = qero,
+                    manager = manager,
+                    bottomPadding = bottomPadding
+                )
+            }
         } else if (windowLayout.isExpandedWidth) {
             Row(modifier = Modifier.fillMaxSize()) {
                 Box(
@@ -476,6 +487,99 @@ fun QeroChatScreen(
 }
 
 @Composable
+private fun QeroOfflineCard(
+    onRetry: () -> Unit,
+    bottomPadding: PaddingValues
+) {
+    val sem = LocalStudentColors.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(
+                start = 16.dp,
+                end = 16.dp,
+                top = 24.dp,
+                bottom = bottomPadding.calculateBottomPadding() + 24.dp
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        FastCard(modifier = Modifier.widthIn(max = 380.dp).fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .background(sem.accentBlue.copy(alpha = 0.14f), RoundedCornerShape(16.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WifiOff,
+                        contentDescription = null,
+                        tint = sem.accentBlue,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+                Text("Jsi offline", fontSize = 18.sp, fontWeight = FontWeight.Black)
+                Text(
+                    text = "Qero chat vyžaduje připojení k internetu. Jakmile budeš online, připojí se automaticky.",
+                    fontSize = 13.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+                Button(
+                    onClick = onRetry,
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Zkusit znovu", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QeroConnectingCard(
+    bottomPadding: PaddingValues
+) {
+    val sem = LocalStudentColors.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(
+                start = 16.dp,
+                end = 16.dp,
+                top = 24.dp,
+                bottom = bottomPadding.calculateBottomPadding() + 24.dp
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        FastCard(modifier = Modifier.widthIn(max = 320.dp).fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(30.dp),
+                    color = sem.accentBlue,
+                    strokeWidth = 2.8.dp
+                )
+                Text(
+                    text = "Připojování k Qero…",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun QeroAuthView(
     qero: QeroUiState,
     manager: QeroManager,
@@ -626,6 +730,26 @@ private fun QeroAuthView(
 
                 val err = localErr ?: qero.authError
                 if (!err.isNullOrBlank()) Text(err, fontSize = 12.sp, color = sem.danger)
+                if (qero.hasSavedSession && !qero.authError.isNullOrBlank()) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { manager.retryConnection() },
+                        shape = RoundedCornerShape(10.dp),
+                        color = MiuixTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text("Zkusit znovu připojit", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
                 if (!infoMsg.isNullOrBlank()) Text(infoMsg!!, fontSize = 12.sp, color = sem.positive)
 
                 Button(

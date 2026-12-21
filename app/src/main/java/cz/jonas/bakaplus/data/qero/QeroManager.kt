@@ -2,6 +2,8 @@ package cz.jonas.bakaplus.data.qero
 
 import android.util.Base64
 import cz.jonas.bakaplus.data.network.BffApiClient
+import cz.jonas.bakaplus.data.network.NetworkException
+import cz.jonas.bakaplus.data.network.NetworkMonitor
 import cz.jonas.bakaplus.data.repository.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +41,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 class QeroApiError(val status: Int, override val message: String) : IOException(message)
 
@@ -50,19 +53,34 @@ class QeroManager(
     private val bffApi: BffApiClient,
     private val settings: SettingsRepository,
     private val scope: CoroutineScope,
+    private val networkMonitor: NetworkMonitor,
     private val onToast: (String, Boolean) -> Unit
 ) {
+    private val qeroHttpClient: OkHttpClient = httpClient.newBuilder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(12, TimeUnit.SECONDS)
+        .build()
+
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
         coerceInputValues = true
     }
 
-    private val _state = MutableStateFlow(QeroUiState(apiHost = loadSavedHost(null)))
+    private val _state = MutableStateFlow(
+        QeroUiState(
+            apiHost = loadSavedHost(null),
+            isOffline = !networkMonitor.checkOnlineNow()
+        )
+    )
     val state: StateFlow<QeroUiState> = _state.asStateFlow()
 
     private val refreshMutex = Mutex()
     private var tokenRefreshJob: Job? = null
+    private var syncJob: Job? = null
+    private var pendingOnlineSync: Boolean = false
     private var studentUserId: String? = null
     private var studentSessionToken: String = ""
     private var isGuestAccount: Boolean = true
@@ -94,7 +112,8 @@ class QeroManager(
                     connectWs()
                 }
             }
-        }
+        },
+        isOnline = { networkMonitor.checkOnlineNow() }
     )
 
     private fun tokenPrefKey(uid: String?) = if (!uid.isNullOrBlank()) "qero_token_$uid" else "qero_token"
@@ -133,7 +152,12 @@ class QeroManager(
         !isGuestAccount && studentSessionToken.isNotBlank() &&
             normalizeQeroHost(_state.value.apiHost) == DEFAULT_QERO_HOST
 
-    fun syncStudentContext(userId: String?, sessionToken: String, isGuest: Boolean) {
+    fun syncStudentContext(
+        userId: String?,
+        sessionToken: String,
+        isGuest: Boolean,
+        deferNetwork: Boolean = false
+    ) {
         val cleanUid = userId?.trim()?.takeIf { it.isNotEmpty() }
         val contextChanged = cleanUid != studentUserId || sessionToken != studentSessionToken || isGuest != isGuestAccount
         studentUserId = cleanUid
@@ -144,54 +168,127 @@ class QeroManager(
             return
         }
 
+        syncJob?.cancel()
+        syncJob = null
         clearSessionState(clearSavedToken = false)
         val host = loadSavedHost(cleanUid)
         val savedTok = settings.prefs.getString(tokenPrefKey(cleanUid), "").orEmpty()
         currentToken = savedTok
-        _state.update { it.copy(apiHost = host, initializing = true, authError = null, captchaRequired = false) }
 
         if (isGuest || sessionToken.isBlank()) {
-            _state.update { it.copy(initializing = false) }
+            pendingOnlineSync = false
+            _state.update {
+                it.copy(
+                    apiHost = host,
+                    initializing = false,
+                    authError = null,
+                    captchaRequired = false,
+                    hasSavedSession = false,
+                    isOffline = !networkMonitor.checkOnlineNow()
+                )
+            }
             return
         }
 
-        scope.launch {
+        val online = networkMonitor.checkOnlineNow()
+        if (!online || deferNetwork) {
+            stomp.pauseForOffline()
+            pendingOnlineSync = true
+            _state.update {
+                it.copy(
+                    apiHost = host,
+                    initializing = false,
+                    authError = null,
+                    captchaRequired = false,
+                    isOffline = !online,
+                    hasSavedSession = savedTok.isNotBlank() || canSyncWithStudentAccount()
+                )
+            }
+            return
+        }
+
+        pendingOnlineSync = false
+        _state.update {
+            it.copy(
+                apiHost = host,
+                initializing = true,
+                authError = null,
+                captchaRequired = false,
+                isOffline = false,
+                hasSavedSession = savedTok.isNotBlank()
+            )
+        }
+
+        syncJob = scope.launch {
             if (canSyncWithStudentAccount()) {
                 val linked = runCatching {
-                    bffApi.get("/api/qero/session", QeroStudentSessionResponse.serializer(), token = sessionToken)
+                    bffApi.get(
+                        "/api/qero/session",
+                        QeroStudentSessionResponse.serializer(),
+                        token = sessionToken,
+                        callTimeoutSeconds = 8L
+                    )
                 }.getOrNull()
                 if (linked != null) {
                     if (linked.linked && !linked.token.isNullOrBlank()) {
                         linked.apiHost?.let { setApiHost(it) }
                         saveToken(linked.token)
-                        _state.update { it.copy(accountLinked = true) }
+                        _state.update { it.copy(accountLinked = true, hasSavedSession = true) }
                     } else if (linked.expired) {
                         saveToken("")
                         _state.update {
                             it.copy(
                                 initializing = false,
                                 accountLinked = false,
+                                hasSavedSession = false,
                                 authError = linked.message ?: "Přihlášení v Qero vypršelo, přihlas se prosím znovu."
                             )
                         }
                         return@launch
                     } else if (currentToken.isBlank() || !hasJwtSessionId(currentToken)) {
                         saveToken("")
-                        _state.update { it.copy(initializing = false) }
+                        _state.update { it.copy(initializing = false, hasSavedSession = false) }
                         return@launch
                     }
                 }
             }
 
             if (currentToken.isBlank()) {
-                _state.update { it.copy(initializing = false) }
+                _state.update { it.copy(initializing = false, hasSavedSession = false) }
                 return@launch
             }
             restoreSession()
         }
     }
 
+    fun onNetworkChanged(online: Boolean) {
+        _state.update { it.copy(isOffline = !online) }
+        if (!online) {
+            syncJob?.cancel()
+            syncJob = null
+            tokenRefreshJob?.cancel()
+            tokenRefreshJob = null
+            stomp.pauseForOffline()
+            _state.update { it.copy(initializing = false, refreshing = false) }
+            return
+        }
+        if (_state.value.isAuthenticated) {
+            stomp.resumeIfOnline()
+            if (_state.value.wsState == QeroWsState.DISCONNECTED) {
+                connectWs()
+            }
+        } else if ((pendingOnlineSync || currentToken.isNotBlank()) &&
+            !isGuestAccount && studentSessionToken.isNotBlank() && !_state.value.initializing
+        ) {
+            pendingOnlineSync = false
+            syncStudentContext(studentUserId, studentSessionToken, isGuestAccount)
+        }
+    }
+
     fun clearAllOnStudentLogout() {
+        syncJob?.cancel()
+        syncJob = null
+        pendingOnlineSync = false
         studentUserId = null
         studentSessionToken = ""
         isGuestAccount = true
@@ -199,14 +296,26 @@ class QeroManager(
     }
 
     fun retryConnection() {
+        if (!networkMonitor.checkOnlineNow()) {
+            _state.update {
+                it.copy(
+                    isOffline = true,
+                    initializing = false,
+                    authError = "Jsi offline — zkontroluj připojení k internetu."
+                )
+            }
+            return
+        }
         scope.launch {
-            _state.update { it.copy(authError = null) }
+            _state.update { it.copy(isOffline = false, authError = null) }
             if (_state.value.isAuthenticated) {
                 refreshAll()
                 connectWs()
             } else if (currentToken.isNotBlank()) {
+                _state.update { it.copy(initializing = true) }
                 restoreSession()
             } else if (!isGuestAccount && studentSessionToken.isNotBlank()) {
+                pendingOnlineSync = false
                 syncStudentContext(studentUserId, studentSessionToken, isGuestAccount)
             }
         }
@@ -450,6 +559,11 @@ class QeroManager(
 
     fun refreshAll(showFeedback: Boolean = false) {
         if (currentToken.isBlank()) return
+        if (!networkMonitor.checkOnlineNow()) {
+            _state.update { it.copy(isOffline = true, refreshing = false) }
+            if (showFeedback) onToast("Jsi offline", true)
+            return
+        }
         scope.launch {
             _state.update { it.copy(refreshing = true) }
             val ok = runCatching {
@@ -797,6 +911,12 @@ class QeroManager(
             onDone(null)
             return
         }
+        if (!networkMonitor.checkOnlineNow()) {
+            _state.update { it.copy(isOffline = true) }
+            onToast("Jsi offline — zkontroluj připojení k internetu.", true)
+            onDone(null)
+            return
+        }
         scope.launch {
             try {
                 val url = withContext(Dispatchers.IO) {
@@ -812,12 +932,16 @@ class QeroManager(
                         .header("Authorization", "Bearer $tok")
                         .post(body)
                         .build()
-                    httpClient.newCall(req).execute().use { resp ->
-                        val raw = resp.body?.string().orEmpty()
-                        if (!resp.isSuccessful) {
-                            throw QeroApiError(resp.code, "Nahrání obrázku selhalo (${resp.code}).")
+                    try {
+                        qeroHttpClient.newCall(req).execute().use { resp ->
+                            val raw = resp.body?.string().orEmpty()
+                            if (!resp.isSuccessful) {
+                                throw QeroApiError(resp.code, "Nahrání obrázku selhalo (${resp.code}).")
+                            }
+                            JSONObject(raw).optString("url", "").takeIf { it.isNotBlank() }
                         }
-                        JSONObject(raw).optString("url", "").takeIf { it.isNotBlank() }
+                    } catch (e: IOException) {
+                        throw NetworkMonitor.mapNetworkException(e, networkMonitor.checkOnlineNow())
                     }
                 }
                 if (url != null) {
@@ -1292,7 +1416,7 @@ class QeroManager(
             val delayMs = (expMs - System.currentTimeMillis() - 60_000L).coerceAtLeast(5_000L)
             tokenRefreshJob = scope.launch {
                 delay(delayMs)
-                if (currentToken == nextToken) refreshToken(nextToken)
+                if (currentToken == nextToken && networkMonitor.checkOnlineNow()) refreshToken(nextToken)
             }
         }
     }
@@ -1408,20 +1532,32 @@ class QeroManager(
         tokenOverride: String?,
         skipAuthRefresh: Boolean
     ): String {
+        if (!networkMonitor.checkOnlineNow()) {
+            _state.update { it.copy(isOffline = true) }
+            throw NetworkException(
+                isTimeout = false,
+                isOffline = true,
+                message = "Jsi offline — zkontroluj připojení k internetu."
+            )
+        }
         val tok = tokenOverride ?: currentToken
         val url = "${normalizeQeroHost(_state.value.apiHost)}/v1$path"
-        val pair = withContext(Dispatchers.IO) {
-            val builder = Request.Builder().url(url).header("Accept", "application/json")
-            if (auth && tok.isNotBlank()) builder.header("Authorization", "Bearer $tok")
-            val body = bodyJson?.toRequestBody(JSON_MEDIA_TYPE)
-            when (method) {
-                "GET" -> builder.get()
-                "DELETE" -> if (body != null) builder.delete(body) else builder.delete()
-                else -> builder.method(method, body ?: "{}".toRequestBody(JSON_MEDIA_TYPE))
+        val pair = try {
+            withContext(Dispatchers.IO) {
+                val builder = Request.Builder().url(url).header("Accept", "application/json")
+                if (auth && tok.isNotBlank()) builder.header("Authorization", "Bearer $tok")
+                val body = bodyJson?.toRequestBody(JSON_MEDIA_TYPE)
+                when (method) {
+                    "GET" -> builder.get()
+                    "DELETE" -> if (body != null) builder.delete(body) else builder.delete()
+                    else -> builder.method(method, body ?: "{}".toRequestBody(JSON_MEDIA_TYPE))
+                }
+                qeroHttpClient.newCall(builder.build()).execute().use { resp ->
+                    resp.code to resp.body.string()
+                }
             }
-            httpClient.newCall(builder.build()).execute().use { resp ->
-                resp.code to resp.body.string()
-            }
+        } catch (e: IOException) {
+            throw NetworkMonitor.mapNetworkException(e, networkMonitor.checkOnlineNow())
         }
         val (code, rawBody) = pair
         if (code == 401 && auth && !skipAuthRefresh) {

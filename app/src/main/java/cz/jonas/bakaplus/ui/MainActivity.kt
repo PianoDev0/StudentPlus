@@ -55,6 +55,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.google.firebase.messaging.FirebaseMessaging
 import cz.jonas.bakaplus.data.repository.SettingsRepositoryImpl
 import cz.jonas.bakaplus.notifications.LessonAlarmScheduler
+import cz.jonas.bakaplus.studentApp
 import cz.jonas.bakaplus.system.DeviceSupport
 import cz.jonas.bakaplus.system.LocalHaptic
 import cz.jonas.bakaplus.ui.components.LocalWindowLayout
@@ -203,10 +204,12 @@ class MainActivity : AppCompatActivity() {
                         Lifecycle.Event.ON_RESUME -> {
                             if (wasInBackground && isAuthenticatedState.value && isUnlockedState.value) {
                                 wasInBackground = false
-                                viewModel.refreshAll(silent = true)
-                                val tCfg = transitCfgState.value
-                                if (tCfg.enabled && tCfg.fromStop != null && tCfg.toStop != null) {
-                                    viewModel.loadTransitConnections()
+                                if (studentApp.networkMonitor.checkOnlineNow()) {
+                                    viewModel.refreshAll(silent = true)
+                                    val tCfg = transitCfgState.value
+                                    if (tCfg.enabled && tCfg.fromStop != null && tCfg.toStop != null) {
+                                        viewModel.loadTransitConnections()
+                                    }
                                 }
                             }
                         }

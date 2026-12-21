@@ -28,7 +28,8 @@ class ApiException(
 
 class BffApiClient(
     private val httpClient: OkHttpClient,
-    val baseUrl: String = DEFAULT_BASE_URL
+    val baseUrl: String = DEFAULT_BASE_URL,
+    private val networkMonitor: NetworkMonitor? = null
 ) {
     val json: Json = Json {
         ignoreUnknownKeys = true
@@ -39,22 +40,24 @@ class BffApiClient(
     suspend fun getString(
         path: String,
         token: String? = null,
-        accountId: String? = null
+        accountId: String? = null,
+        callTimeoutSeconds: Long? = null
     ): String = withContext(Dispatchers.IO) {
         val builder = Request.Builder()
             .url(buildUrl(path))
             .get()
         applyAuth(builder, token, accountId)
-        executeRaw(builder.build())
+        executeRaw(builder.build(), callTimeoutSeconds)
     }
 
     suspend fun <T> get(
         path: String,
         deserializer: DeserializationStrategy<T>,
         token: String? = null,
-        accountId: String? = null
+        accountId: String? = null,
+        callTimeoutSeconds: Long? = null
     ): T {
-        val body = getString(path, token, accountId)
+        val body = getString(path, token, accountId, callTimeoutSeconds)
         return withContext(Dispatchers.Default) {
             json.decodeFromString(deserializer, body)
         }
@@ -65,9 +68,10 @@ class BffApiClient(
         payloadJson: String,
         deserializer: DeserializationStrategy<T>,
         token: String? = null,
-        accountId: String? = null
+        accountId: String? = null,
+        callTimeoutSeconds: Long? = null
     ): T {
-        val body = requestWithBody("POST", path, payloadJson, token, accountId)
+        val body = requestWithBody("POST", path, payloadJson, token, accountId, callTimeoutSeconds)
         return withContext(Dispatchers.Default) {
             json.decodeFromString(deserializer, body)
         }
@@ -77,8 +81,9 @@ class BffApiClient(
         path: String,
         payloadJson: String,
         token: String? = null,
-        accountId: String? = null
-    ): String = requestWithBody("POST", path, payloadJson, token, accountId)
+        accountId: String? = null,
+        callTimeoutSeconds: Long? = null
+    ): String = requestWithBody("POST", path, payloadJson, token, accountId, callTimeoutSeconds)
 
     suspend fun streamLines(
         path: String,
@@ -86,31 +91,46 @@ class BffApiClient(
         accountId: String? = null,
         onLine: suspend (String) -> Unit
     ) = withContext(Dispatchers.IO) {
+        if (networkMonitor != null && !networkMonitor.checkOnlineNow()) {
+            throw NetworkException(
+                isTimeout = false,
+                isOffline = true,
+                message = "Jsi offline — zkontroluj připojení k internetu."
+            )
+        }
         val streamClient = httpClient.newBuilder()
-            .readTimeout(90, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(60, TimeUnit.SECONDS)
             .build()
         val builder = Request.Builder()
             .url(buildUrl(path))
             .get()
         applyAuth(builder, token, accountId)
         builder.header("Accept", "application/x-ndjson, text/plain, */*")
-        streamClient.newCall(builder.build()).execute().use { response ->
-            if (!response.isSuccessful) {
-                val rawBody = response.body.string()
-                val parsed = runCatching { JSONObject(rawBody) }.getOrNull()
-                val errCode = parsed?.optString("code")?.takeIf { it.isNotBlank() }
-                val errMsg = parsed?.optString("error")?.takeIf { it.isNotBlank() }
-                    ?: parsed?.optString("message")?.takeIf { it.isNotBlank() }
-                    ?: "Chyba serveru (${response.code})"
-                throw ApiException(response.code, errCode, errMsg)
-            }
-            response.body.charStream().buffered().use { reader ->
-                while (true) {
-                    currentCoroutineContext().ensureActive()
-                    val line = reader.readLine() ?: break
-                    if (line.isNotBlank()) onLine(line)
+        try {
+            streamClient.newCall(builder.build()).execute().use { response ->
+                if (!response.isSuccessful) {
+                    val rawBody = response.body.string()
+                    val parsed = runCatching { JSONObject(rawBody) }.getOrNull()
+                    val errCode = parsed?.optString("code")?.takeIf { it.isNotBlank() }
+                    val errMsg = parsed?.optString("error")?.takeIf { it.isNotBlank() }
+                        ?: parsed?.optString("message")?.takeIf { it.isNotBlank() }
+                        ?: "Chyba serveru (${response.code})"
+                    throw ApiException(response.code, errCode, errMsg)
+                }
+                response.body.charStream().buffered().use { reader ->
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val line = reader.readLine() ?: break
+                        if (line.isNotBlank()) onLine(line)
+                    }
                 }
             }
+        } catch (e: ApiException) {
+            throw e
+        } catch (e: IOException) {
+            throw NetworkMonitor.mapNetworkException(e, networkMonitor?.checkOnlineNow() ?: true)
         }
     }
 
@@ -118,31 +138,34 @@ class BffApiClient(
         path: String,
         payloadJson: String = "{}",
         token: String? = null,
-        accountId: String? = null
-    ): String = requestWithBody("PUT", path, payloadJson, token, accountId)
+        accountId: String? = null,
+        callTimeoutSeconds: Long? = null
+    ): String = requestWithBody("PUT", path, payloadJson, token, accountId, callTimeoutSeconds)
 
     suspend fun patchJson(
         path: String,
         payloadJson: String,
         token: String? = null,
-        accountId: String? = null
-    ): String = requestWithBody("PATCH", path, payloadJson, token, accountId)
+        accountId: String? = null,
+        callTimeoutSeconds: Long? = null
+    ): String = requestWithBody("PATCH", path, payloadJson, token, accountId, callTimeoutSeconds)
 
     suspend fun delete(
         path: String,
         token: String? = null,
         accountId: String? = null,
-        payloadJson: String? = null
+        payloadJson: String? = null,
+        callTimeoutSeconds: Long? = null
     ): String {
         if (payloadJson != null) {
-            return requestWithBody("DELETE", path, payloadJson, token, accountId)
+            return requestWithBody("DELETE", path, payloadJson, token, accountId, callTimeoutSeconds)
         }
         return withContext(Dispatchers.IO) {
             val builder = Request.Builder()
                 .url(buildUrl(path))
                 .delete()
             applyAuth(builder, token, accountId)
-            executeRaw(builder.build())
+            executeRaw(builder.build(), callTimeoutSeconds)
         }
     }
 
@@ -151,14 +174,15 @@ class BffApiClient(
         path: String,
         payloadJson: String,
         token: String?,
-        accountId: String?
+        accountId: String?,
+        callTimeoutSeconds: Long? = null
     ): String = withContext(Dispatchers.IO) {
         val body = payloadJson.toRequestBody(JSON_MEDIA_TYPE)
         val builder = Request.Builder()
             .url(buildUrl(path))
             .method(method, body)
         applyAuth(builder, token, accountId)
-        executeRaw(builder.build())
+        executeRaw(builder.build(), callTimeoutSeconds)
     }
 
     private fun applyAuth(builder: Request.Builder, token: String?, accountId: String?) {
@@ -172,18 +196,41 @@ class BffApiClient(
         }
     }
 
-    private fun executeRaw(request: Request): String {
-        httpClient.newCall(request).execute().use { response ->
-            val rawBody = response.body.string()
-            if (!response.isSuccessful) {
-                val parsed = runCatching { JSONObject(rawBody) }.getOrNull()
-                val errCode = parsed?.optString("code")?.takeIf { it.isNotBlank() }
-                val errMsg = parsed?.optString("error")?.takeIf { it.isNotBlank() }
-                    ?: parsed?.optString("message")?.takeIf { it.isNotBlank() }
-                    ?: "Chyba serveru (${response.code})"
-                throw ApiException(response.code, errCode, errMsg)
+    private fun executeRaw(request: Request, callTimeoutSeconds: Long? = null): String {
+        if (networkMonitor != null && !networkMonitor.checkOnlineNow()) {
+            throw NetworkException(
+                isTimeout = false,
+                isOffline = true,
+                message = "Jsi offline — zkontroluj připojení k internetu."
+            )
+        }
+        val client = if (callTimeoutSeconds != null) {
+            httpClient.newBuilder()
+                .connectTimeout(minOf(8L, callTimeoutSeconds), TimeUnit.SECONDS)
+                .readTimeout(callTimeoutSeconds, TimeUnit.SECONDS)
+                .writeTimeout(callTimeoutSeconds, TimeUnit.SECONDS)
+                .callTimeout(callTimeoutSeconds, TimeUnit.SECONDS)
+                .build()
+        } else {
+            httpClient
+        }
+        return try {
+            client.newCall(request).execute().use { response ->
+                val rawBody = response.body.string()
+                if (!response.isSuccessful) {
+                    val parsed = runCatching { JSONObject(rawBody) }.getOrNull()
+                    val errCode = parsed?.optString("code")?.takeIf { it.isNotBlank() }
+                    val errMsg = parsed?.optString("error")?.takeIf { it.isNotBlank() }
+                        ?: parsed?.optString("message")?.takeIf { it.isNotBlank() }
+                        ?: "Chyba serveru (${response.code})"
+                    throw ApiException(response.code, errCode, errMsg)
+                }
+                rawBody
             }
-            return rawBody
+        } catch (e: ApiException) {
+            throw e
+        } catch (e: IOException) {
+            throw NetworkMonitor.mapNetworkException(e, networkMonitor?.checkOnlineNow() ?: true)
         }
     }
 

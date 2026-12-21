@@ -38,6 +38,7 @@ import cz.jonas.bakaplus.data.model.TransitConnection
 import cz.jonas.bakaplus.data.model.TransitStop
 import cz.jonas.bakaplus.data.network.ApiException
 import cz.jonas.bakaplus.data.network.BffApiClient
+import cz.jonas.bakaplus.data.network.NetworkException
 import cz.jonas.bakaplus.data.qero.QeroManager
 import cz.jonas.bakaplus.data.qero.QeroUiState
 import cz.jonas.bakaplus.ui.components.ToastMessage
@@ -270,7 +271,8 @@ data class AppUiState(
     val notifConfig: AccountNotifConfig = AccountNotifConfig(),
     val latestRelease: LatestReleaseInfo? = null,
     val updateProgress: Int? = null,
-    val devVerificationCode: String? = null
+    val devVerificationCode: String? = null,
+    val isOnline: Boolean = true
 )
 
 class AppViewModel(
@@ -278,7 +280,7 @@ class AppViewModel(
 ) : ViewModel() {
 
     private val settings: SettingsRepository = SettingsRepositoryImpl(studentApp)
-    private val bffApi = BffApiClient(studentApp.httpClient)
+    private val bffApi = BffApiClient(studentApp.httpClient, networkMonitor = studentApp.networkMonitor)
     private val repo: StudentRepository = StudentRepositoryImpl(
         context = studentApp,
         api = bffApi,
@@ -291,6 +293,7 @@ class AppViewModel(
         bffApi = bffApi,
         settings = settings,
         scope = viewModelScope,
+        networkMonitor = studentApp.networkMonitor,
         onToast = ::notifyToast
     )
     val qeroState: StateFlow<QeroUiState> = qeroManager.state
@@ -299,6 +302,7 @@ class AppViewModel(
     private var refreshJob: Job? = null
     private var timetableJob: Job? = null
     private var historyJob: Job? = null
+    private var bootedOffline: Boolean = false
 
     private var rawDashboard: DashboardDataResponse? = null
     private val excludedMarkKeys = mutableMapOf<String, Set<Int>>()
@@ -322,6 +326,20 @@ class AppViewModel(
 
     init {
         settings.registerListener(prefsListener)
+        viewModelScope.launch {
+            var prevOnline = studentApp.networkMonitor.checkOnlineNow()
+            studentApp.networkMonitor.isOnline.collect { online ->
+                _uiState.update { it.copy(isOnline = online) }
+                qeroManager.onNetworkChanged(online)
+                if (online && !prevOnline && _uiState.value.isAuthenticated &&
+                    (bootedOffline || rawDashboard == null)
+                ) {
+                    bootedOffline = false
+                    refreshAll(silent = true)
+                }
+                prevOnline = online
+            }
+        }
         bootstrap()
     }
 
@@ -452,7 +470,8 @@ class AppViewModel(
             includePointMarks = settings.includePointMarks,
             defaultSimWeight = settings.defaultSimWeight,
             widgetsPrefs = settings.widgetsPrefs,
-            notifConfig = NotificationPrefs.getForActiveAccount(settings.prefs)
+            notifConfig = NotificationPrefs.getForActiveAccount(settings.prefs),
+            isOnline = studentApp.networkMonitor.checkOnlineNow()
         )
     }
 
@@ -669,9 +688,31 @@ class AppViewModel(
 
             _uiState.update { it.copy(isBootstrapped = true, isLoading = true) }
 
+            // Rychlý offline start z cache bez čekání na síť nebo Qero
+            if (!studentApp.networkMonitor.checkOnlineNow()) {
+                bootedOffline = true
+                val cachedSession = repo.getCachedSession()
+                val resolvedAccId = resolveAccountId(cachedSession, settings.activeAccountId)
+                if (cachedSession != null) {
+                    applySessionPayload(cachedSession, resolvedAccId, persistToken = false)
+                    qeroManager.syncStudentContext(cachedSession.user?.id, token, cachedSession.isGuest, deferNetwork = true)
+                }
+                val cachedDash = repo.getCachedDashboard(resolvedAccId)
+                val cachedTt = repo.getCachedTimetable(resolvedAccId, currentWeekDateIso(0))
+                if (cachedDash != null || cachedTt != null) {
+                    publishComputedData(cachedDash, cachedTt ?: emptyList())
+                    notifyToast("Offline režim – zobrazena uložená data")
+                } else {
+                    notifyToast("Jsi offline — zkontroluj připojení k internetu.", true)
+                }
+                _uiState.update { it.copy(isLoading = false, isRefreshing = false, isOnline = false) }
+                return@launch
+            }
+
             // Ověření relace přímo ze sítě (bez SWR; cache se použije jen při offline výpadku)
             repo.getSessionMe(token)
                 .onSuccess { session ->
+                    bootedOffline = false
                     val accId = resolveAccountId(session, settings.activeAccountId)
                     repo.cacheSession(session)
                     applySessionPayload(session, accId, persistToken = false)
@@ -688,17 +729,28 @@ class AppViewModel(
                     if (err is ApiException && err.isSessionExpired) {
                         handleExpiredSession()
                     } else {
+                        bootedOffline = true
                         val cachedSession = repo.getCachedSession()
                         val resolvedAccId = resolveAccountId(cachedSession, settings.activeAccountId)
                         if (cachedSession != null) {
                             applySessionPayload(cachedSession, resolvedAccId, persistToken = false)
-                            qeroManager.syncStudentContext(cachedSession.user?.id, token, cachedSession.isGuest)
+                            qeroManager.syncStudentContext(
+                                cachedSession.user?.id,
+                                token,
+                                cachedSession.isGuest,
+                                deferNetwork = !studentApp.networkMonitor.checkOnlineNow() || err is NetworkException
+                            )
                         }
                         val cachedDash = repo.getCachedDashboard(resolvedAccId)
                         val cachedTt = repo.getCachedTimetable(resolvedAccId, currentWeekDateIso(0))
                         if (cachedDash != null || cachedTt != null) {
                             publishComputedData(cachedDash, cachedTt ?: emptyList())
-                            notifyToast("Offline režim – zobrazena uložená data")
+                            val msg = if (err is NetworkException && err.isTimeout) {
+                                "Server neodpovídá – zobrazena uložená data"
+                            } else {
+                                "Offline režim – zobrazena uložená data"
+                            }
+                            notifyToast(msg)
                         } else {
                             notifyToast(err.message ?: "Nepodařilo se spojit se serverem", true)
                         }
@@ -1105,16 +1157,33 @@ class AppViewModel(
 
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
+            val reqWeekOffset = _uiState.value.weekOffset
+            val reqPermanent = _uiState.value.isPermanentTimetable
+            val ttCacheKey = if (permanentOrActualKey(reqPermanent, reqWeekOffset)) "permanent" else currentWeekDateIso(reqWeekOffset)
+
+            if (!studentApp.networkMonitor.checkOnlineNow()) {
+                var dash = rawDashboard
+                var tt = _uiState.value.timetableDays
+                if (dash == null) dash = repo.getCachedDashboard(accountId)
+                if (tt.isEmpty()) tt = repo.getCachedTimetable(accountId, ttCacheKey) ?: emptyList()
+                if (dash != null || tt.isNotEmpty()) {
+                    publishComputedData(dash, tt)
+                }
+                _uiState.update { it.copy(isLoading = false, isRefreshing = false, isTimetableLoading = false, isOnline = false) }
+                if (showFeedback) {
+                    notifyToast("Jsi offline – zobrazena uložená data")
+                }
+                return@launch
+            }
+
             _uiState.update {
                 it.copy(
                     isLoading = !silent && rawDashboard == null,
                     isRefreshing = true
                 )
             }
-            val dateIso = if (_uiState.value.isPermanentTimetable) null else currentWeekDateIso(_uiState.value.weekOffset)
-            val type = if (_uiState.value.isPermanentTimetable) "permanent" else "actual"
-            val reqWeekOffset = _uiState.value.weekOffset
-            val reqPermanent = _uiState.value.isPermanentTimetable
+            val dateIso = if (reqPermanent) null else currentWeekDateIso(reqWeekOffset)
+            val type = if (reqPermanent) "permanent" else "actual"
 
             coroutineScope {
                 val dashDef = async { repo.fetchDashboard(token, accountId) }
@@ -1136,14 +1205,27 @@ class AppViewModel(
                         notifyToast("Relace školního účtu vypršela — obnov přihlášení v Účtech", true)
                     } else {
                         val offlineDash = if (dash == null) repo.getCachedDashboard(accountId) else null
-                        val offlineTt = if (tt.isEmpty()) repo.getCachedTimetable(accountId, if (permanentOrActualKey(reqPermanent, reqWeekOffset)) "permanent" else currentWeekDateIso(reqWeekOffset)) else null
+                        val offlineTt = if (tt.isEmpty()) repo.getCachedTimetable(accountId, ttCacheKey) else null
                         if (offlineDash != null) {
                             dash = offlineDash
                             if (offlineTt != null) tt = offlineTt
-                            if (!silent) notifyToast("Offline režim – zobrazena uložená data")
+                            if (!silent) {
+                                val msg = if (err is NetworkException && err.isTimeout) {
+                                    "Server neodpovídá – zobrazena uložená data"
+                                } else {
+                                    "Offline režim – zobrazena uložená data"
+                                }
+                                notifyToast(msg)
+                            }
                         } else if (!silent) {
                             notifyToast(err.message ?: "Nepodařilo se načíst data", true)
                         }
+                    }
+                }
+                ttRes.onFailure {
+                    if (tt.isEmpty()) {
+                        val offlineTt = repo.getCachedTimetable(accountId, ttCacheKey)
+                        if (offlineTt != null) tt = offlineTt
                     }
                 }
                 ttRes.onSuccess { days ->
@@ -1663,6 +1745,12 @@ class AppViewModel(
         val to = if (isMorning) cfg.fromStop else cfg.toStop
         if (from == null || to == null || from.id.isBlank() || to.id.isBlank()) {
             _uiState.update { it.copy(transitConnections = emptyList(), transitError = null, transitLoading = false, transitContextLabel = "") }
+            return
+        }
+
+        if (!studentApp.networkMonitor.checkOnlineNow()) {
+            _uiState.update { it.copy(transitLoading = false, transitError = "Jsi offline") }
+            if (showFeedback) notifyToast("Jsi offline", true)
             return
         }
 

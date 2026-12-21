@@ -12,6 +12,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 data class StompFrame(
@@ -29,11 +30,21 @@ class QeroStompClient(
     private val onStateChange: (QeroWsState, String?) -> Unit,
     private val onConnected: () -> Unit,
     private val onMessage: (destination: String, body: String) -> Unit,
-    private val onAuthError: () -> Unit
+    private val onAuthError: () -> Unit,
+    private val isOnline: () -> Boolean = { true }
 ) {
+    private val wsClient: OkHttpClient = httpClient.newBuilder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(0, TimeUnit.SECONDS)
+        .pingInterval(25, TimeUnit.SECONDS)
+        .build()
+
     private var webSocket: WebSocket? = null
     private var reconnectJob: Job? = null
     private var heartbeatJob: Job? = null
+    private var reconnectAttempt = 0
     private val subSeq = AtomicInteger(1)
     private val subscriptions = ConcurrentHashMap<String, String>() // destination -> subId
 
@@ -60,6 +71,7 @@ class QeroStompClient(
     fun disconnect() {
         shouldRun = false
         connected = false
+        reconnectAttempt = 0
         reconnectJob?.cancel()
         reconnectJob = null
         heartbeatJob?.cancel()
@@ -72,6 +84,29 @@ class QeroStompClient(
             runCatching { ws.close(1000, "logout") }
         }
         onStateChange(QeroWsState.DISCONNECTED, null)
+    }
+
+    fun pauseForOffline() {
+        connected = false
+        reconnectAttempt = 0
+        reconnectJob?.cancel()
+        reconnectJob = null
+        heartbeatJob?.cancel()
+        heartbeatJob = null
+        subscriptions.clear()
+        val ws = webSocket
+        webSocket = null
+        if (ws != null) {
+            runCatching { ws.cancel() }
+        }
+        onStateChange(QeroWsState.DISCONNECTED, null)
+    }
+
+    fun resumeIfOnline() {
+        if (shouldRun && !connected && webSocket == null && isOnline()) {
+            reconnectAttempt = 0
+            openSocket()
+        }
     }
 
     fun syncSubscriptions(desiredDestinations: Set<String>) {
@@ -108,10 +143,13 @@ class QeroStompClient(
     private fun openSocket() {
         reconnectJob?.cancel()
         reconnectJob = scope.launch(Dispatchers.IO) {
-            if (!shouldRun) return@launch
+            if (!shouldRun || !isOnline()) {
+                onStateChange(QeroWsState.DISCONNECTED, null)
+                return@launch
+            }
             onStateChange(if (connected) QeroWsState.CONNECTED else QeroWsState.CONNECTING, null)
             val token = runCatching { tokenProvider?.invoke() }.getOrNull()
-            if (token.isNullOrBlank() || !shouldRun) {
+            if (token.isNullOrBlank() || !shouldRun || !isOnline()) {
                 onStateChange(QeroWsState.DISCONNECTED, null)
                 return@launch
             }
@@ -121,7 +159,7 @@ class QeroStompClient(
             connected = false
             subscriptions.clear()
 
-            webSocket = httpClient.newWebSocket(req, object : WebSocketListener() {
+            webSocket = wsClient.newWebSocket(req, object : WebSocketListener() {
                 private val buffer = StringBuilder()
 
                 override fun onOpen(ws: WebSocket, response: Response) {
@@ -175,6 +213,7 @@ class QeroStompClient(
         when (frame.command) {
             "CONNECTED" -> {
                 connected = true
+                reconnectAttempt = 0
                 onStateChange(QeroWsState.CONNECTED, null)
                 startHeartbeat(ws)
                 onConnected()
@@ -210,15 +249,17 @@ class QeroStompClient(
         heartbeatJob?.cancel()
         subscriptions.clear()
         webSocket = null
-        if (!shouldRun) {
+        if (!shouldRun || !isOnline()) {
             onStateChange(QeroWsState.DISCONNECTED, null)
             return
         }
         onStateChange(QeroWsState.RECONNECTING, reason)
+        val delayMs = (5_000L * (1L shl reconnectAttempt.coerceAtMost(3))).coerceAtMost(60_000L)
+        reconnectAttempt++
         reconnectJob?.cancel()
         reconnectJob = scope.launch(Dispatchers.IO) {
-            delay(5000)
-            if (shouldRun) openSocket()
+            delay(delayMs)
+            if (shouldRun && isOnline()) openSocket()
         }
     }
 

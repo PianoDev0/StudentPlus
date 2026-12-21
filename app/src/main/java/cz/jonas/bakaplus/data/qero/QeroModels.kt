@@ -163,6 +163,8 @@ data class QeroUiState(
     val apiHost: String = DEFAULT_QERO_HOST,
     val initializing: Boolean = false,
     val refreshing: Boolean = false,
+    val isOffline: Boolean = false,
+    val hasSavedSession: Boolean = false,
     val authLoading: Boolean = false,
     val authError: String? = null,
     val captchaRequired: Boolean = false,

@@ -106,7 +106,7 @@ class StudentRepositoryImpl(
     }
 
     override suspend fun getSessionMe(token: String): Result<SessionPayload> = runCatching {
-        api.get("/api/auth/me", SessionPayload.serializer(), token = token)
+        api.get("/api/auth/me", SessionPayload.serializer(), token = token, callTimeoutSeconds = 8L)
     }
 
     override suspend fun getCachedSession(): SessionPayload? = withContext(Dispatchers.IO) {
@@ -247,7 +247,7 @@ class StudentRepositoryImpl(
     }
 
     override suspend fun fetchDashboard(token: String, accountId: String): Result<DashboardDataResponse> = runCatching {
-        val raw = api.getString("/api/dashboard-data", token = token, accountId = accountId)
+        val raw = api.getString("/api/dashboard-data", token = token, accountId = accountId, callTimeoutSeconds = 15L)
         val parsed = withContext(Dispatchers.Default) {
             json.decodeFromString(DashboardDataResponse.serializer(), raw)
         }
@@ -278,7 +278,7 @@ class StudentRepositoryImpl(
                 append("&date=").append(URLEncoder.encode(date, "UTF-8"))
             }
         }
-        val raw = api.getString(path, token = token, accountId = accountId)
+        val raw = api.getString(path, token = token, accountId = accountId, callTimeoutSeconds = 15L)
         val parsed = withContext(Dispatchers.Default) {
             json.decodeFromString(ListSerializer(TimetableDay.serializer()), raw)
         }
