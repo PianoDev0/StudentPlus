@@ -75,6 +75,7 @@ import cz.jonas.bakaplus.ui.components.StudentSearchBar
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.matchesSearch
+import cz.jonas.bakaplus.ui.navigation.EnforcePagerSnap
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
 import cz.jonas.bakaplus.ui.viewmodel.AppViewModel
@@ -215,6 +216,7 @@ fun KomensScreen(
                 }
             )
 
+            EnforcePagerSnap(pagerState = pagerState)
             HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = true,

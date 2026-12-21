@@ -41,8 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cz.jonas.bakaplus.system.LocalHaptic
-import cz.jonas.bakaplus.ui.navigation.LocalPagerSwipeLock
-import cz.jonas.bakaplus.ui.navigation.lockPagerSwipeOnTouch
+import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
@@ -69,7 +68,6 @@ fun SubNavPillBar(
     if (items.isEmpty()) return
     val sem = LocalStudentColors.current
     val haptic = LocalHaptic.current
-    val pagerSwipeLock = LocalPagerSwipeLock.current
     val safeIdx = selectedIndex.coerceIn(0, items.lastIndex)
     val latestOnSelect = rememberUpdatedState(onSelect)
     val latestSafeIdx = rememberUpdatedState(safeIdx)
@@ -99,7 +97,7 @@ fun SubNavPillBar(
                 )
                 .background(containerColor, shape)
                 .border(1.dp, borderColor, shape)
-                .lockPagerSwipeOnTouch(pagerSwipeLock)
+                .blockPagerHorizontalDrag()
                 .padding(6.dp)
         ) {
             val pillWidth = maxWidth / items.size

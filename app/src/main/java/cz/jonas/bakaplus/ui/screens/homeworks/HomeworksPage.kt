@@ -72,6 +72,8 @@ import cz.jonas.bakaplus.ui.components.StudentSearchBar
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.matchesSearch
+import cz.jonas.bakaplus.ui.navigation.EnforcePagerSnap
+import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
 import cz.jonas.bakaplus.ui.navigation.rememberStagedBeyondPageCount
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
@@ -97,7 +99,8 @@ fun HomeworksPage(
     uiState: AppUiState,
     bottomPadding: PaddingValues,
     onToggleHomework: (UiHomework) -> Unit,
-    onToast: (String, Boolean) -> Unit = { _, _ -> }
+    onToast: (String, Boolean) -> Unit = { _, _ -> },
+    mainPageIndex: Int = 2
 ) {
     val sem = LocalStudentColors.current
     val haptic = LocalHaptic.current
@@ -228,6 +231,8 @@ fun HomeworksPage(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
             )
 
+            SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
+            EnforcePagerSnap(pagerState = pagerState)
             HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = true,

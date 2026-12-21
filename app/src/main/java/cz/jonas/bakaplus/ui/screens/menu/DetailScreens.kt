@@ -132,6 +132,7 @@ import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.SubjectIconBadge
 import cz.jonas.bakaplus.ui.components.matchesSearch
+import cz.jonas.bakaplus.ui.navigation.EnforcePagerSnap
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.DirectionsBus
 import cz.jonas.bakaplus.ui.viewmodel.MenuSection
@@ -1412,6 +1413,7 @@ fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding:
     val windowLayout = LocalWindowLayout.current
     run {
         Box(modifier = Modifier.fillMaxSize()) {
+            EnforcePagerSnap(pagerState = pagerState)
             HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = true,

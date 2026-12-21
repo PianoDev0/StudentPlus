@@ -12,18 +12,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.Velocity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.nav.core.LocalNavTransitionScope
 import top.yukonga.miuix.kmp.utils.springAnimateToPage
+import kotlin.math.abs
 
 class MainPagerState(
     val pagerState: PagerState,
@@ -36,13 +44,23 @@ class MainPagerState(
     var isNavigating by mutableStateOf(false)
         private set
 
+    var lastChangeWasProgrammatic by mutableStateOf(false)
+        private set
+
     private var navJob: Job? = null
 
+    fun markUserScrollStarted() {
+        if (!isNavigating) {
+            lastChangeWasProgrammatic = false
+        }
+    }
+
     fun animateToPage(targetIndex: Int) {
-        if (targetIndex == selectedPage) return
+        if (targetIndex == selectedPage && abs(pagerState.currentPageOffsetFraction) < 0.001f) return
         navJob?.cancel()
         selectedPage = targetIndex
         isNavigating = true
+        lastChangeWasProgrammatic = true
         navJob = coroutineScope.launch {
             val myJob = coroutineContext.job
             try {
@@ -85,43 +103,134 @@ val LocalMainPagerState = staticCompositionLocalOf<MainPagerState> {
     error("LocalMainPagerState not provided")
 }
 
-/**
- * Ref-counted lock preventing the root HorizontalPager from starting a tab swipe
- * while the user's finger is touching protected interactive regions (e.g. timetable grid, submenu pill).
- */
-class PagerSwipeLock {
-    var lockCount by mutableIntStateOf(0)
-        private set
-    val isLocked: Boolean get() = lockCount > 0
+private val HorizontalPagerDragBlocker = object : NestedScrollConnection {
+    override fun onPostScroll(
+        consumed: Offset,
+        available: Offset,
+        source: NestedScrollSource
+    ): Offset = Offset(x = available.x, y = 0f)
 
-    fun acquire() {
-        lockCount++
+    override suspend fun onPostFling(
+        consumed: Velocity,
+        available: Velocity
+    ): Velocity = Velocity(x = available.x, y = 0f)
+}
+
+/**
+ * Blocks horizontal drags from reaching an ancestor HorizontalPager without toggling
+ * HorizontalPager.userScrollEnabled (which can cancel an in-flight snap animation and leave
+ * the pager stuck between two pages). Child scrollables, clicks, and long-presses continue
+ * to receive events normally before Main pass consumes leftover horizontal drags.
+ */
+fun Modifier.blockPagerHorizontalDrag(): Modifier = this
+    .nestedScroll(HorizontalPagerDragBlocker)
+    .pointerInput(Unit) {
+        val threshold = viewConfiguration.touchSlop * 0.5f
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
+            val startPos = down.position
+            var blockHorizontal = false
+            do {
+                val event = awaitPointerEvent(pass = PointerEventPass.Main)
+                val change = event.changes.firstOrNull { it.id == down.id }
+                if (change != null && change.pressed) {
+                    val dx = change.position.x - startPos.x
+                    val dy = change.position.y - startPos.y
+                    if (!blockHorizontal && abs(dx) > threshold && abs(dx) > abs(dy)) {
+                        blockHorizontal = true
+                    }
+                    if (blockHorizontal && !change.isConsumed) {
+                        change.consume()
+                    }
+                }
+            } while (event.changes.any { it.pressed })
+        }
     }
 
-    fun release() {
-        lockCount = (lockCount - 1).coerceAtLeast(0)
+/**
+ * Non-consuming Initial-pass touch tracker used to know whether any finger is currently
+ * down on the pager container before triggering EnforcePagerSnap.
+ */
+fun Modifier.trackActiveTouches(onDelta: (Int) -> Unit): Modifier = this.pointerInput(Unit) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        onDelta(1)
+        try {
+            do {
+                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+            } while (event.changes.any { it.pressed })
+        } finally {
+            onDelta(-1)
+        }
     }
 }
 
-val LocalPagerSwipeLock = staticCompositionLocalOf<PagerSwipeLock?> { null }
+/**
+ * Safety net preventing any HorizontalPager from staying stuck between two pages after a
+ * cancelled gesture, nested scroll handoff, or interrupted spring animation.
+ */
+@Composable
+fun EnforcePagerSnap(
+    pagerState: PagerState,
+    isPointerDown: () -> Boolean = { false }
+) {
+    LaunchedEffect(pagerState) {
+        snapshotFlow {
+            Triple(pagerState.isScrollInProgress, isPointerDown(), pagerState.currentPageOffsetFraction)
+        }.collectLatest { (inProgress, pointerDown, offset) ->
+            if (!inProgress && !pointerDown && abs(offset) > 0.001f) {
+                delay(40)
+                if (!pagerState.isScrollInProgress && !isPointerDown() && abs(pagerState.currentPageOffsetFraction) > 0.001f) {
+                    val cur = pagerState.currentPageOffsetFraction
+                    val target = when {
+                        cur > 0.30f -> (pagerState.currentPage + 1).coerceAtMost(pagerState.pageCount - 1)
+                        cur < -0.30f -> (pagerState.currentPage - 1).coerceAtLeast(0)
+                        else -> pagerState.currentPage
+                    }
+                    pagerState.animateScrollToPage(target)
+                }
+            }
+        }
+    }
+}
 
 /**
- * Observes pointer downs at PointerEventPass.Initial without consuming them so child
- * scrollables, clicks, and long-presses work normally while parent pager swipes stay locked.
+ * When the user swipes horizontally into a main tab from the left or right, align its inner
+ * sub-tab pager to the entry edge (index 0 when entering from left, last index when entering
+ * from right) so sub-tabs flow in sequence across tabs. Programmatic bottom-bar/rail switches
+ * keep the sub-tab pager on its existing page.
  */
-fun Modifier.lockPagerSwipeOnTouch(lock: PagerSwipeLock?): Modifier {
-    if (lock == null) return this
-    return this.pointerInput(lock) {
-        awaitEachGesture {
-            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            lock.acquire()
-            try {
-                do {
-                    val event = awaitPointerEvent(pass = PointerEventPass.Initial)
-                } while (event.changes.any { it.pressed })
-            } finally {
-                lock.release()
+@Composable
+fun SyncSubPagerDirectionalEntry(
+    mainPageIndex: Int,
+    subPagerState: PagerState
+) {
+    val mainPagerState = LocalMainPagerState.current
+    val outer = mainPagerState.pagerState
+    LaunchedEffect(outer, mainPageIndex, subPagerState) {
+        var lastSettled = outer.settledPage
+        snapshotFlow {
+            Triple(outer.currentPage, outer.currentPageOffsetFraction, outer.settledPage)
+        }.collect { (cur, offset, settled) ->
+            if (mainPagerState.isNavigating || mainPagerState.lastChangeWasProgrammatic) {
+                lastSettled = settled
+                return@collect
             }
+            val enteringFromLeft = (cur == mainPageIndex - 1 && offset > 0.005f) ||
+                (settled == mainPageIndex && lastSettled < mainPageIndex)
+            val enteringFromRight = (cur == mainPageIndex + 1 && offset < -0.005f) ||
+                (settled == mainPageIndex && lastSettled > mainPageIndex)
+            if (enteringFromLeft) {
+                if (subPagerState.currentPage != 0 && !subPagerState.isScrollInProgress) {
+                    subPagerState.scrollToPage(0)
+                }
+            } else if (enteringFromRight) {
+                val lastSub = (subPagerState.pageCount - 1).coerceAtLeast(0)
+                if (subPagerState.currentPage != lastSub && !subPagerState.isScrollInProgress) {
+                    subPagerState.scrollToPage(lastSub)
+                }
+            }
+            lastSettled = settled
         }
     }
 }

@@ -91,6 +91,8 @@ import cz.jonas.bakaplus.ui.components.MarksRecentSkeleton
 import cz.jonas.bakaplus.ui.components.MarksSubjectsSkeleton
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
+import cz.jonas.bakaplus.ui.navigation.EnforcePagerSnap
+import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
 import cz.jonas.bakaplus.ui.navigation.rememberStagedBeyondPageCount
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.theme.StudentSemanticColors
@@ -174,7 +176,8 @@ fun MarksPage(
     onRemoveSimulatedMark: (subjectName: String, simIndex: Int) -> Unit,
     onResetSimulation: (subjectName: String) -> Unit,
     onSetCustomWeight: (subjectName: String, mark: MarkItem, weight: Double?) -> Unit = { _, _, _ -> },
-    onToast: (String, Boolean) -> Unit = { _, _ -> }
+    onToast: (String, Boolean) -> Unit = { _, _ -> },
+    mainPageIndex: Int = 1
 ) {
     val sem = LocalStudentColors.current
     val haptic = LocalHaptic.current
@@ -236,6 +239,8 @@ fun MarksPage(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
+        SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
+        EnforcePagerSnap(pagerState = pagerState)
         HorizontalPager(
             state = pagerState,
             userScrollEnabled = true,
