@@ -128,6 +128,16 @@ class SettingsRepositoryImpl(context: Context) : SettingsRepository {
         prefs.edit { putString(key, json) }
     }
 
+    override fun getCustomWeightsJson(accountId: String): String {
+        val key = "customWeights_${accountId.ifBlank { "default" }}"
+        return prefs.getString(key, "") ?: ""
+    }
+
+    override fun setCustomWeightsJson(accountId: String, json: String) {
+        val key = "customWeights_${accountId.ifBlank { "default" }}"
+        prefs.edit { putString(key, json) }
+    }
+
     override fun saveSession(token: String, userId: String, accountId: String, isGuest: Boolean) {
         prefs.edit {
             putString("sessionToken", token)

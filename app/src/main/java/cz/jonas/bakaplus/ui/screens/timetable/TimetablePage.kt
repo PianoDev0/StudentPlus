@@ -1,10 +1,13 @@
 package cz.jonas.bakaplus.ui.screens.timetable
 
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.overscroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,9 +33,16 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DirectionsBus
+import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Train
+import androidx.compose.material.icons.rounded.Tram
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -63,22 +74,32 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cz.jonas.bakaplus.data.model.TimetableDay
 import cz.jonas.bakaplus.data.model.TimetableHour
+import cz.jonas.bakaplus.data.model.TransitConnection
+import cz.jonas.bakaplus.data.model.TransitLeg
+import cz.jonas.bakaplus.ui.components.ShimmerBox
 import cz.jonas.bakaplus.ui.components.TimetableGridSkeleton
+import cz.jonas.bakaplus.ui.components.TransitSkeleton
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
+import cz.jonas.bakaplus.ui.viewmodel.AppViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.utils.MiuixOverscrollFactory
+import top.yukonga.miuix.kmp.utils.overScrollHorizontal
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 
 internal data class PeriodColumn(
@@ -123,9 +144,11 @@ private data class PrecomputedRow(
     val cells: List<List<PrecomputedLessonTile>>
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TimetablePage(
     uiState: AppUiState,
+    viewModel: AppViewModel,
     bottomPadding: PaddingValues,
     onLoadWeek: (weekOffset: Int, permanent: Boolean) -> Unit,
     onOpenMarksTab: () -> Unit,
@@ -139,6 +162,8 @@ fun TimetablePage(
     val scope = rememberCoroutineScope()
     val nowMinutesState = remember { mutableFloatStateOf(currentMinutesFloat()) }
     var selectedLesson by remember { mutableStateOf<Pair<TimetableDay, TimetableHour>?>(null) }
+    var showTransitSheet by remember { mutableStateOf(false) }
+    var showTransitQuickMenu by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -533,14 +558,13 @@ fun TimetablePage(
                             }
                         }
 
-                        // Pravá horizontálně posuvná mřížka (skutečný MiuixOverscrollEffect napojený přímo na horizontalScroll!)
-                        val hOverscroll = remember { MiuixOverscrollFactory.createOverscrollEffect() }
+                        // Pravá horizontálně posuvná mřížka (stejný Miuix rubber-band overscroll jako vertikálně!)
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .nestedScroll(blockPagerHorizontalSwipe)
-                                .overscroll(hOverscroll)
-                                .horizontalScroll(hScrollState, overscrollEffect = hOverscroll)
+                                .overScrollHorizontal()
+                                .horizontalScroll(hScrollState, overscrollEffect = null)
                         ) {
                             Column(
                                 modifier = Modifier
@@ -678,58 +702,16 @@ fun TimetablePage(
             }
         }
 
-        // Kompaktní banner Spojů (pokud je povolený a nakonfigurovaný)
-        if (showTransitBanner) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenTransit),
-                shape = RoundedCornerShape(12.dp),
-                color = MiuixTheme.colorScheme.surfaceContainer
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DirectionsBus,
-                            contentDescription = null,
-                            tint = Color(0xFF06B6D4),
-                            modifier = Modifier.size(16.dp)
-                        )
-                        val fromN = uiState.transitConfig.fromStop?.name.orEmpty()
-                        val toN = uiState.transitConfig.toStop?.name.orEmpty()
-                        Text(
-                            text = "$fromN → $toN",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Text(
-                        text = "Spoje →",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF06B6D4)
-                    )
-                }
-            }
-        }
+        // 3. Spodní stat karty (Průměr + Úkoly + Bus widget 1:1 se Svelte Dashboard.svelte)
+        val upcomingConnections = remember(uiState.transitConnections) { viewModel.getUpcomingTransitConnections() }
+        val nextBus = upcomingConnections.firstOrNull()
+        val statCount = (if (showAverage) 1 else 0) + (if (showHomeworks) 1 else 0) + (if (showTransitBanner) 1 else 0)
+        val compactStats = statCount >= 3
 
-        // 3. Spodní stat karty (Průměr + Úkoly)
-        if (showAverage || showHomeworks) {
+        if (statCount > 0) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(if (compactStats) 6.dp else 8.dp)
             ) {
                 if (showAverage) {
                     Surface(
@@ -746,21 +728,23 @@ fun TimetablePage(
                         Row(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 14.dp),
+                                .padding(horizontal = if (compactStats) 10.dp else 14.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = "Průměr",
-                                fontSize = 13.sp,
+                                fontSize = if (compactStats) 11.5.sp else 13.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                maxLines = 1
                             )
                             Text(
                                 text = if (uiState.privacyBlur) "•••" else uiState.overallAverage,
-                                fontSize = 18.sp,
+                                fontSize = if (compactStats) 15.sp else 18.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = MiuixTheme.colorScheme.onSurface
+                                color = MiuixTheme.colorScheme.onSurface,
+                                maxLines = 1
                             )
                         }
                     }
@@ -777,22 +761,67 @@ fun TimetablePage(
                         Row(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 14.dp),
+                                .padding(horizontal = if (compactStats) 10.dp else 14.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = "Úkoly",
-                                fontSize = 13.sp,
+                                fontSize = if (compactStats) 11.5.sp else 13.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                maxLines = 1
                             )
                             Text(
                                 text = uiState.pendingHomeworkCount.toString(),
-                                fontSize = 18.sp,
+                                fontSize = if (compactStats) 15.sp else 18.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (uiState.pendingHomeworkCount > 0) Color(0xFFEF4444) else MiuixTheme.colorScheme.onSurface
+                                color = if (uiState.pendingHomeworkCount > 0) Color(0xFFEF4444) else MiuixTheme.colorScheme.onSurface,
+                                maxLines = 1
                             )
+                        }
+                    }
+                }
+                if (showTransitBanner) {
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .combinedClickable(
+                                onClick = {
+                                    showTransitSheet = true
+                                    viewModel.loadTransitConnections()
+                                },
+                                onLongClick = { showTransitQuickMenu = true }
+                            ),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MiuixTheme.colorScheme.surfaceContainer
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = if (compactStats) 10.dp else 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (uiState.transitMode == "morning") "Ráno" else "Domů",
+                                fontSize = if (compactStats) 11.5.sp else 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                maxLines = 1
+                            )
+                            if (uiState.transitLoading && nextBus == null) {
+                                ShimmerBox(Modifier.width(38.dp).height(16.dp), 5.dp)
+                            } else {
+                                Text(
+                                    text = nextBus?.let { formatBusClock(it.firstBoardTime.ifBlank { it.startTime }) } ?: "--:--",
+                                    fontSize = if (compactStats) 14.5.sp else 17.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF38BDF8),
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
@@ -908,7 +937,7 @@ fun TimetablePage(
     ) {
         val (day, h) = dialogData ?: return@OverlayBottomSheet
         val canceled = isHourCanceled(h)
-        val innerCardBg = if (sem.isDark) Color(0xFF121216) else Color.White
+        val innerCardBg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color.White
         val innerCardBorder = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
 
         Column(
@@ -1114,6 +1143,524 @@ fun TimetablePage(
                             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                             contentDescription = "Další",
                             tint = MiuixTheme.colorScheme.onSurface.copy(alpha = if (currentHourIdx < dayNonEmptyHours.lastIndex) 1f else 0.25f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // Rychlé menu módů spojů (long-press na bus widget)
+    OverlayBottomSheet(
+        show = showTransitQuickMenu,
+        backgroundColor = sem.sheetBackground,
+        onDismissRequest = { showTransitQuickMenu = false }
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("Rychlá volba spojů", fontSize = 17.sp, fontWeight = FontWeight.Black)
+            if (uiState.transitConfig.morningEnabled) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        showTransitQuickMenu = false
+                        viewModel.toggleTransitMode("morning")
+                        showTransitSheet = true
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (uiState.transitMode == "morning") sem.accentBlue.copy(alpha = 0.16f) else MiuixTheme.colorScheme.surfaceContainer
+                ) {
+                    Text("Ranní spoje do školy", modifier = Modifier.padding(14.dp), fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Surface(
+                modifier = Modifier.fillMaxWidth().clickable {
+                    showTransitQuickMenu = false
+                    viewModel.toggleTransitMode("after_school")
+                    showTransitSheet = true
+                },
+                shape = RoundedCornerShape(12.dp),
+                color = if (uiState.transitMode == "after_school") sem.accentBlue.copy(alpha = 0.16f) else MiuixTheme.colorScheme.surfaceContainer
+            ) {
+                Text("Spoje po škole", modifier = Modifier.padding(14.dp), fontWeight = FontWeight.SemiBold)
+            }
+            Surface(
+                modifier = Modifier.fillMaxWidth().clickable {
+                    showTransitQuickMenu = false
+                    viewModel.toggleTransitMode("now")
+                    showTransitSheet = true
+                },
+                shape = RoundedCornerShape(12.dp),
+                color = if (uiState.transitMode == "now") sem.accentBlue.copy(alpha = 0.16f) else MiuixTheme.colorScheme.surfaceContainer
+            ) {
+                Text("Odjezd teď", modifier = Modifier.padding(14.dp), fontWeight = FontWeight.SemiBold)
+            }
+            Surface(
+                modifier = Modifier.fillMaxWidth().clickable {
+                    showTransitQuickMenu = false
+                    onOpenTransit()
+                },
+                shape = RoundedCornerShape(12.dp),
+                color = MiuixTheme.colorScheme.surfaceContainer
+            ) {
+                Text("Otevřít nastavení spojů", modifier = Modifier.padding(14.dp), fontWeight = FontWeight.SemiBold, color = sem.accentBlue)
+            }
+        }
+    }
+
+    // Plnohodnotný modal spojů 1:1 podle TransitCard.svelte
+    TransitBottomSheet(
+        show = showTransitSheet,
+        uiState = uiState,
+        viewModel = viewModel,
+        onOpenFullTransit = {
+            showTransitSheet = false
+            onOpenTransit()
+        },
+        onDismiss = { showTransitSheet = false }
+    )
+}
+
+private val busClockFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("H:mm").withZone(ZoneId.systemDefault())
+
+private fun formatBusClock(iso: String): String = runCatching {
+    busClockFmt.format(Instant.parse(iso))
+}.getOrDefault("--:--")
+
+private fun busCountdown(iso: String): Pair<String, Boolean> = runCatching {
+    val target = Instant.parse(iso)
+    val diff = ChronoUnit.MINUTES.between(
+        Instant.now().truncatedTo(ChronoUnit.MINUTES),
+        target.truncatedTo(ChronoUnit.MINUTES)
+    )
+    when {
+        diff < 0 -> (if (diff > -60) "odjel před ${-diff} min" else "odjel") to true
+        diff == 0L -> "nyní" to false
+        diff < 60 -> "za $diff min" to false
+        else -> {
+            val h = diff / 60
+            val m = diff % 60
+            (if (m > 0) "za ${h}h ${m}m" else "za ${h}h") to false
+        }
+    }
+}.getOrDefault("" to false)
+
+private fun shortStopLabel(name: String): String = name.substringBefore(",").trim().ifBlank { name }
+
+@Composable
+private fun TransitBottomSheet(
+    show: Boolean,
+    uiState: AppUiState,
+    viewModel: AppViewModel,
+    onOpenFullTransit: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sem = LocalStudentColors.current
+    val context = LocalContext.current
+    val cfg = uiState.transitConfig
+    val isMorning = uiState.transitMode == "morning"
+    val from = if (isMorning) cfg.toStop else cfg.fromStop
+    val to = if (isMorning) cfg.fromStop else cfg.toStop
+    var expandedKey by remember { mutableStateOf<String?>(null) }
+
+    OverlayBottomSheet(
+        show = show,
+        backgroundColor = sem.sheetBackground,
+        onDismissRequest = onDismiss
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 580.dp)
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .background(Color(0xFF0EA5E9).copy(alpha = 0.16f), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.DirectionsBus, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(20.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isMorning) "Ranní spoje do školy" else "Další spoje",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Black,
+                            maxLines = 1
+                        )
+                        if (from != null && to != null) {
+                            Text(
+                                text = "${shortStopLabel(from.name)} → ${shortStopLabel(to.name)}",
+                                fontSize = 12.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Zavřít", modifier = Modifier.size(18.dp))
+                }
+            }
+
+            // Segmented mode pills (Do školy / Po škole / Teď)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(12.dp))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                val modes = buildList {
+                    if (cfg.morningEnabled) add("morning" to "Do školy")
+                    add("after_school" to "Po škole")
+                    add("now" to "Teď")
+                }
+                modes.forEach { (id, label) ->
+                    val sel = uiState.transitMode == id
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .background(if (sel) sem.accentBlue else Color.Transparent, RoundedCornerShape(9.dp))
+                            .clickable {
+                                expandedKey = null
+                                viewModel.toggleTransitMode(id)
+                            }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (sel) Color.White else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        )
+                    }
+                }
+            }
+
+            if (uiState.transitContextLabel.isNotBlank()) {
+                Text(
+                    text = uiState.transitContextLabel,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+            }
+
+            // Scrollable connections list
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .fillMaxWidth()
+                    .overScrollVertical()
+                    .verticalScroll(rememberScrollState(), overscrollEffect = null),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (uiState.transitConnections.isNotEmpty()) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !uiState.transitLoading) {
+                                val firstIso = uiState.transitConnections.first().let { it.firstBoardTime.ifBlank { it.startTime } }
+                                val target = runCatching { Instant.parse(firstIso).minusSeconds(3600).toString() }.getOrNull()
+                                if (target != null) {
+                                    viewModel.loadTransitConnections(timeIso = target, arriveBy = false, numItineraries = 4, prepend = true)
+                                }
+                            },
+                        shape = RoundedCornerShape(10.dp),
+                        color = MiuixTheme.colorScheme.surfaceContainer
+                    ) {
+                        Box(Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                            Text("↑ Načíst dřívější spoje", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        }
+                    }
+                }
+
+                if (uiState.transitLoading && uiState.transitConnections.isEmpty()) {
+                    TransitSkeleton(count = 3)
+                } else if (!uiState.transitError.isNullOrBlank() && uiState.transitConnections.isEmpty()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MiuixTheme.colorScheme.surfaceContainer
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(uiState.transitError, fontSize = 12.5.sp, color = sem.danger)
+                            Button(onClick = { viewModel.loadTransitConnections() }, colors = ButtonDefaults.buttonColorsPrimary()) {
+                                Text("Zkusit znovu", color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                } else if (uiState.transitConnections.isEmpty()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MiuixTheme.colorScheme.surfaceContainer
+                    ) {
+                        Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
+                            Text("V zvoleném čase nebyly nalezeny žádné spoje.", fontSize = 12.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        }
+                    }
+                } else {
+                    uiState.transitConnections.forEach { conn ->
+                        val key = "${conn.firstBoardTime.ifBlank { conn.startTime }}|${conn.endTime}|${conn.summaryLines.joinToString(",")}"
+                        val expanded = expandedKey == key
+                        TransitSheetConnectionCard(
+                            conn = conn,
+                            expanded = expanded,
+                            onClick = { expandedKey = if (expanded) null else key }
+                        )
+                    }
+
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !uiState.transitLoading) {
+                                val lastIso = uiState.transitConnections.last().let { it.firstBoardTime.ifBlank { it.startTime } }
+                                val target = runCatching { Instant.parse(lastIso).plusSeconds(120).toString() }.getOrNull()
+                                if (target != null) {
+                                    viewModel.loadTransitConnections(timeIso = target, arriveBy = false, numItineraries = 5, append = true)
+                                }
+                            },
+                        shape = RoundedCornerShape(10.dp),
+                        color = MiuixTheme.colorScheme.surfaceContainer
+                    ) {
+                        Box(Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = if (uiState.transitLoading) "Načítám…" else "↓ Načíst další spoje",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Footer actions (IDOS + Nastavení)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (uiState.transitIdosUrl.isNotBlank()) {
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uiState.transitIdosUrl)))
+                                }
+                            },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MiuixTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Otevřít na IDOS", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(onClick = onOpenFullTransit),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MiuixTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Row(
+                        modifier = Modifier.padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Nastavení", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransitSheetConnectionCard(
+    conn: TransitConnection,
+    expanded: Boolean,
+    onClick: () -> Unit
+) {
+    val sem = LocalStudentColors.current
+    val boardIso = conn.firstBoardTime.ifBlank { conn.startTime }
+    val (countdown, departed) = busCountdown(boardIso)
+    val transitLegs = conn.legs.filter { !it.isWalk }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(12.dp))
+            .border(
+                1.dp,
+                if (expanded) Color(0xFF38BDF8).copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f),
+                RoundedCornerShape(12.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "${formatBusClock(boardIso)} → ${formatBusClock(conn.endTime)}",
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Black
+                )
+                Text(
+                    text = "${conn.durationMin} min${if (conn.transfers > 0) " · ${conn.transfers} přest." else " · přímý"}",
+                    fontSize = 11.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = countdown,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (departed) MiuixTheme.colorScheme.onSurfaceVariantSummary else sem.positive
+                )
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+
+        transitLegs.forEach { leg ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = leg.line.ifBlank { leg.mode },
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Color(0xFF7DD3FC),
+                        modifier = Modifier
+                            .background(Color(0xFF0EA5E9).copy(alpha = 0.2f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                    Text(
+                        text = "${shortStopLabel(leg.from)} → ${shortStopLabel(leg.to)}",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
+                val delaySuffix = if (leg.delayMin > 0) " +${leg.delayMin}m" else ""
+                Text(
+                    text = "${formatBusClock(leg.startTime)}–${formatBusClock(leg.endTime)}$delaySuffix",
+                    fontSize = 10.5.sp,
+                    color = if (leg.delayMin > 0) sem.warning else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+            }
+        }
+
+        if (expanded) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
+            conn.legs.forEach { leg: TransitLeg ->
+                if (leg.isWalk) {
+                    val mins = runCatching {
+                        ChronoUnit.MINUTES.between(Instant.parse(leg.startTime), Instant.parse(leg.endTime)).toInt().coerceAtLeast(1)
+                    }.getOrDefault(1)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(8.dp))
+                            .padding(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.DirectionsWalk, contentDescription = null, modifier = Modifier.size(14.dp), tint = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        Text(
+                            text = "Pěšky · $mins min${leg.distanceM?.let { " · $it m" }.orEmpty()} (${shortStopLabel(leg.from)} → ${shortStopLabel(leg.to)})",
+                            fontSize = 11.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        )
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        val icon = when (leg.mode.uppercase()) {
+                            "RAIL", "TRAIN" -> Icons.Rounded.Train
+                            "TRAM" -> Icons.Rounded.Tram
+                            else -> Icons.Rounded.DirectionsBus
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(icon, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(14.dp))
+                            Text(
+                                text = "${formatBusClock(leg.startTime)} ${shortStopLabel(leg.from)}${leg.track.takeIf { it.isNotBlank() }?.let { " (St. $it)" }.orEmpty()}",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (leg.headsign.isNotBlank()) {
+                            Text("Směr ${leg.headsign}", fontSize = 10.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(start = 20.dp))
+                        }
+                        leg.intermediateStops.forEach { st ->
+                            Text(
+                                text = "• ${formatBusClock(st.time.ifBlank { st.departure.ifBlank { st.arrival } })} ${shortStopLabel(st.name)}",
+                                fontSize = 10.5.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.padding(start = 20.dp)
+                            )
+                        }
+                        Text(
+                            text = "${formatBusClock(leg.endTime)} ${shortStopLabel(leg.to)}${leg.toTrack.takeIf { it.isNotBlank() }?.let { " (St. $it)" }.orEmpty()}",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(start = 20.dp)
                         )
                     }
                 }

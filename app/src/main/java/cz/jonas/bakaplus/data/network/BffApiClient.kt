@@ -1,6 +1,8 @@
 package cz.jonas.bakaplus.data.network
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.json.Json
@@ -10,6 +12,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 class ApiException(
     val statusCode: Int,
@@ -67,6 +70,47 @@ class BffApiClient(
         val body = requestWithBody("POST", path, payloadJson, token, accountId)
         return withContext(Dispatchers.Default) {
             json.decodeFromString(deserializer, body)
+        }
+    }
+
+    suspend fun postJsonRaw(
+        path: String,
+        payloadJson: String,
+        token: String? = null,
+        accountId: String? = null
+    ): String = requestWithBody("POST", path, payloadJson, token, accountId)
+
+    suspend fun streamLines(
+        path: String,
+        token: String? = null,
+        accountId: String? = null,
+        onLine: suspend (String) -> Unit
+    ) = withContext(Dispatchers.IO) {
+        val streamClient = httpClient.newBuilder()
+            .readTimeout(90, TimeUnit.SECONDS)
+            .build()
+        val builder = Request.Builder()
+            .url(buildUrl(path))
+            .get()
+        applyAuth(builder, token, accountId)
+        builder.header("Accept", "application/x-ndjson, text/plain, */*")
+        streamClient.newCall(builder.build()).execute().use { response ->
+            if (!response.isSuccessful) {
+                val rawBody = response.body.string()
+                val parsed = runCatching { JSONObject(rawBody) }.getOrNull()
+                val errCode = parsed?.optString("code")?.takeIf { it.isNotBlank() }
+                val errMsg = parsed?.optString("error")?.takeIf { it.isNotBlank() }
+                    ?: parsed?.optString("message")?.takeIf { it.isNotBlank() }
+                    ?: "Chyba serveru (${response.code})"
+                throw ApiException(response.code, errCode, errMsg)
+            }
+            response.body.charStream().buffered().use { reader ->
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val line = reader.readLine() ?: break
+                    if (line.isNotBlank()) onLine(line)
+                }
+            }
         }
     }
 

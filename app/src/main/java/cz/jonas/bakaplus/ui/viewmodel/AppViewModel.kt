@@ -29,6 +29,7 @@ import cz.jonas.bakaplus.data.model.SchoolInfo
 import cz.jonas.bakaplus.data.model.SessionPayload
 import cz.jonas.bakaplus.data.model.StravaCanteen
 import cz.jonas.bakaplus.data.model.StravaMealItem
+import cz.jonas.bakaplus.data.model.StravaMealStatus
 import cz.jonas.bakaplus.data.model.StravaParsedData
 import cz.jonas.bakaplus.data.model.StravaSummary
 import cz.jonas.bakaplus.data.model.TimetableDay
@@ -71,12 +72,16 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.json.JSONObject
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
@@ -113,6 +118,8 @@ data class UiMarkEntry(
     val raw: MarkItem,
     val displayGrade: String,
     val numericValue: Double?,
+    val effectiveWeight: Double = raw.weight,
+    val hasCustomWeight: Boolean = false,
     val isExcluded: Boolean = false,
     val isSimulated: Boolean = false
 )
@@ -183,6 +190,7 @@ data class AppUiState(
 
     val subjects: List<UiMarkSubject> = emptyList(),
     val overallAverage: String = "—",
+    val customWeights: Map<String, Double> = emptyMap(),
     val activeHomeworks: List<UiHomework> = emptyList(),
     val historyHomeworks: List<UiHomework> = emptyList(),
     val pendingHomeworkCount: Int = 0,
@@ -213,7 +221,9 @@ data class AppUiState(
     val excuseSubmitting: Boolean = false,
 
     val transitConfig: TransitConfig = TransitConfig(),
-    val transitMode: String = "afternoon",
+    val transitMode: String = "after_school",
+    val transitModeManual: Boolean = false,
+    val transitContextLabel: String = "",
     val transitConnections: List<TransitConnection> = emptyList(),
     val transitIdosUrl: String = "",
     val transitLoading: Boolean = false,
@@ -265,10 +275,12 @@ class AppViewModel(
     private val dataMutex = Mutex()
     private var refreshJob: Job? = null
     private var timetableJob: Job? = null
+    private var historyJob: Job? = null
 
     private var rawDashboard: DashboardDataResponse? = null
     private val excludedMarkKeys = mutableMapOf<String, Set<Int>>()
     private val simulatedMarks = mutableMapOf<String, List<Pair<Double, Double>>>()
+    private var customWeightsMap = mutableMapOf<String, Double>()
 
     private val _uiState = MutableStateFlow(readInitialSettingsState())
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
@@ -311,19 +323,94 @@ class AppViewModel(
         else jsonCodec.decodeFromString(TransitConfig.serializer(), raw)
     }.getOrDefault(TransitConfig())
 
+    private fun loadCustomWeights(accountId: String): Map<String, Double> = runCatching {
+        val raw = settings.getCustomWeightsJson(accountId)
+        if (raw.isBlank()) return@runCatching emptyMap()
+        val obj = JSONObject(raw)
+        buildMap {
+            obj.keys().forEach { k ->
+                val v = obj.optDouble(k, Double.NaN)
+                if (!v.isNaN() && v > 0.0) put(k, v)
+            }
+        }
+    }.getOrDefault(emptyMap())
+
+    private fun saveCustomWeights(accountId: String, map: Map<String, Double>) {
+        val obj = JSONObject()
+        map.forEach { (k, v) -> if (v > 0.0) obj.put(k, v) }
+        settings.setCustomWeightsJson(accountId, obj.toString())
+    }
+
+    fun customWeightKey(subjectName: String, mark: MarkItem): String =
+        "${subjectName}_${mark.desc}_${mark.date.orEmpty()}"
+
+    private fun flushAccountData(nextDisplayName: String = "", keepMenuOpen: Boolean = false) {
+        refreshJob?.cancel()
+        timetableJob?.cancel()
+        historyJob?.cancel()
+        rawDashboard = null
+        excludedMarkKeys.clear()
+        simulatedMarks.clear()
+        customWeightsMap.clear()
+        _uiState.update {
+            it.copy(
+                showAccountSwitcher = false,
+                isLoading = true,
+                isRefreshing = false,
+                isTimetableLoading = true,
+                activeMenuSection = if (keepMenuOpen) it.activeMenuSection else MenuSection.MAIN,
+                studentDisplayName = nextDisplayName,
+                weekOffset = 0,
+                isPermanentTimetable = false,
+                timetableDays = emptyList(),
+                subjects = emptyList(),
+                overallAverage = "—",
+                customWeights = emptyMap(),
+                activeHomeworks = emptyList(),
+                historyHomeworks = emptyList(),
+                pendingHomeworkCount = 0,
+                receivedMessages = emptyList(),
+                sentMessages = emptyList(),
+                noticeboardMessages = emptyList(),
+                unreadMessagesCount = 0,
+                isNoticeboardLoading = false,
+                noticeboardError = null,
+                komensMessageTypes = emptyList(),
+                canExcuse = false,
+                certificates = emptyList(),
+                absence = null,
+                isAbsenceDetailsLoading = false,
+                measures = emptyList(),
+                stravaData = null,
+                stravaChanges = emptyMap(),
+                stravaStagingVeta = null,
+                historySubjects = emptyList(),
+                historyLoading = false,
+                transitConnections = emptyList(),
+                transitError = null,
+                transitContextLabel = "",
+                transitModeManual = false
+            )
+        }
+    }
+
     private fun readInitialSettingsState(): AppUiState {
         val token = settings.sessionToken
         val lock = settings.biometricLock && token.isNotBlank()
         val savedAccounts = loadSavedCentralAccounts()
         val userId = settings.activeUserId
+        val initialAccId = settings.activeAccountId
+        val initialWeights = loadCustomWeights(initialAccId)
+        customWeightsMap = initialWeights.toMutableMap()
         return AppUiState(
             isAuthenticated = token.isNotBlank(),
             isUnlocked = !lock,
             isGuest = settings.isGuestSession,
-            activeAccountId = settings.activeAccountId,
+            activeAccountId = initialAccId,
             savedCentralAccounts = savedAccounts,
             primaryCentralUserId = settings.primaryCentralUserId,
             autoLoginEnabled = settings.autoLoginEnabled,
+            customWeights = initialWeights,
             transitConfig = loadTransitConfig(userId),
             themeMode = settings.themeMode,
             defaultTab = settings.defaultTab,
@@ -689,31 +776,14 @@ class AppViewModel(
             return
         }
         viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    showAccountSwitcher = false,
-                    isLoading = true,
-                    activeMenuSection = MenuSection.MAIN,
-                    weekOffset = 0,
-                    isPermanentTimetable = false,
-                    stravaData = null,
-                    stravaChanges = emptyMap(),
-                    historySubjects = emptyList(),
-                    noticeboardMessages = emptyList(),
-                    transitConnections = emptyList(),
-                    transitError = null
-                )
-            }
+            flushAccountData(nextDisplayName = target.displayName.ifBlank { target.username })
             settings.saveSession(target.token, target.userId, "", false)
-            rawDashboard = null
-            excludedMarkKeys.clear()
-            simulatedMarks.clear()
-            _uiState.update { it.copy(transitConfig = loadTransitConfig(target.userId)) }
-            publishComputedData(null, emptyList())
+            _uiState.update { it.copy(transitConfig = loadTransitConfig(target.userId), activeAccountId = "") }
             repo.getSessionMe(target.token)
                 .onSuccess { session ->
                     val accId = resolveAccountId(session, "")
                     settings.activeAccountId = accId
+                    customWeightsMap = loadCustomWeights(accId).toMutableMap()
                     repo.cacheSession(session)
                     applySessionPayload(session, accId, persistToken = true)
                     upsertSavedCentralAccount(target.token, session)
@@ -722,12 +792,12 @@ class AppViewModel(
                         refreshAll(silent = false)
                         registerPushIfPossible(target.token, accId)
                     } else {
-                        _uiState.update { it.copy(isLoading = false) }
+                        _uiState.update { it.copy(isLoading = false, isTimetableLoading = false) }
                     }
                     notifyToast("Přepnuto na ${target.displayName.ifBlank { target.username }}")
                 }
                 .onFailure { err ->
-                    _uiState.update { it.copy(isLoading = false) }
+                    _uiState.update { it.copy(isLoading = false, isTimetableLoading = false) }
                     notifyToast(err.message ?: "Přepnutí účtu selhalo", true)
                 }
         }
@@ -864,11 +934,13 @@ class AppViewModel(
             return
         }
         viewModelScope.launch {
+            flushAccountData(nextDisplayName = target.displayName.ifBlank { target.username })
             _uiState.update { it.copy(authLoading = true, authError = null) }
             repo.getSessionMe(target.token)
                 .onSuccess { session ->
                     val accId = resolveAccountId(session, "")
                     settings.saveSession(target.token, target.userId, accId, false)
+                    customWeightsMap = loadCustomWeights(accId).toMutableMap()
                     repo.cacheSession(session)
                     applySessionPayload(session, accId, persistToken = true)
                     upsertSavedCentralAccount(target.token, session)
@@ -881,6 +953,7 @@ class AppViewModel(
                             isUnlocked = true,
                             isGuest = false,
                             isAddingAccount = false,
+                            customWeights = customWeightsMap.toMap(),
                             transitConfig = loadTransitConfig(target.userId)
                         )
                     }
@@ -946,22 +1019,20 @@ class AppViewModel(
 
     fun switchAccount(accountId: String) {
         if (accountId == _uiState.value.activeAccountId) return
+        val nextAcc = _uiState.value.linkedAccounts.firstOrNull { it.id == accountId }
+        val nextName = nextAcc?.name?.ifBlank { nextAcc.username }.orEmpty()
         viewModelScope.launch {
+            flushAccountData(nextDisplayName = nextName)
             settings.activeAccountId = accountId
-            excludedMarkKeys.clear()
-            simulatedMarks.clear()
+            val weights = loadCustomWeights(accountId)
+            customWeightsMap = weights.toMutableMap()
             _uiState.update {
                 it.copy(
                     activeAccountId = accountId,
-                    weekOffset = 0,
-                    isPermanentTimetable = false,
-                    stravaData = null,
-                    stravaChanges = emptyMap(),
-                    historySubjects = emptyList(),
+                    customWeights = weights,
                     notifConfig = NotificationPrefs.getForActiveAccount(settings.prefs)
                 )
             }
-            publishComputedData(null, emptyList())
             refreshAll(silent = false)
         }
     }
@@ -989,11 +1060,12 @@ class AppViewModel(
             repo.removeSchoolAccount(token, accountId)
                 .onSuccess { session ->
                     val nextActive = resolveAccountId(session, "")
+                    flushAccountData()
                     repo.cacheSession(session)
                     applySessionPayload(session, nextActive, persistToken = true)
                     notifyToast("Školní účet odebrán")
                     if (nextActive.isNotBlank()) refreshAll(silent = false)
-                    else publishComputedData(null, emptyList())
+                    else _uiState.update { it.copy(isLoading = false, isTimetableLoading = false) }
                 }
                 .onFailure { err ->
                     notifyToast(err.message ?: "Odebrání účtu selhalo", true)
@@ -1001,7 +1073,7 @@ class AppViewModel(
         }
     }
 
-    fun refreshAll(silent: Boolean = false) {
+    fun refreshAll(silent: Boolean = false, showFeedback: Boolean = false) {
         val token = settings.sessionToken
         val accountId = _uiState.value.activeAccountId
         if (token.isBlank() || accountId.isBlank()) return
@@ -1016,6 +1088,8 @@ class AppViewModel(
             }
             val dateIso = if (_uiState.value.isPermanentTimetable) null else currentWeekDateIso(_uiState.value.weekOffset)
             val type = if (_uiState.value.isPermanentTimetable) "permanent" else "actual"
+            val reqWeekOffset = _uiState.value.weekOffset
+            val reqPermanent = _uiState.value.isPermanentTimetable
 
             coroutineScope {
                 val dashDef = async { repo.fetchDashboard(token, accountId) }
@@ -1023,17 +1097,21 @@ class AppViewModel(
                 val dashRes = dashDef.await()
                 val ttRes = ttDef.await()
 
+                if (_uiState.value.activeAccountId != accountId) return@coroutineScope
+
                 var dash = dashRes.getOrNull() ?: rawDashboard
                 var tt = ttRes.getOrNull() ?: _uiState.value.timetableDays
+                var hadError = false
 
                 dashRes.onFailure { err ->
+                    hadError = true
                     if (err is ApiException && err.isSessionExpired) {
                         handleExpiredSession()
                     } else if (err is ApiException && err.isProviderAuthExpired) {
                         notifyToast("Relace školního účtu vypršela — obnov přihlášení v Účtech", true)
                     } else {
                         val offlineDash = if (dash == null) repo.getCachedDashboard(accountId) else null
-                        val offlineTt = if (tt.isEmpty()) repo.getCachedTimetable(accountId, if (permanentOrActualKey(_uiState.value.isPermanentTimetable, _uiState.value.weekOffset)) "permanent" else currentWeekDateIso(_uiState.value.weekOffset)) else null
+                        val offlineTt = if (tt.isEmpty()) repo.getCachedTimetable(accountId, if (permanentOrActualKey(reqPermanent, reqWeekOffset)) "permanent" else currentWeekDateIso(reqWeekOffset)) else null
                         if (offlineDash != null) {
                             dash = offlineDash
                             if (offlineTt != null) tt = offlineTt
@@ -1044,15 +1122,24 @@ class AppViewModel(
                     }
                 }
                 ttRes.onSuccess { days ->
-                    if (_uiState.value.weekOffset == 0 && !_uiState.value.isPermanentTimetable) {
+                    if (reqWeekOffset == 0 && !reqPermanent) {
                         withContext(Dispatchers.IO) {
                             repo.syncTimetableWidget(days)
                         }
                     }
                 }
                 publishComputedData(dash, tt)
+                if (showFeedback && !hadError && dashRes.isSuccess) {
+                    notifyToast("Data aktualizována")
+                }
             }
-            _uiState.update { it.copy(isLoading = false, isRefreshing = false) }
+            if (_uiState.value.activeAccountId == accountId) {
+                _uiState.update { it.copy(isLoading = false, isRefreshing = false, isTimetableLoading = false) }
+                val cfg = _uiState.value.transitConfig
+                if (cfg.enabled && cfg.fromStop != null && cfg.toStop != null && _uiState.value.transitConnections.isEmpty()) {
+                    loadTransitConnections()
+                }
+            }
         }
     }
 
@@ -1079,12 +1166,14 @@ class AppViewModel(
 
             repo.fetchTimetable(token, accountId, type, dateIso)
                 .onSuccess { days ->
+                    if (_uiState.value.activeAccountId != accountId) return@onSuccess
                     _uiState.update { it.copy(timetableDays = days, isTimetableLoading = false) }
                     if (weekOffset == 0 && !permanent) {
                         withContext(Dispatchers.IO) { repo.syncTimetableWidget(days) }
                     }
                 }
                 .onFailure { err ->
+                    if (_uiState.value.activeAccountId != accountId) return@onFailure
                     val cached = repo.getCachedTimetable(accountId, cacheKey)
                     if (cached != null) {
                         _uiState.update { it.copy(timetableDays = cached, isTimetableLoading = false) }
@@ -1160,6 +1249,28 @@ class AppViewModel(
         }
     }
 
+    fun setCustomMarkWeight(subjectName: String, mark: MarkItem, weight: Double?) {
+        val accountId = _uiState.value.activeAccountId
+        val key = customWeightKey(subjectName, mark)
+        if (weight == null || weight <= 0.0) {
+            customWeightsMap.remove(key)
+            notifyToast("Vlastní váha odstraněna")
+        } else {
+            val clamped = weight.coerceIn(0.1, 100.0)
+            customWeightsMap[key] = clamped
+            val formatted = if (clamped % 1.0 == 0.0) clamped.toInt().toString()
+            else String.format(Locale.US, "%.1f", clamped)
+            notifyToast("Vlastní váha nastavena: $formatted")
+        }
+        val snapshot = customWeightsMap.toMap()
+        if (accountId.isNotBlank()) saveCustomWeights(accountId, snapshot)
+        _uiState.update { it.copy(customWeights = snapshot) }
+        scheduleCloudSettingsSync()
+        viewModelScope.launch {
+            publishComputedData(rawDashboard, _uiState.value.timetableDays)
+        }
+    }
+
     fun markMessageRead(msg: UiKomensMessage) {
         if (!msg.raw.unread) return
         val token = settings.sessionToken
@@ -1208,10 +1319,12 @@ class AppViewModel(
             _uiState.update { it.copy(isNoticeboardLoading = true, noticeboardError = null) }
             repo.fetchNoticeboard(token, accountId)
                 .onSuccess { list ->
+                    if (_uiState.value.activeAccountId != accountId) return@onSuccess
                     val uiList = withContext(Dispatchers.Default) { list.map(::toUiKomens) }
                     _uiState.update { it.copy(noticeboardMessages = uiList, isNoticeboardLoading = false, noticeboardError = null) }
                 }
                 .onFailure { err ->
+                    if (_uiState.value.activeAccountId != accountId) return@onFailure
                     _uiState.update {
                         it.copy(
                             isNoticeboardLoading = false,
@@ -1266,7 +1379,7 @@ class AppViewModel(
         }
     }
 
-    fun loadAbsenceDetails() {
+    fun loadAbsenceDetails(showFeedback: Boolean = false) {
         val token = settings.sessionToken
         val accountId = _uiState.value.activeAccountId
         if (token.isBlank() || accountId.isBlank()) return
@@ -1275,6 +1388,7 @@ class AppViewModel(
             _uiState.update { it.copy(isAbsenceDetailsLoading = true) }
             repo.fetchAbsenceDetails(token, accountId)
                 .onSuccess { details ->
+                    if (_uiState.value.activeAccountId != accountId) return@onSuccess
                     _uiState.update { state ->
                         val baseAbs = state.absence ?: AbsenceData()
                         state.copy(
@@ -1287,9 +1401,12 @@ class AppViewModel(
                             )
                         )
                     }
+                    if (showFeedback) notifyToast("Absence aktualizována")
                 }
                 .onFailure {
+                    if (_uiState.value.activeAccountId != accountId) return@onFailure
                     _uiState.update { it.copy(isAbsenceDetailsLoading = false) }
+                    if (showFeedback) notifyToast("Nepodařilo se aktualizovat absenci", true)
                 }
         }
     }
@@ -1307,10 +1424,100 @@ class AppViewModel(
     }
 
     fun toggleTransitMode(mode: String) {
-        val norm = if (mode == "morning") "morning" else "afternoon"
-        if (_uiState.value.transitMode == norm) return
-        _uiState.update { it.copy(transitMode = norm, transitConnections = emptyList()) }
+        val norm = when (mode) {
+            "morning" -> "morning"
+            "now" -> "now"
+            else -> "after_school"
+        }
+        _uiState.update { it.copy(transitMode = norm, transitModeManual = true, transitConnections = emptyList()) }
         loadTransitConnections()
+    }
+
+    private fun parseHourClock(raw: String): LocalTime? = runCatching {
+        val clean = raw.trim().take(5)
+        val parts = clean.split(":")
+        if (parts.size >= 2) LocalTime.of(parts[0].toInt(), parts[1].toInt()) else null
+    }.getOrNull()
+
+    data class TransitTarget(val iso: String, val arriveBy: Boolean, val label: String)
+
+    fun computeTransitDepartureTarget(mode: String): TransitTarget {
+        val cfg = _uiState.value.transitConfig
+        val zone = ZoneId.systemDefault()
+        val now = Instant.now().atZone(zone)
+        val today = now.toLocalDate()
+
+        if (mode == "now") {
+            return TransitTarget(Instant.now().toString(), false, "Odjezd nyní")
+        }
+
+        val days = _uiState.value.timetableDays
+        val candidateDay = days
+            .filter { !it.isHoliday && !it.date.isNullOrBlank() }
+            .mapNotNull { d ->
+                val ld = runCatching { LocalDate.parse(d.date!!.take(10)) }.getOrNull() ?: return@mapNotNull null
+                if (ld.isBefore(today)) return@mapNotNull null
+                val validHours = d.hours.filter { h ->
+                    !h.isEmpty && !h.change?.type.equals("Canceled", true) && !h.change?.type.equals("Removed", true)
+                }
+                if (validHours.isEmpty()) null else Triple(ld, d, validHours)
+            }
+            .sortedBy { it.first }
+            .firstOrNull { (ld, _, hours) ->
+                if (ld.isAfter(today)) true
+                else {
+                    val boundary = if (mode == "morning") {
+                        hours.mapNotNull { parseHourClock(it.beginTime) }.minOrNull()
+                    } else {
+                        hours.mapNotNull { parseHourClock(it.endTime) }.maxOrNull()
+                    }
+                    if (boundary == null) true
+                    else {
+                        val dt = ld.atTime(boundary).atZone(zone)
+                        if (mode == "morning") dt.isAfter(now)
+                        else dt.plusMinutes(cfg.lunchMinutes.toLong()).isAfter(now)
+                    }
+                }
+            }
+
+        if (mode == "morning") {
+            val ld = candidateDay?.first ?: if (now.hour >= 12) today.plusDays(1) else today
+            val firstBegin = candidateDay?.third?.mapNotNull { parseHourClock(it.beginTime) }?.minOrNull()
+                ?: parseHourClock(cfg.morningFallbackTime) ?: LocalTime.of(8, 0)
+            val arriveDt = ld.atTime(firstBegin).minusMinutes(cfg.morningBufferMinutes.toLong()).atZone(zone)
+            val finalDt = if (arriveDt.toInstant().isBefore(Instant.now())) Instant.now() else arriveDt.toInstant()
+            val dayPrefix = if (ld == today) "Dnes" else if (ld == today.plusDays(1)) "Zítra" else "${ld.dayOfMonth}. ${ld.monthValue}."
+            val arrTime = arriveDt.toLocalTime()
+            val label = "Příjezd do ${arrTime.hour}:${arrTime.minute.toString().padStart(2, '0')} ($dayPrefix)"
+            return TransitTarget(finalDt.toString(), true, label)
+        }
+
+        // after_school
+        if (candidateDay != null) {
+            val (ld, _, hours) = candidateDay
+            val lastEnd = hours.mapNotNull { parseHourClock(it.endTime) }.maxOrNull()
+            if (lastEnd != null) {
+                val depDt = ld.atTime(lastEnd).plusMinutes(cfg.lunchMinutes.toLong()).atZone(zone)
+                val finalDt = if (depDt.toInstant().isBefore(Instant.now())) Instant.now() else depDt.toInstant()
+                val dayPrefix = if (ld == today) "Po škole" else if (ld == today.plusDays(1)) "Zítra po škole" else "${ld.dayOfMonth}. ${ld.monthValue}."
+                val t = depDt.toLocalTime()
+                val label = "$dayPrefix · od ${t.hour}:${t.minute.toString().padStart(2, '0')}"
+                return TransitTarget(finalDt.toString(), false, label)
+            }
+        }
+        return TransitTarget(Instant.now().toString(), false, "Nejbližší spoje")
+    }
+
+    fun getUpcomingTransitConnections(): List<TransitConnection> {
+        val list = _uiState.value.transitConnections
+        if (list.isEmpty()) return emptyList()
+        val cutoff = Instant.now().minusSeconds(60)
+        val upcoming = list.filter { c ->
+            val iso = c.firstBoardTime.ifBlank { c.startTime }
+            val ts = runCatching { Instant.parse(iso) }.getOrNull()
+            ts == null || !ts.isBefore(cutoff)
+        }
+        return upcoming.ifEmpty { list }
     }
 
     suspend fun searchTransitStops(query: String): List<TransitStop> {
@@ -1320,23 +1527,34 @@ class AppViewModel(
 
     fun loadTransitConnections(
         timeIso: String? = null,
-        arriveBy: Boolean = false,
+        arriveBy: Boolean? = null,
         numItineraries: Int? = null,
         append: Boolean = false,
-        prepend: Boolean = false
+        prepend: Boolean = false,
+        showFeedback: Boolean = false
     ) {
         val cfg = _uiState.value.transitConfig
-        val isMorning = _uiState.value.transitMode == "morning"
+        var activeMode = _uiState.value.transitMode
+        if (!_uiState.value.transitModeManual && cfg.morningEnabled && timeIso == null) {
+            val nowHour = LocalTime.now().hour
+            activeMode = if (nowHour < 10) "morning" else "after_school"
+            if (activeMode != _uiState.value.transitMode) {
+                _uiState.update { it.copy(transitMode = activeMode) }
+            }
+        }
+        val isMorning = activeMode == "morning"
         val from = if (isMorning) cfg.toStop else cfg.fromStop
         val to = if (isMorning) cfg.fromStop else cfg.toStop
         if (from == null || to == null || from.id.isBlank() || to.id.isBlank()) {
-            _uiState.update { it.copy(transitConnections = emptyList(), transitError = null, transitLoading = false) }
+            _uiState.update { it.copy(transitConnections = emptyList(), transitError = null, transitLoading = false, transitContextLabel = "") }
             return
         }
-        val effectiveTime = timeIso ?: java.time.Instant.now().toString()
+        val target = computeTransitDepartureTarget(activeMode)
+        val effectiveTime = timeIso ?: target.iso
+        val effectiveArriveBy = arriveBy ?: if (timeIso == null) target.arriveBy else false
         val limit = (numItineraries ?: cfg.maxResults).coerceIn(2, 12)
         viewModelScope.launch {
-            _uiState.update { it.copy(transitLoading = true, transitError = null) }
+            _uiState.update { it.copy(transitLoading = true, transitError = null, transitContextLabel = if (timeIso == null) target.label else it.transitContextLabel) }
             repo.fetchTransitConnections(
                 token = settings.sessionToken.takeIf { it.isNotBlank() },
                 fromId = from.id,
@@ -1344,7 +1562,7 @@ class AppViewModel(
                 fromName = from.name,
                 toName = to.name,
                 timeIso = effectiveTime,
-                arriveBy = arriveBy,
+                arriveBy = effectiveArriveBy,
                 numItineraries = limit,
                 maxTransfers = cfg.maxTransfers,
                 transportModes = cfg.transportModes
@@ -1369,6 +1587,7 @@ class AppViewModel(
                         transitError = null
                     )
                 }
+                if (showFeedback) notifyToast("Spoje aktualizovány")
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
@@ -1376,6 +1595,7 @@ class AppViewModel(
                         transitError = err.message ?: "Nepodařilo se načíst spoje."
                     )
                 }
+                if (showFeedback) notifyToast(err.message ?: "Nepodařilo se načíst spoje", true)
             }
         }
     }
@@ -1406,7 +1626,7 @@ class AppViewModel(
         }
     }
 
-    fun loadStravaMenu(preferEdupage: Boolean = false) {
+    fun loadStravaMenu(preferEdupage: Boolean = false, showFeedback: Boolean = false) {
         val token = settings.sessionToken
         val accountId = _uiState.value.activeAccountId
         if (token.isBlank() || accountId.isBlank()) return
@@ -1416,9 +1636,11 @@ class AppViewModel(
                 .firstOrNull { it.id == accountId }?.provider ?: "bakalari"
             val summary = repo.getStravaStatus(token).getOrNull() ?: _uiState.value.stravaSummary
             val useEdupage = preferEdupage || (!summary.isLinked && activeProvider == "edupage")
+            if (_uiState.value.activeAccountId != accountId) return@launch
             _uiState.update { it.copy(stravaSummary = summary) }
             repo.fetchStravaMenu(token, accountId, preferEdupage = useEdupage)
                 .onSuccess { data ->
+                    if (_uiState.value.activeAccountId != accountId) return@onSuccess
                     _uiState.update {
                         it.copy(
                             stravaData = data,
@@ -1426,10 +1648,12 @@ class AppViewModel(
                             stravaChanges = emptyMap()
                         )
                     }
+                    if (showFeedback) notifyToast("Jídelníček aktualizován")
                 }
                 .onFailure { err ->
+                    if (_uiState.value.activeAccountId != accountId) return@onFailure
                     _uiState.update { it.copy(stravaLoading = false) }
-                    if (!useEdupage && summary.isLinked) {
+                    if ((!useEdupage && summary.isLinked) || showFeedback) {
                         notifyToast(err.message ?: "Strava.cz není dostupná", true)
                     }
                 }
@@ -1482,26 +1706,85 @@ class AppViewModel(
         }
     }
 
-    fun toggleStravaMeal(meal: StravaMealItem) {
+    fun getStravaMealStatus(meal: StravaMealItem, effectivePocet: Int): StravaMealStatus {
+        val n = meal.name.lowercase()
+        if (n.contains("prázdniny") || n.contains("svátek") || n.contains("ředitelské volno")) {
+            return StravaMealStatus.HOLIDAY
+        }
+        if (!meal.isEdupage && meal.price <= 0.0) {
+            return StravaMealStatus.FREE
+        }
+        if (meal.edupageStav == "V") return StravaMealStatus.LOCKED
+        if (effectivePocet > 0 && meal.nelzeZm == "I") return StravaMealStatus.LOCKED
+        if (effectivePocet <= 0 && meal.nelzeObj == "I") return StravaMealStatus.LOCKED
+        return StravaMealStatus.ORDERABLE
+    }
+
+    fun toggleStravaMeal(meal: StravaMealItem, dayMeals: List<StravaMealItem>) {
         val token = settings.sessionToken
-        if (token.isBlank() || meal.isEdupage || !meal.canChange) return
-        val nextCount = if (meal.orderedCount > 0) 0 else 1
+        val accountId = _uiState.value.activeAccountId
+        if (token.isBlank() || _uiState.value.stravaStagingVeta != null || _uiState.value.stravaLoading) return
+
+        val effectivePocet = _uiState.value.stravaChanges[meal.veta] ?: meal.orderedCount
+        if (getStravaMealStatus(meal, effectivePocet) != StravaMealStatus.ORDERABLE) return
+        val targetPocet = if (effectivePocet > 0) 0 else 1
+
         viewModelScope.launch {
             _uiState.update { it.copy(stravaStagingVeta = meal.veta) }
-            repo.stageStravaMeal(token, meal.veta, nextCount)
-                .onSuccess {
+            if (meal.isEdupage && !meal.edupageMetaJson.isNullOrBlank()) {
+                repo.orderEdupageMeal(token, accountId, meal.edupageMetaJson, targetPocet)
+                    .onSuccess {
+                        _uiState.update { it.copy(stravaStagingVeta = null) }
+                        notifyToast(if (targetPocet == 0) "Oběd odhlášen" else "Objednávka uložena")
+                        loadStravaMenu(preferEdupage = true)
+                    }
+                    .onFailure { err ->
+                        _uiState.update { it.copy(stravaStagingVeta = null) }
+                        notifyToast(err.message ?: "Objednávku pro tento den nelze změnit", true)
+                    }
+                return@launch
+            }
+
+            repo.stageStravaMeal(token, meal.veta, targetPocet)
+                .onSuccess { updates ->
                     _uiState.update { state ->
-                        val updatedDays = state.stravaData?.days?.map { day ->
-                            if (day.datum != meal.datum) day else {
-                                day.copy(meals = day.meals.map { item ->
-                                    if (item.veta == meal.veta) item.copy(orderedCount = nextCount) else item
+                        val newChanges = state.stravaChanges.toMutableMap()
+                        var updatedData = state.stravaData
+                        if (updates.isNotEmpty()) {
+                            val updMap = updates.associateBy { it.veta }
+                            updatedData = updatedData?.let { sd ->
+                                sd.copy(days = sd.days.map { day ->
+                                    if (day.datum != meal.datum) day else {
+                                        day.copy(meals = day.meals.map { dm ->
+                                            val upd = updMap[dm.veta] ?: return@map dm
+                                            if (upd.pocet != null) {
+                                                if (upd.pocet == dm.orderedCount) newChanges.remove(dm.veta)
+                                                else newChanges[dm.veta] = upd.pocet
+                                            }
+                                            dm.copy(
+                                                nelzeObj = upd.nelzeObj ?: dm.nelzeObj,
+                                                nelzeZm = upd.nelzeZm ?: dm.nelzeZm
+                                            )
+                                        })
+                                    }
                                 })
                             }
+                        } else {
+                            if (targetPocet == 1) {
+                                for (other in dayMeals) {
+                                    if (other.veta != meal.veta) {
+                                        val otherEff = newChanges[other.veta] ?: other.orderedCount
+                                        if (otherEff > 0) newChanges[other.veta] = 0
+                                    }
+                                }
+                            }
+                            if (targetPocet == meal.orderedCount) newChanges.remove(meal.veta)
+                            else newChanges[meal.veta] = targetPocet
                         }
                         state.copy(
                             stravaStagingVeta = null,
-                            stravaData = state.stravaData?.copy(days = updatedDays.orEmpty()),
-                            stravaChanges = state.stravaChanges + (meal.veta to nextCount)
+                            stravaData = updatedData,
+                            stravaChanges = newChanges
                         )
                     }
                 }
@@ -1531,20 +1814,33 @@ class AppViewModel(
         }
     }
 
-    fun loadHistory() {
+    fun loadHistory(showFeedback: Boolean = false) {
         val token = settings.sessionToken
         val accountId = _uiState.value.activeAccountId
         if (token.isBlank() || accountId.isBlank()) return
-        viewModelScope.launch {
-            _uiState.update { it.copy(historyLoading = true) }
-            repo.fetchHistory(token, accountId)
-                .onSuccess { list ->
-                    _uiState.update { it.copy(historySubjects = list, historyLoading = false) }
+        historyJob?.cancel()
+        historyJob = viewModelScope.launch {
+            _uiState.update { it.copy(historySubjects = emptyList(), historyLoading = true) }
+            val loaded = mutableListOf<HistorySubjectGroup>()
+            try {
+                repo.streamHistory(token, accountId).collect { group ->
+                    if (_uiState.value.activeAccountId != accountId) return@collect
+                    val existingIdx = loaded.indexOfFirst { it.subject == group.subject }
+                    if (existingIdx >= 0) loaded[existingIdx] = group else loaded.add(group)
+                    _uiState.update { it.copy(historySubjects = loaded.toList()) }
                 }
-                .onFailure { err ->
+                if (_uiState.value.activeAccountId == accountId) {
+                    _uiState.update { it.copy(historyLoading = false) }
+                    if (showFeedback) notifyToast("Historie učiva aktualizována")
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (err: Throwable) {
+                if (_uiState.value.activeAccountId == accountId) {
                     _uiState.update { it.copy(historyLoading = false) }
                     notifyToast(err.message ?: "Nepodařilo se načíst historii učiva", true)
                 }
+            }
         }
     }
 
@@ -1584,12 +1880,31 @@ class AppViewModel(
         settingsSyncJob?.cancel()
         settingsSyncJob = viewModelScope.launch {
             kotlinx.coroutines.delay(250)
-            repo.saveCentralSettings(token, buildSyncSettingsJsonString())
+            val payload = buildSyncSettingsJsonString()
+            repo.saveCentralSettings(token, payload)
+            val accId = _uiState.value.activeAccountId
+            if (accId.isNotBlank() && (activeAcc == null || activeAcc.syncSettingsEnabled)) {
+                repo.setAccountSyncSettings(token, accId, syncEnabled = true, settingsJson = payload)
+            }
         }
     }
 
     private fun buildSyncSettingsJsonString(): String {
         val w = settings.widgetsPrefs
+        val activeAccId = _uiState.value.activeAccountId
+        val activeWeightsObj = JSONObject().apply {
+            customWeightsMap.forEach { (k, v) -> if (v > 0.0) put(k, v) }
+        }
+        val byAccountObj = JSONObject()
+        _uiState.value.linkedAccounts.forEach { acc ->
+            val map = if (acc.id == activeAccId) customWeightsMap else loadCustomWeights(acc.id)
+            if (map.isNotEmpty()) {
+                byAccountObj.put(
+                    acc.id,
+                    JSONObject().apply { map.forEach { (k, v) -> if (v > 0.0) put(k, v) } }
+                )
+            }
+        }
         return JSONObject().apply {
             put("lightMode", settings.themeMode == AppThemeMode.LIGHT)
             put("amoledMode", settings.themeMode == AppThemeMode.DARK)
@@ -1603,6 +1918,8 @@ class AppViewModel(
             put("blurName", settings.blurName)
             put("hideTips", settings.hideTips)
             put("showRecordedHighlight", settings.showRecordedHighlight)
+            put("customWeights", activeWeightsObj)
+            if (byAccountObj.length() > 0) put("customWeightsByAccount", byAccountObj)
             put(
                 "dashboardWidgets",
                 JSONObject().apply {
@@ -1616,7 +1933,7 @@ class AppViewModel(
         }.toString()
     }
 
-    private fun applyCloudSettingsObject(obj: JsonObject?) {
+    private fun applyCloudSettingsObject(obj: JsonObject?, targetAccountId: String = _uiState.value.activeAccountId) {
         if (obj == null) return
         val nativeThemeVal = obj["nativeThemeMode"]?.jsonPrimitive?.intOrNull
         if (nativeThemeVal != null) {
@@ -1640,6 +1957,22 @@ class AppViewModel(
         obj["blurName"]?.jsonPrimitive?.booleanOrNull?.let { settings.blurName = it }
         obj["hideTips"]?.jsonPrimitive?.booleanOrNull?.let { settings.hideTips = it }
         obj["showRecordedHighlight"]?.jsonPrimitive?.booleanOrNull?.let { settings.showRecordedHighlight = it }
+        runCatching {
+            val byAccObj = obj["customWeightsByAccount"]?.jsonObject
+            val cwObj = byAccObj?.get(targetAccountId)?.jsonObject ?: obj["customWeights"]?.jsonObject
+            if (cwObj != null && targetAccountId.isNotBlank()) {
+                val restored = mutableMapOf<String, Double>()
+                cwObj.entries.forEach { (k, v) ->
+                    val d = v.jsonPrimitive.doubleOrNull
+                    if (d != null && d > 0.0) restored[k] = d
+                }
+                if (restored.isNotEmpty() || byAccObj?.containsKey(targetAccountId) == true) {
+                    customWeightsMap = restored
+                    saveCustomWeights(targetAccountId, restored)
+                    _uiState.update { it.copy(customWeights = restored.toMap()) }
+                }
+            }
+        }
         runCatching {
             obj["dashboardWidgets"]?.jsonObject?.let { dw ->
                 val cur = settings.widgetsPrefs
@@ -1879,6 +2212,7 @@ class AppViewModel(
             put("app", "Student+ Native")
             put("version", BuildConfig.VERSION_NAME)
             put("exportedAt", System.currentTimeMillis())
+            put("customWeights", JSONObject().apply { customWeightsMap.forEach { (k, v) -> put(k, v) } })
             put("settings", settingsObj)
         }.toString(2)
     }
@@ -1886,6 +2220,19 @@ class AppViewModel(
     fun importSettingsBackupJson(rawJson: String) {
         runCatching {
             val root = JSONObject(rawJson)
+            root.optJSONObject("customWeights")?.let { cw ->
+                val accId = _uiState.value.activeAccountId
+                if (accId.isNotBlank()) {
+                    val restored = mutableMapOf<String, Double>()
+                    cw.keys().forEach { k ->
+                        val v = cw.optDouble(k, Double.NaN)
+                        if (!v.isNaN() && v > 0.0) restored[k] = v
+                    }
+                    customWeightsMap = restored
+                    saveCustomWeights(accId, restored)
+                    _uiState.update { it.copy(customWeights = restored.toMap()) }
+                }
+            }
             val s = root.optJSONObject("settings") ?: root
             if (s.has("nativeThemeMode")) {
                 settings.themeMode = AppThemeMode.fromValue(s.optInt("nativeThemeMode"))
@@ -2020,7 +2367,9 @@ class AppViewModel(
             ?: "Student"
 
         if (payload.settings != null && !payload.isGuest && (activeAcc == null || activeAcc.syncSettingsEnabled)) {
-            applyCloudSettingsObject(payload.settings)
+            applyCloudSettingsObject(payload.settings, activeAccountId)
+        } else if (activeAccountId.isNotBlank()) {
+            customWeightsMap = loadCustomWeights(activeAccountId).toMutableMap()
         }
 
         _uiState.update {
@@ -2029,7 +2378,8 @@ class AppViewModel(
                 linkedAccounts = payload.linkedAccounts,
                 activeAccountId = activeAccountId,
                 studentDisplayName = display,
-                stravaSummary = payload.strava
+                stravaSummary = payload.strava,
+                customWeights = customWeightsMap.toMap()
             )
         }
     }
@@ -2052,11 +2402,18 @@ class AppViewModel(
         rawDashboard = dash
         val snapshotExcluded = excludedMarkKeys.toMap()
         val snapshotSim = simulatedMarks.toMap()
+        val snapshotWeights = customWeightsMap.toMap()
         val includePoints = settings.includePointMarks
 
         val computed = withContext(Dispatchers.Default) {
             val marks = (dash?.marks ?: emptyList()).map { s ->
-                computeSubjectMarks(s, snapshotExcluded[s.subjectName].orEmpty(), snapshotSim[s.subjectName].orEmpty(), includePoints)
+                computeSubjectMarks(
+                    s,
+                    snapshotExcluded[s.subjectName].orEmpty(),
+                    snapshotSim[s.subjectName].orEmpty(),
+                    snapshotWeights,
+                    includePoints
+                )
             }
             val numericSubjectAvgs = marks.mapNotNull { it.computedAverage.replace(",", ".").toDoubleOrNull() }
             val overallAvg = if (numericSubjectAvgs.isNotEmpty()) {
@@ -2113,10 +2470,10 @@ class AppViewModel(
                 sentMessages = computed.sent,
                 unreadMessagesCount = computed.unreadCount,
                 canExcuse = computed.canExcuse,
-                komensMessageTypes = computed.messageTypes.ifEmpty { state.komensMessageTypes },
-                certificates = dash?.certificates ?: state.certificates,
-                absence = dash?.absence ?: state.absence,
-                measures = dash?.measures ?: state.measures,
+                komensMessageTypes = if (dash == null) emptyList() else computed.messageTypes.ifEmpty { state.komensMessageTypes },
+                certificates = if (dash == null) emptyList() else dash.certificates,
+                absence = if (dash == null) null else dash.absence,
+                measures = if (dash == null) emptyList() else dash.measures,
                 studentDisplayName = computed.displayName ?: state.studentDisplayName
             )
         }
@@ -2136,6 +2493,7 @@ class AppViewModel(
         subject: MarkSubject,
         excluded: Set<Int>,
         simulated: List<Pair<Double, Double>>,
+        customWeights: Map<String, Double>,
         includePoints: Boolean
     ): UiMarkSubject {
         var weightedSum = 0.0
@@ -2143,13 +2501,22 @@ class AppViewModel(
         val entries = subject.marks.mapIndexed { idx, mark ->
             val numeric = parseGradeValue(mark.grade)
             val isExcl = idx in excluded
+            val cwKey = customWeightKey(subject.subjectName, mark)
+            val customW = customWeights[cwKey]?.takeIf { it > 0.0 }
+            val effectiveW = customW ?: if (mark.weight > 0.0) mark.weight else 1.0
             val includeThisMark = (!subject.isPointsOnly && !mark.isPoints) || (includePoints && mark.isPoints && numeric != null)
             if (includeThisMark && !isExcl && numeric != null) {
-                val w = if (mark.weight > 0.0) mark.weight else 1.0
-                weightedSum += numeric * w
-                totalWeight += w
+                weightedSum += numeric * effectiveW
+                totalWeight += effectiveW
             }
-            UiMarkEntry(raw = mark, displayGrade = mark.grade, numericValue = numeric, isExcluded = isExcl)
+            UiMarkEntry(
+                raw = mark,
+                displayGrade = mark.grade,
+                numericValue = numeric,
+                effectiveWeight = effectiveW,
+                hasCustomWeight = customW != null,
+                isExcluded = isExcl
+            )
         } + simulated.map { (simVal, simWeight) ->
             val w = if (simWeight > 0.0) simWeight else 1.0
             weightedSum += simVal * w
@@ -2165,6 +2532,8 @@ class AppViewModel(
                 raw = MarkItem(grade = label, caption = "Simulace", weight = w),
                 displayGrade = label,
                 numericValue = simVal,
+                effectiveWeight = w,
+                hasCustomWeight = false,
                 isSimulated = true
             )
         }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -52,10 +53,11 @@ import androidx.compose.ui.unit.sp
 import cz.jonas.bakaplus.data.model.TransitConnection
 import cz.jonas.bakaplus.data.model.TransitLeg
 import cz.jonas.bakaplus.data.model.TransitStop
-import cz.jonas.bakaplus.ui.components.CardListSkeleton
 import cz.jonas.bakaplus.ui.components.FastCard
+import cz.jonas.bakaplus.ui.components.StudentSearchBar
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
+import cz.jonas.bakaplus.ui.components.TransitSkeleton
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
 import cz.jonas.bakaplus.ui.viewmodel.AppViewModel
@@ -139,6 +141,7 @@ fun TransitScreen(
         HorizontalPager(
             state = pagerState,
             userScrollEnabled = true,
+            flingBehavior = PagerDefaults.flingBehavior(state = pagerState, snapPositionalThreshold = 0.30f),
             beyondViewportPageCount = 1,
             modifier = Modifier.fillMaxSize()
         ) { activeTab ->
@@ -241,7 +244,11 @@ private fun TransitDeparturesTab(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            listOf("afternoon" to "Domů", "morning" to "Do školy").forEach { (m, label) ->
+                            listOfNotNull(
+                                if (cfg.morningEnabled) "morning" to "Do školy" else null,
+                                "after_school" to "Po škole",
+                                "now" to "Teď"
+                            ).forEach { (m, label) ->
                                 val sel = uiState.transitMode == m
                                 Box(
                                     modifier = Modifier
@@ -254,7 +261,7 @@ private fun TransitDeparturesTab(
                                         .padding(vertical = 8.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else MiuixTheme.colorScheme.onSurface)
+                                    Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else MiuixTheme.colorScheme.onSurface)
                                 }
                             }
                         }
@@ -310,7 +317,7 @@ private fun TransitDeparturesTab(
             }
 
             if (uiState.transitLoading && uiState.transitConnections.isEmpty()) {
-                item { CardListSkeleton(count = 4, cardHeight = 86.dp, bottomPadding = PaddingValues()) }
+                item { TransitSkeleton(count = 4) }
             } else if (!uiState.transitError.isNullOrBlank() && uiState.transitConnections.isEmpty()) {
                 item {
                     FastCard(Modifier.fillMaxWidth()) {
@@ -689,27 +696,9 @@ private fun StopSearchField(
     onValueChange: (String) -> Unit,
     placeholder: String
 ) {
-    val sem = LocalStudentColors.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(if (sem.isDark) Color(0xFF0A0A0D) else Color.White, RoundedCornerShape(10.dp))
-            .border(1.dp, if (sem.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.1f), RoundedCornerShape(10.dp))
-            .padding(horizontal = 11.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Icon(Icons.Rounded.Search, contentDescription = null, tint = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.size(17.dp))
-        Box(modifier = Modifier.weight(1f)) {
-            if (value.isEmpty()) Text(placeholder, fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f))
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = true,
-                textStyle = TextStyle(color = MiuixTheme.colorScheme.onSurface, fontSize = 13.sp),
-                cursorBrush = SolidColor(sem.accentBlue),
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-    }
+    StudentSearchBar(
+        query = value,
+        onQueryChange = onValueChange,
+        placeholder = placeholder
+    )
 }

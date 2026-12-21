@@ -67,6 +67,9 @@ interface SettingsRepository {
     fun getTransitConfigJson(userId: String): String
     fun setTransitConfigJson(userId: String, json: String)
 
+    fun getCustomWeightsJson(accountId: String): String
+    fun setCustomWeightsJson(accountId: String, json: String)
+
     fun saveSession(token: String, userId: String, accountId: String, isGuest: Boolean)
     fun clearSession()
     fun registerListener(listener: SharedPreferences.OnSharedPreferenceChangeListener)

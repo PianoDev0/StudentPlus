@@ -1,9 +1,15 @@
 package cz.jonas.bakaplus.ui.screens.main
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.ScrollScope
@@ -191,7 +197,7 @@ fun MainScreen(
         val pagerViewConfig = remember(defaultViewConfig) {
             object : ViewConfiguration by defaultViewConfig {
                 override val touchSlop: Float
-                    get() = defaultViewConfig.touchSlop * 2.6f
+                    get() = defaultViewConfig.touchSlop * 1.35f
             }
         }
 
@@ -199,9 +205,9 @@ fun MainScreen(
         val baseFling = PagerDefaults.flingBehavior(
             state = pagerState,
             pagerSnapDistance = PagerSnapDistance.atMost(1),
-            snapPositionalThreshold = 0.55f
+            snapPositionalThreshold = 0.35f
         )
-        val minDeliberateVelocityPx = remember(density) { with(density) { 850.dp.toPx() } }
+        val minDeliberateVelocityPx = remember(density) { with(density) { 420.dp.toPx() } }
         val deliberateFling = remember(baseFling, pagerState, minDeliberateVelocityPx) {
             object : TargetedFlingBehavior {
                 override suspend fun ScrollScope.performFling(
@@ -209,7 +215,7 @@ fun MainScreen(
                     onRemainingDistanceUpdated: (Float) -> Unit
                 ): Float {
                     val frac = abs(pagerState.currentPageOffsetFraction)
-                    val effectiveVel = if (abs(initialVelocity) < minDeliberateVelocityPx && frac < 0.28f) {
+                    val effectiveVel = if (abs(initialVelocity) < minDeliberateVelocityPx && frac < 0.20f) {
                         0f
                     } else {
                         initialVelocity
@@ -223,6 +229,11 @@ fun MainScreen(
 
         val activeSlot = visibleSlots.getOrElse(mainPagerState.selectedPage) { NavSlot.TIMETABLE }
         val isInMenuSubview = activeSlot == NavSlot.MENU && uiState.activeMenuSection != MenuSection.MAIN
+        val isInChatThread = (activeSlot == NavSlot.CHAT || (isInMenuSubview && uiState.activeMenuSection == MenuSection.CHAT)) &&
+            qeroState.isAuthenticated && qeroState.activeChatId != null
+        val isAnyRefreshing = uiState.isRefreshing || uiState.isTimetableLoading || uiState.stravaLoading ||
+            uiState.historyLoading || uiState.transitLoading || uiState.isAbsenceDetailsLoading ||
+            ((activeSlot == NavSlot.CHAT || (isInMenuSubview && uiState.activeMenuSection == MenuSection.CHAT)) && qeroState.refreshing)
 
         BackHandler(enabled = isInMenuSubview || mainPagerState.selectedPage != defaultIdx) {
             if (isInMenuSubview) {
@@ -245,89 +256,107 @@ fun MainScreen(
         ) {
             Scaffold(
                 topBar = {
-                    val barTitle = if (isInMenuSubview) uiState.activeMenuSection.title else activeSlot.label
-                    GlassTopAppBar(
-                        title = barTitle,
-                        expandable = false,
-                        backdrop = blurBackdrop,
-                        progressiveBlur = blurBackdrop != null,
-                        navigationIcon = if (isInMenuSubview) {
-                            {
-                                IconButton(onClick = { viewModel.closeMenuSection() }) {
-                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Zpět")
+                    if (!isInChatThread) {
+                        val barTitle = if (isInMenuSubview) uiState.activeMenuSection.title else activeSlot.label
+                        GlassTopAppBar(
+                            title = barTitle,
+                            expandable = false,
+                            backdrop = blurBackdrop,
+                            progressiveBlur = blurBackdrop != null,
+                            navigationIcon = if (isInMenuSubview) {
+                                {
+                                    IconButton(onClick = { viewModel.closeMenuSection() }) {
+                                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Zpět")
+                                    }
+                                }
+                            } else {
+                                {}
+                            },
+                            actions = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(end = 6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))
+                                            .clickable { viewModel.openAccountSwitcher() }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = uiState.studentDisplayName.ifBlank { "Student" },
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = if (uiState.blurName) Modifier.blur(6.dp) else Modifier
+                                        )
+                                    }
+                                    val spinAngle = if (isAnyRefreshing) {
+                                        val inf = rememberInfiniteTransition(label = "refresh_spin")
+                                        inf.animateFloat(
+                                            initialValue = 0f,
+                                            targetValue = 360f,
+                                            animationSpec = infiniteRepeatable(
+                                                animation = tween(durationMillis = 800, easing = LinearEasing),
+                                                repeatMode = RepeatMode.Restart
+                                            ),
+                                            label = "refresh_angle"
+                                        ).value
+                                    } else 0f
+                                    IconButton(
+                                        onClick = {
+                                            when {
+                                                activeSlot == NavSlot.CHAT || (isInMenuSubview && uiState.activeMenuSection == MenuSection.CHAT) ->
+                                                    viewModel.qeroManager.refreshAll(showFeedback = true)
+                                                isInMenuSubview && uiState.activeMenuSection == MenuSection.STRAVA ->
+                                                    viewModel.loadStravaMenu(showFeedback = true)
+                                                isInMenuSubview && uiState.activeMenuSection == MenuSection.HISTORY ->
+                                                    viewModel.loadHistory(showFeedback = true)
+                                                isInMenuSubview && uiState.activeMenuSection == MenuSection.TRANSIT ->
+                                                    viewModel.loadTransitConnections(showFeedback = true)
+                                                isInMenuSubview && uiState.activeMenuSection == MenuSection.ABSENCE ->
+                                                    viewModel.loadAbsenceDetails(showFeedback = true)
+                                                else -> viewModel.refreshAll(silent = false, showFeedback = true)
+                                            }
+                                        },
+                                        enabled = !isAnyRefreshing
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = "Obnovit",
+                                            modifier = Modifier
+                                                .size(20.dp)
+                                                .graphicsLayer { rotationZ = spinAngle }
+                                        )
+                                    }
                                 }
                             }
-                        } else {
-                            {}
-                        },
-                        actions = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.padding(end = 6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))
-                                        .clickable { viewModel.openAccountSwitcher() }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                                ) {
-                                    Text(
-                                        text = uiState.studentDisplayName.ifBlank { "Student" },
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = if (uiState.blurName) Modifier.blur(6.dp) else Modifier
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
-                                        when {
-                                            activeSlot == NavSlot.CHAT || (isInMenuSubview && uiState.activeMenuSection == MenuSection.CHAT) ->
-                                                viewModel.qeroManager.refreshAll()
-                                            isInMenuSubview && uiState.activeMenuSection == MenuSection.STRAVA ->
-                                                viewModel.loadStravaMenu()
-                                            isInMenuSubview && uiState.activeMenuSection == MenuSection.HISTORY ->
-                                                viewModel.loadHistory()
-                                            isInMenuSubview && uiState.activeMenuSection == MenuSection.TRANSIT ->
-                                                viewModel.loadTransitConnections()
-                                            isInMenuSubview && uiState.activeMenuSection == MenuSection.ABSENCE ->
-                                                viewModel.loadAbsenceDetails()
-                                            else -> viewModel.refreshAll(silent = false)
-                                        }
-                                    },
-                                    enabled = !uiState.isRefreshing
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Refresh,
-                                        contentDescription = "Obnovit",
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                        }
-                    )
+                        )
+                    }
                 },
                 bottomBar = {
-                    MainBottomBar(
-                        slots = visibleSlots,
-                        selectedPage = mainPagerState.selectedPage,
-                        onSelectPage = { idx ->
-                            val tapped = visibleSlots.getOrNull(idx)
-                            if (tapped == NavSlot.MENU) {
-                                programmaticMenuTarget = false
-                                viewModel.closeMenuSection()
-                            }
-                            if (idx != mainPagerState.selectedPage) {
-                                mainPagerState.animateToPage(idx)
-                            }
-                        },
-                        pendingHomeworkCount = uiState.pendingHomeworkCount,
-                        unreadMessagesCount = uiState.unreadMessagesCount,
-                        unreadChatCount = qeroState.unreadTotal + qeroState.incomingCount,
-                        blurBackdrop = blurBackdrop
-                    )
+                    if (!isInChatThread) {
+                        MainBottomBar(
+                            slots = visibleSlots,
+                            selectedPage = mainPagerState.selectedPage,
+                            onSelectPage = { idx ->
+                                val tapped = visibleSlots.getOrNull(idx)
+                                if (tapped == NavSlot.MENU) {
+                                    programmaticMenuTarget = false
+                                    viewModel.closeMenuSection()
+                                }
+                                if (idx != mainPagerState.selectedPage) {
+                                    mainPagerState.animateToPage(idx)
+                                }
+                            },
+                            pendingHomeworkCount = uiState.pendingHomeworkCount,
+                            unreadMessagesCount = uiState.unreadMessagesCount,
+                            unreadChatCount = qeroState.unreadTotal + qeroState.incomingCount,
+                            blurBackdrop = blurBackdrop
+                        )
+                    }
                 }
             ) { innerPadding ->
                 Box(
@@ -338,6 +367,7 @@ fun MainScreen(
                     CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
                         HorizontalPager(
                             state = pagerState,
+                            userScrollEnabled = !isInMenuSubview && !isInChatThread,
                             flingBehavior = deliberateFling,
                             modifier = Modifier
                                 .fillMaxSize()
@@ -349,6 +379,7 @@ fun MainScreen(
                                 when (visibleSlots[page]) {
                                     NavSlot.TIMETABLE -> TimetablePage(
                                         uiState = uiState,
+                                        viewModel = viewModel,
                                         bottomPadding = bottomPad,
                                         onLoadWeek = { offset, permanent -> viewModel.loadTimetableWeek(offset, permanent) },
                                         onOpenMarksTab = {
@@ -369,7 +400,8 @@ fun MainScreen(
                                         onToggleExcludeMark = viewModel::toggleExcludeMark,
                                         onAddSimulatedMark = viewModel::addSimulatedMark,
                                         onRemoveSimulatedMark = viewModel::removeSimulatedMark,
-                                        onResetSimulation = viewModel::resetSubjectSimulation
+                                        onResetSimulation = viewModel::resetSubjectSimulation,
+                                        onSetCustomWeight = viewModel::setCustomMarkWeight
                                     )
                                     NavSlot.HOMEWORKS -> HomeworksPage(
                                         uiState = uiState,

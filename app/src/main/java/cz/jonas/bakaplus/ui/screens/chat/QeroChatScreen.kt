@@ -3,6 +3,12 @@ package cz.jonas.bakaplus.ui.screens.chat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,12 +20,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -58,15 +71,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -116,22 +133,17 @@ import java.time.temporal.ChronoUnit
 private val qeroTimeFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("H:mm").withZone(ZoneId.systemDefault())
 private val qeroDateFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("d. M. yyyy").withZone(ZoneId.systemDefault())
 
-private fun formatQeroTime(raw: String): String = runCatching { qeroTimeFmt.format(Instant.parse(raw)) }.getOrDefault("")
-private fun formatQeroDate(raw: String): String = runCatching { qeroDateFmt.format(Instant.parse(raw)) }.getOrDefault("")
+private fun formatQeroTime(raw: String): String = QeroManager.formatQeroTime(raw)
 
-private fun qeroDayKey(raw: String): String = runCatching {
-    Instant.parse(raw).atZone(ZoneId.systemDefault()).toLocalDate().toString()
-}.getOrDefault("")
+private fun formatQeroDate(raw: String): String {
+    val ms = QeroManager.parseQeroTimestampMs(raw)
+    if (ms <= 0L) return ""
+    return qeroDateFmt.format(Instant.ofEpochMilli(ms))
+}
 
-private fun qeroDayLabel(raw: String): String = runCatching {
-    val d = Instant.parse(raw).atZone(ZoneId.systemDefault()).toLocalDate()
-    val today = LocalDate.now()
-    when (ChronoUnit.DAYS.between(d, today)) {
-        0L -> "Dnes"
-        1L -> "Včera"
-        else -> qeroDateFmt.format(Instant.parse(raw))
-    }
-}.getOrDefault("")
+private fun qeroDayKey(raw: String): String = QeroManager.formatQeroDayKey(raw)
+
+private fun qeroDayLabel(raw: String): String = QeroManager.formatQeroDayLabel(raw)
 
 private fun statusColor(status: QeroStatus): Color = when (status) {
     QeroStatus.ONLINE -> Color(0xFF22C55E)
@@ -664,7 +676,7 @@ private fun QeroHubView(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
                                     .size(14.dp)
-                                    .background(sem.danger, CircleShape),
+                                    .background(Color(0xFFF43F5E), CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(qero.incomingCount.toString(), fontSize = 8.sp, color = Color.White, fontWeight = FontWeight.Bold)
@@ -725,13 +737,13 @@ private fun QeroHubView(
                                     avatarUrl = if (contact.deleted) null else contact.avatarUrl,
                                     size = 38.dp,
                                     status = if (contact.isDisabled) null else contact.status,
-                                    tint = Color(0xFF8B5CF6)
+                                    tint = sem.accentBlue
                                 )
                                 if (unread > 0) {
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
-                                            .background(sem.accentBlue, CircleShape)
+                                            .background(Color(0xFFF43F5E), CircleShape)
                                             .padding(horizontal = 5.dp, vertical = 1.dp)
                                     ) {
                                         Text(unread.toString(), fontSize = 9.sp, fontWeight = FontWeight.Black, color = Color.White)
@@ -825,7 +837,7 @@ private fun QeroHubView(
                                 avatarUrl = if (contact.deleted) null else contact.avatarUrl,
                                 size = 40.dp,
                                 status = if (contact.isDisabled) null else contact.status,
-                                tint = Color(0xFF06B6D4)
+                                tint = sem.accentBlue
                             )
                         } else {
                             Box(
@@ -853,7 +865,7 @@ private fun QeroHubView(
                         if (chat.unread > 0) {
                             Box(
                                 modifier = Modifier
-                                    .background(sem.accentBlue, CircleShape)
+                                    .background(Color(0xFFF43F5E), CircleShape)
                                     .padding(horizontal = 7.dp, vertical = 2.dp)
                             ) {
                                 Text(chat.unread.toString(), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
@@ -898,6 +910,13 @@ private fun QeroThreadView(
     var actionMessage by remember(chatId) { mutableStateOf<QeroMessage?>(null) }
     var showChannelBar by remember(chatId) { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    val density = LocalDensity.current
+    val isLoadingOlder = qero.loadingOlderByChat[chatId] == true
+
+    var initialScrolledChatId by remember(chatId) { mutableStateOf<String?>(null) }
+    var lastNewestMsgId by remember(chatId) { mutableStateOf<String?>(null) }
+    var prevFirstMsgId by remember(chatId) { mutableStateOf<String?>(null) }
+    var prevMsgCount by remember(chatId) { mutableIntStateOf(0) }
 
     val showScrollDown by remember {
         derivedStateOf {
@@ -907,20 +926,90 @@ private fun QeroThreadView(
         }
     }
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty() && !showScrollDown) {
-            listState.animateScrollToItem(messages.lastIndex)
+    // Počáteční skok dolů + kotvení při prepend starších zpráv + scroll na novou zprávu
+    LaunchedEffect(chatId, messages.size, messages.firstOrNull()?.id, messages.lastOrNull()?.id, qero.loadingMessagesByChat[chatId]) {
+        val newest = messages.lastOrNull()
+        val oldest = messages.firstOrNull()
+        val loadingInitial = qero.loadingMessagesByChat[chatId] == true
+
+        if (initialScrolledChatId != chatId) {
+            if (messages.isNotEmpty()) {
+                val targetIdx = messages.lastIndex + (if (hasMore) 1 else 0)
+                listState.scrollToItem(targetIdx)
+            }
+            if (!loadingInitial) {
+                initialScrolledChatId = chatId
+                lastNewestMsgId = newest?.id
+                prevFirstMsgId = oldest?.id
+                prevMsgCount = messages.size
+            }
+            return@LaunchedEffect
+        }
+
+        // Prepend starších zpráv — udrž uživatele na stejné zprávě místo skoku nahoru
+        if (messages.size > prevMsgCount && oldest?.id != prevFirstMsgId && newest?.id == lastNewestMsgId && prevMsgCount > 0) {
+            val added = messages.size - prevMsgCount
+            val curIdx = listState.firstVisibleItemIndex
+            val curOffset = listState.firstVisibleItemScrollOffset
+            listState.scrollToItem(curIdx + added, curOffset)
+            prevFirstMsgId = oldest?.id
+            prevMsgCount = messages.size
+            return@LaunchedEffect
+        }
+
+        // Nová zpráva na konci
+        if (newest != null && newest.id != lastNewestMsgId) {
+            lastNewestMsgId = newest.id
+            val isOwn = newest.authorId == myId
+            if (isOwn || !showScrollDown) {
+                val targetIdx = messages.lastIndex + (if (hasMore) 1 else 0) + (if (typingUsers.isNotEmpty()) 1 else 0)
+                listState.animateScrollToItem(targetIdx)
+            }
+        }
+        prevFirstMsgId = oldest?.id
+        prevMsgCount = messages.size
+    }
+
+    // Automatické načítání starších zpráv při doscrollování nahoru
+    LaunchedEffect(listState, chatId, hasMore, isLoadingOlder, initialScrolledChatId) {
+        if (initialScrolledChatId != chatId || !hasMore) return@LaunchedEffect
+        snapshotFlow { listState.firstVisibleItemIndex }
+            .distinctUntilChanged()
+            .collect { firstIdx ->
+                if (firstIdx <= 1 && hasMore && !isLoadingOlder && messages.isNotEmpty()) {
+                    manager.loadOlderMessages(chatId)
+                }
+            }
+    }
+
+    // Při otevření klávesnice posuň na poslední zprávu, pokud byl uživatel dole
+    val imeBottom = WindowInsets.ime.getBottom(density)
+    LaunchedEffect(imeBottom) {
+        if (imeBottom > 0 && messages.isNotEmpty() && !showScrollDown) {
+            val targetIdx = messages.lastIndex + (if (hasMore) 1 else 0) + (if (typingUsers.isNotEmpty()) 1 else 0)
+            listState.scrollToItem(targetIdx)
         }
     }
+
+    val barBg = if (sem.isDark) Color(0xFF0C0C10) else Color.White
+    val barBorder = if (sem.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f)
+    val incomingBg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color.White
+    val incomingBorder = if (sem.isDark) Color.White.copy(alpha = 0.11f) else Color.Black.copy(alpha = 0.08f)
+    val outgoingBg = Color(0xFF2563EB)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(bottom = bottomPadding.calculateBottomPadding())
+            .background(if (sem.isDark) Color.Black else Color(0xFFF4F4F5))
+            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Thread header s profilovkou a přepínačem kanálů
-            Column(modifier = Modifier.fillMaxWidth().background(MiuixTheme.colorScheme.surfaceContainer)) {
+            // Thread header s profilovkou a přepínačem kanálů (barvy 1:1 se Svelte)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(barBg)
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -932,6 +1021,7 @@ private fun QeroThreadView(
                         modifier = Modifier
                             .size(34.dp)
                             .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))
+                            .border(1.dp, barBorder, RoundedCornerShape(10.dp))
                             .clickable { manager.closeChat() },
                         contentAlignment = Alignment.Center
                     ) {
@@ -943,7 +1033,8 @@ private fun QeroThreadView(
                             avatarUrl = if (contact.deleted) null else contact.avatarUrl,
                             size = 34.dp,
                             status = if (contact.isDisabled) null else contact.status,
-                            tint = Color(0xFF8B5CF6),
+                            tint = sem.accentBlue,
+                            ringColor = barBg,
                             onClick = { onOpenContactProfile(contact.id) }
                         )
                     }
@@ -953,18 +1044,37 @@ private fun QeroThreadView(
                             .clickable { showChannelBar = !showChannelBar }
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("#${chat.name}", fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(15.dp), tint = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                        }
-                        if (contact != null) {
                             Text(
-                                text = contact.statusText?.takeIf { it.isNotBlank() } ?: contact.name,
-                                fontSize = 11.sp,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                text = contact?.name ?: chat.name,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 14.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            Text("/", fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.6f))
+                            Text(
+                                text = "#${chat.name}",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 12.5.sp,
+                                color = Color(0xFF60A5FA),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(15.dp), tint = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                         }
+                        Text(
+                            text = when {
+                                typingUsers.isNotEmpty() -> "píše…"
+                                contact?.isDisabled == true -> contact.lockReason
+                                !contact?.statusText.isNullOrBlank() -> contact?.statusText.orEmpty()
+                                else -> contact?.name ?: ""
+                            },
+                            fontSize = 11.sp,
+                            fontWeight = if (typingUsers.isNotEmpty()) FontWeight.Bold else FontWeight.SemiBold,
+                            color = if (typingUsers.isNotEmpty()) Color(0xFF60A5FA) else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     if (!chat.global) {
                         Box(
@@ -1033,9 +1143,10 @@ private fun QeroThreadView(
                         }
                     }
                 }
+                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(barBorder))
             }
 
-            // Messages list s oddělovači dnů, profilovkami, seskupením a markdownem
+            // Messages list s oddělovači dnů, profilovkami, seskupením, typing bublinou a markdownem
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -1051,15 +1162,19 @@ private fun QeroThreadView(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { manager.loadOlderMessages(chatId) }
-                                .padding(vertical = 6.dp),
+                                .clickable(enabled = !isLoadingOlder) { manager.loadOlderMessages(chatId) }
+                                .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = if (qero.loadingOlderByChat[chatId] == true) "Načítám…" else "Načíst starší zprávy",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = sem.accentBlue
+                                text = if (isLoadingOlder) "Načítám starší zprávy…" else "Načíst starší zprávy",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier
+                                    .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(999.dp))
+                                    .border(1.dp, barBorder, RoundedCornerShape(999.dp))
+                                    .padding(horizontal = 12.dp, vertical = 5.dp)
                             )
                         }
                     }
@@ -1071,13 +1186,20 @@ private fun QeroThreadView(
                     val showDayDivider = prev == null || qeroDayKey(prev.createdAt) != curDay
                     val isMine = msg.authorId == myId
                     val groupedWithPrev = !showDayDivider && prev != null && prev.authorId == msg.authorId
+                    val bubbleShape = if (isMine) {
+                        RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp)
+                    } else {
+                        RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 16.dp)
+                    }
 
                     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (showDayDivider && curDay.isNotEmpty()) {
-                            Box(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                                contentAlignment = Alignment.Center
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                Box(Modifier.weight(1f).height(1.dp).background(barBorder))
                                 Text(
                                     text = qeroDayLabel(msg.createdAt),
                                     fontSize = 10.5.sp,
@@ -1085,8 +1207,10 @@ private fun QeroThreadView(
                                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                     modifier = Modifier
                                         .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(999.dp))
+                                        .border(1.dp, barBorder, RoundedCornerShape(999.dp))
                                         .padding(horizontal = 10.dp, vertical = 3.dp)
                                 )
+                                Box(Modifier.weight(1f).height(1.dp).background(barBorder))
                             }
                         }
 
@@ -1101,7 +1225,7 @@ private fun QeroThreadView(
                                         name = contact.name,
                                         avatarUrl = if (contact.deleted) null else contact.avatarUrl,
                                         size = 28.dp,
-                                        tint = Color(0xFF8B5CF6),
+                                        tint = sem.accentBlue,
                                         onClick = { onOpenContactProfile(contact.id) }
                                     )
                                 } else {
@@ -1112,34 +1236,47 @@ private fun QeroThreadView(
 
                             Box(
                                 modifier = Modifier
-                                    .background(
-                                        if (isMine) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainer,
-                                        RoundedCornerShape(14.dp)
-                                    )
+                                    .widthIn(max = 290.dp)
+                                    .background(if (isMine) outgoingBg else incomingBg, bubbleShape)
+                                    .then(if (!isMine) Modifier.border(1.dp, incomingBorder, bubbleShape) else Modifier)
                                     .combinedClickable(
                                         onClick = {},
                                         onLongClick = { actionMessage = msg }
                                     )
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    .padding(horizontal = 13.dp, vertical = 9.dp)
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     if (msg.replyTo != null && !msg.replyTo.deleted) {
-                                        Box(
+                                        Row(
                                             modifier = Modifier
-                                                .background(Color.Black.copy(alpha = 0.16f), RoundedCornerShape(7.dp))
-                                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                                                .background(
+                                                    if (isMine) Color.Black.copy(alpha = 0.25f) else MiuixTheme.colorScheme.surfaceContainerHigh,
+                                                    RoundedCornerShape(8.dp)
+                                                )
+                                                .padding(end = 8.dp, top = 4.dp, bottom = 4.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
+                                            Box(
+                                                Modifier
+                                                    .width(2.5.dp)
+                                                    .height(22.dp)
+                                                    .background(
+                                                        if (isMine) Color.White.copy(alpha = 0.65f) else sem.accentBlue,
+                                                        RoundedCornerShape(2.dp)
+                                                    )
+                                            )
                                             Text(
                                                 text = msg.replyTo.text.orEmpty().take(80),
                                                 fontSize = 11.sp,
-                                                color = if (isMine) Color.White.copy(alpha = 0.85f) else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                                maxLines = 1,
+                                                color = if (isMine) Color.White.copy(alpha = 0.88f) else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                                maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
                                     if (!isMine && !groupedWithPrev) {
-                                        Text(contact?.name ?: "Uživatel", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = sem.accentBlue)
+                                        Text(contact?.name ?: "Uživatel", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF60A5FA))
                                     }
                                     Text(
                                         text = formatQeroMarkdown(msg.text, isMine),
@@ -1148,11 +1285,54 @@ private fun QeroThreadView(
                                     )
                                     Text(
                                         text = buildString {
+                                            if (msg.edited) append("upraveno · ")
                                             append(formatQeroTime(msg.createdAt))
-                                            if (msg.edited) append(" • upraveno")
                                         },
-                                        fontSize = 9.5.sp,
-                                        color = if (isMine) Color.White.copy(alpha = 0.72f) else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isMine) Color.White.copy(alpha = 0.75f) else MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f),
+                                        modifier = Modifier.align(Alignment.End)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (typingUsers.isNotEmpty()) {
+                    item(key = "typing_indicator") {
+                        val inf = rememberInfiniteTransition(label = "typing_dots")
+                        val phase by inf.animateFloat(
+                            initialValue = 0f,
+                            targetValue = 3f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(durationMillis = 900, easing = LinearEasing),
+                                repeatMode = RepeatMode.Restart
+                            ),
+                            label = "typing_phase"
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                            horizontalArrangement = Arrangement.Start,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Spacer(Modifier.size(35.dp))
+                            Row(
+                                modifier = Modifier
+                                    .background(incomingBg, RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp))
+                                    .border(1.dp, incomingBorder, RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp))
+                                    .padding(horizontal = 13.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                repeat(3) { i ->
+                                    val dist = kotlin.math.abs((phase - i).let { d -> if (d > 1.5f) 3f - d else d }).coerceIn(0f, 1f)
+                                    val lift = (1f - dist) * -4f
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .graphicsLayer { translationY = lift }
+                                            .background(sem.accentBlue, CircleShape)
                                     )
                                 }
                             }
@@ -1164,9 +1344,13 @@ private fun QeroThreadView(
             if (typingUsers.isNotEmpty()) {
                 Text(
                     text = "${contact?.name ?: "Někdo"} píše…",
-                    fontSize = 11.5.sp,
-                    color = sem.accentBlue,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF60A5FA),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(barBg)
+                        .padding(horizontal = 14.dp, vertical = 3.dp)
                 )
             }
 
@@ -1176,15 +1360,17 @@ private fun QeroThreadView(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(MiuixTheme.colorScheme.surfaceContainerHigh)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .background(sem.accentBlue.copy(alpha = 0.12f))
+                        .border(1.dp, sem.accentBlue.copy(alpha = 0.25f))
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = (if (editTarget != null) "Úprava: " else "Odpověď: ") + previewMsg.text.take(60),
+                        text = (if (editTarget != null) "Upravuješ: " else "Odpověď: ") + previewMsg.text.take(60),
                         fontSize = 12.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MiuixTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -1200,10 +1386,11 @@ private fun QeroThreadView(
                 }
             }
 
-            // Composer
+            // Composer (1:1 se Svelte, vždy nad klávesnicí)
+            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(barBorder))
             if (contact?.isDisabled == true) {
                 Box(
-                    modifier = Modifier.fillMaxWidth().background(MiuixTheme.colorScheme.surfaceContainer).padding(12.dp),
+                    modifier = Modifier.fillMaxWidth().background(barBg).padding(12.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(contact.lockReason, fontSize = 12.sp, color = sem.danger)
@@ -1212,19 +1399,19 @@ private fun QeroThreadView(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(MiuixTheme.colorScheme.surfaceContainer)
+                        .background(barBg)
                         .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .background(if (sem.isDark) Color(0xFF0A0A0D) else Color.White, RoundedCornerShape(12.dp))
-                            .border(1.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.2f), RoundedCornerShape(12.dp))
-                            .padding(horizontal = 12.dp, vertical = 9.dp)
+                            .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(16.dp))
+                            .border(1.dp, barBorder, RoundedCornerShape(16.dp))
+                            .padding(horizontal = 13.dp, vertical = 10.dp)
                     ) {
-                        if (draft.isEmpty()) Text("Napsat zprávu…", fontSize = 13.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f))
+                        if (draft.isEmpty()) Text("Napiš do #${chat.name}…", fontSize = 14.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f))
                         BasicTextField(
                             value = draft,
                             onValueChange = {
@@ -1232,7 +1419,7 @@ private fun QeroThreadView(
                                 if (it.isNotBlank()) manager.notifyTyping(chatId)
                             },
                             maxLines = 4,
-                            textStyle = TextStyle(color = MiuixTheme.colorScheme.onSurface, fontSize = 13.5.sp),
+                            textStyle = TextStyle(color = MiuixTheme.colorScheme.onSurface, fontSize = 14.sp),
                             cursorBrush = SolidColor(sem.accentBlue),
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -1240,7 +1427,7 @@ private fun QeroThreadView(
                     Box(
                         modifier = Modifier
                             .size(40.dp)
-                            .background(if (draft.isNotBlank()) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp))
+                            .background(if (draft.isNotBlank()) outgoingBg else MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp))
                             .clickable(enabled = draft.isNotBlank() && !qero.sendingMessage) {
                                 val textToSend = draft.trim()
                                 val editing = editTarget
@@ -1835,7 +2022,7 @@ private fun QeroInput(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (sem.isDark) Color(0xFF141418) else Color.White, RoundedCornerShape(10.dp))
+            .background(if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color.White, RoundedCornerShape(10.dp))
             .border(1.dp, if (sem.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.1f), RoundedCornerShape(10.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp)
     ) {

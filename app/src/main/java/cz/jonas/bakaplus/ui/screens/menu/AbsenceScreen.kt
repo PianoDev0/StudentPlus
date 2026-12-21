@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -49,7 +50,7 @@ import androidx.compose.ui.unit.sp
 import cz.jonas.bakaplus.data.model.AbsenceDailyDetail
 import cz.jonas.bakaplus.data.model.AbsenceDaySummary
 import cz.jonas.bakaplus.data.model.AbsenceLessonDetail
-import cz.jonas.bakaplus.ui.components.CardListSkeleton
+import cz.jonas.bakaplus.ui.components.AbsenceSkeleton
 import cz.jonas.bakaplus.ui.components.FastCard
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
@@ -172,6 +173,7 @@ fun AbsenceScreen(
         HorizontalPager(
             state = pagerState,
             userScrollEnabled = true,
+            flingBehavior = PagerDefaults.flingBehavior(state = pagerState, snapPositionalThreshold = 0.30f),
             beyondViewportPageCount = 1,
             modifier = Modifier.fillMaxSize()
         ) { activeTab ->
@@ -191,7 +193,7 @@ fun AbsenceScreen(
                 if (absence == null) {
                     item {
                         if (uiState.isLoading) {
-                            CardListSkeleton(count = 5, cardHeight = 84.dp, bottomPadding = PaddingValues())
+                            AbsenceSkeleton()
                         } else {
                             FastCard(Modifier.fillMaxWidth()) {
                                 Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {

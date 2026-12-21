@@ -417,6 +417,15 @@ data class StravaCanteen(
     @SerialName("Street") val street: String = ""
 )
 
+enum class StravaMealStatus { HOLIDAY, FREE, LOCKED, ORDERABLE }
+
+data class StravaStageUpdate(
+    val veta: String,
+    val pocet: Int?,
+    val nelzeObj: String?,
+    val nelzeZm: String?
+)
+
 data class StravaMealItem(
     val veta: String,
     val datum: String,
@@ -424,10 +433,13 @@ data class StravaMealItem(
     val name: String,
     val description: String,
     val allergens: String,
+    val allergenDetails: List<Pair<String, String>> = emptyList(),
     val price: Double,
     val orderedCount: Int,
-    val canOrder: Boolean,
-    val canChange: Boolean,
+    val nelzeObj: String = "",
+    val nelzeZm: String = "",
+    val edupageMetaJson: String? = null,
+    val edupageStav: String = "",
     val isEdupage: Boolean = false
 )
 
@@ -442,6 +454,10 @@ data class StravaParsedData(
     val linked: Boolean,
     val available: Boolean,
     val credit: Double,
+    val canteenName: String = "",
+    val userName: String = "",
+    val canteenNumber: String = "",
+    val hasKonto: Boolean = true,
     val days: List<StravaDayGroup>
 )
 

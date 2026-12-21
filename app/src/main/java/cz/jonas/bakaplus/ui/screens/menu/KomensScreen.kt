@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -60,10 +61,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import cz.jonas.bakaplus.ui.components.CardListSkeleton
 import cz.jonas.bakaplus.ui.components.FastCard
+import cz.jonas.bakaplus.ui.components.KomensSkeleton
+import cz.jonas.bakaplus.ui.components.StudentSearchBar
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
+import cz.jonas.bakaplus.ui.components.matchesSearch
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
 import cz.jonas.bakaplus.ui.viewmodel.AppViewModel
@@ -168,83 +171,36 @@ fun KomensScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Vyhledávací lišta + Nová zpráva
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val inputBg = if (sem.isDark) Color(0xFF101014) else Color.White
-                val inputBorder = if (sem.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(42.dp)
-                        .background(inputBg, RoundedCornerShape(12.dp))
-                        .border(1.dp, inputBorder, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Box(modifier = Modifier.weight(1f)) {
-                        if (searchQuery.isEmpty()) {
-                            Text(
-                                text = "Hledat ve zprávách…",
-                                fontSize = 13.sp,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.7f)
-                            )
-                        }
-                        BasicTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            singleLine = true,
-                            textStyle = TextStyle(color = MiuixTheme.colorScheme.onSurface, fontSize = 13.sp),
-                            cursorBrush = SolidColor(sem.accentBlue),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    if (searchQuery.isNotEmpty()) {
+            StudentSearchBar(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                placeholder = "Hledat ve zprávách…",
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
+                trailingAction = {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .background(sem.accentBlue, RoundedCornerShape(12.dp))
+                            .clickable {
+                                if (uiState.komensMessageTypes.isEmpty()) viewModel.loadKomensMessageTypes()
+                                showComposeSheet = true
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Vymazat",
-                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier
-                                .size(17.dp)
-                                .clickable { searchQuery = "" }
+                            imageVector = Icons.Rounded.EditNote,
+                            contentDescription = "Nová zpráva",
+                            tint = Color.White,
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                 }
-
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .background(sem.accentBlue, RoundedCornerShape(12.dp))
-                        .clickable {
-                            if (uiState.komensMessageTypes.isEmpty()) viewModel.loadKomensMessageTypes()
-                            showComposeSheet = true
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.EditNote,
-                        contentDescription = "Nová zpráva",
-                        tint = Color.White,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-            }
+            )
 
             HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = true,
+                flingBehavior = PagerDefaults.flingBehavior(state = pagerState, snapPositionalThreshold = 0.30f),
                 beyondViewportPageCount = 2,
                 modifier = Modifier.weight(1f).fillMaxWidth()
             ) { activeTab ->
@@ -253,14 +209,10 @@ fun KomensScreen(
                     1 -> uiState.sentMessages
                     else -> uiState.noticeboardMessages
                 }
-                val q = searchQuery.trim().lowercase()
-                val list = remember(rawList, q) {
-                    if (q.isEmpty()) rawList
+                val list = remember(rawList, searchQuery) {
+                    if (searchQuery.isBlank()) rawList
                     else rawList.filter {
-                        it.raw.subject.lowercase().contains(q) ||
-                            it.raw.sender.lowercase().contains(q) ||
-                            it.raw.receiver.lowercase().contains(q) ||
-                            it.plainPreview.lowercase().contains(q)
+                        matchesSearch(searchQuery, it.raw.subject, it.raw.sender, it.raw.receiver, it.plainPreview)
                     }
                 }
                 val isLoadingThisTab = (activeTab == 2 && uiState.isNoticeboardLoading) ||
@@ -283,7 +235,7 @@ fun KomensScreen(
                         item(key = "komens_empty_$activeTab") {
                             when {
                                 isLoadingThisTab -> {
-                                    CardListSkeleton(count = 5, cardHeight = 90.dp, bottomPadding = PaddingValues())
+                                    KomensSkeleton()
                                 }
                                 activeTab == 2 && !uiState.noticeboardError.isNullOrBlank() -> {
                                     FastCard(Modifier.fillMaxWidth()) {
@@ -322,7 +274,7 @@ fun KomensScreen(
                                                 modifier = Modifier.size(32.dp)
                                             )
                                             Text(
-                                                text = if (q.isNotEmpty()) "Nic neodpovídá hledání" else when (activeTab) {
+                                                text = if (searchQuery.isNotBlank()) "Nic neodpovídá hledání" else when (activeTab) {
                                                     0 -> "Žádné přijaté zprávy"
                                                     1 -> "Žádné odeslané zprávy"
                                                     else -> "Žádné příspěvky na nástěnce"
@@ -378,7 +330,7 @@ fun KomensScreen(
         onDismissFinished = { if (selectedMessage == null) cachedMsg = null }
     ) {
         val m = displayMsg ?: return@OverlayBottomSheet
-        val cardBg = if (sem.isDark) Color(0xFF121216) else Color(0xFFF4F6FA)
+        val cardBg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color(0xFFF4F6FA)
         val borderCol = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
 
         Column(
@@ -722,7 +674,7 @@ private fun KomensComposeSheet(
         backgroundColor = sem.sheetBackground,
         onDismissRequest = onDismiss
     ) {
-        val cardBg = if (sem.isDark) Color(0xFF121216) else Color(0xFFF4F6FA)
+        val cardBg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color(0xFFF4F6FA)
         val borderCol = if (sem.isDark) Color.White.copy(alpha = 0.1f) else Color.Black.copy(alpha = 0.08f)
 
         Column(

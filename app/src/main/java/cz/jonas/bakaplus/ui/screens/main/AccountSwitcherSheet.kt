@@ -125,7 +125,7 @@ fun AccountSwitcherSheet(
             viewModel.closeAccountSwitcher()
         }
     ) {
-        val cardBg = if (sem.isDark) Color(0xFF121216) else Color(0xFFF4F6FA)
+        val cardBg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color(0xFFF4F6FA)
         val borderColor = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
 
         Column(

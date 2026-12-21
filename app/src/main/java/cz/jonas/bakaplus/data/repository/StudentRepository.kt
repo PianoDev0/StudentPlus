@@ -12,10 +12,12 @@ import cz.jonas.bakaplus.data.model.SchoolInfo
 import cz.jonas.bakaplus.data.model.SessionPayload
 import cz.jonas.bakaplus.data.model.StravaCanteen
 import cz.jonas.bakaplus.data.model.StravaParsedData
+import cz.jonas.bakaplus.data.model.StravaStageUpdate
 import cz.jonas.bakaplus.data.model.StravaSummary
 import cz.jonas.bakaplus.data.model.TimetableDay
 import cz.jonas.bakaplus.data.model.TransitConnectionsResponse
 import cz.jonas.bakaplus.data.model.TransitStop
+import kotlinx.coroutines.flow.Flow
 
 interface StudentRepository {
     suspend fun getSchools(): Result<List<SchoolInfo>>
@@ -104,9 +106,11 @@ interface StudentRepository {
     suspend fun saveStravaCredentials(token: String, cislo: String, jmeno: String, heslo: String): Result<StravaSummary>
     suspend fun unlinkStrava(token: String): Result<Unit>
     suspend fun fetchStravaMenu(token: String, accountId: String, preferEdupage: Boolean = false): Result<StravaParsedData>
-    suspend fun stageStravaMeal(token: String, veta: String, pocet: Int): Result<Unit>
+    suspend fun stageStravaMeal(token: String, veta: String, pocet: Int): Result<List<StravaStageUpdate>>
+    suspend fun orderEdupageMeal(token: String, accountId: String, edupageMetaJson: String, targetPocet: Int): Result<Unit>
     suspend fun saveStravaOrders(token: String, changes: List<Pair<String, Int>>): Result<Unit>
 
+    fun streamHistory(token: String, accountId: String): Flow<HistorySubjectGroup>
     suspend fun fetchHistory(token: String, accountId: String): Result<List<HistorySubjectGroup>>
     suspend fun submitAbsenceExcuse(token: String, accountId: String, dateFrom: String, dateTo: String, text: String): Result<Unit>
 

@@ -448,18 +448,25 @@ class QeroManager(
         }
     }
 
-    fun refreshAll() {
+    fun refreshAll(showFeedback: Boolean = false) {
         if (currentToken.isBlank()) return
         scope.launch {
-            coroutineScope {
-                val fJob = async { runCatching { fetchFriends() } }
-                val cJob = async { runCatching { fetchChats() } }
-                val rJob = async { runCatching { fetchRequests() } }
-                fJob.await()
-                cJob.await()
-                rJob.await()
+            _state.update { it.copy(refreshing = true) }
+            val ok = runCatching {
+                coroutineScope {
+                    val fJob = async { runCatching { fetchFriends() } }
+                    val cJob = async { runCatching { fetchChats() } }
+                    val rJob = async { runCatching { fetchRequests() } }
+                    fJob.await()
+                    cJob.await()
+                    rJob.await()
+                }
+                syncStompSubscriptions()
+            }.isSuccess
+            _state.update { it.copy(refreshing = false) }
+            if (showFeedback) {
+                onToast(if (ok) "Chat aktualizován" else "Aktualizace chatu selhala", !ok)
             }
-            syncStompSubscriptions()
         }
     }
 
@@ -1457,13 +1464,25 @@ class QeroManager(
         private fun hasJwtSessionId(token: String): Boolean =
             !decodeJwtJson(token)?.optString("sid", "").isNullOrBlank()
 
+        private val subMilliRegex = Regex("\\.(\\d{3})\\d+")
+
         fun parseQeroTimestampMs(raw: String?): Long {
             if (raw.isNullOrBlank()) return 0L
-            return runCatching { Instant.parse(raw.trim()).toEpochMilli() }
-                .recoverCatching { OffsetDateTime.parse(raw.trim()).toInstant().toEpochMilli() }
+            val trimmed = raw.trim()
+            trimmed.toLongOrNull()?.let { num ->
+                return if (num < 1_000_000_000_000L) num * 1000L else num
+            }
+            val normalized = trimmed
+                .replace(Regex("^(\\d{4}-\\d{2}-\\d{2})\\s+"), "$1T")
+                .replace(subMilliRegex, ".$1")
+            return runCatching { Instant.parse(normalized).toEpochMilli() }
+                .recoverCatching { OffsetDateTime.parse(normalized).toInstant().toEpochMilli() }
                 .recoverCatching {
-                    LocalDateTime.parse(raw.trim().replace(' ', 'T'))
+                    LocalDateTime.parse(normalized)
                         .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                }
+                .recoverCatching {
+                    Instant.parse(trimmed).toEpochMilli()
                 }
                 .getOrDefault(0L)
         }

@@ -23,8 +23,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -39,19 +42,25 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DinnerDining
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Eco
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.FreeBreakfast
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LunchDining
 import androidx.compose.material.icons.rounded.MoveToInbox
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
@@ -61,6 +70,7 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.SoupKitchen
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -78,6 +88,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -90,13 +101,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cz.jonas.bakaplus.BuildConfig
 import cz.jonas.bakaplus.data.model.CertificateTerm
+import cz.jonas.bakaplus.data.model.StravaDayGroup
+import cz.jonas.bakaplus.data.model.StravaMealItem
+import cz.jonas.bakaplus.data.model.StravaMealStatus
 import cz.jonas.bakaplus.data.repository.AppThemeMode
 import cz.jonas.bakaplus.data.repository.MainTab
 import cz.jonas.bakaplus.system.DeviceSupport
 import cz.jonas.bakaplus.ui.components.CardListSkeleton
 import cz.jonas.bakaplus.ui.components.FastCard
+import cz.jonas.bakaplus.ui.components.HistorySkeleton
+import cz.jonas.bakaplus.ui.components.MeasuresSkeleton
+import cz.jonas.bakaplus.ui.components.StravaSkeleton
+import cz.jonas.bakaplus.ui.components.StudentSearchBar
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
+import cz.jonas.bakaplus.ui.components.SubjectIconBadge
+import cz.jonas.bakaplus.ui.components.matchesSearch
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.DirectionsBus
 import cz.jonas.bakaplus.ui.viewmodel.MenuSection
@@ -114,6 +134,7 @@ import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -136,7 +157,10 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollHorizontal
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.springAnimateToPage
+import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.temporal.WeekFields
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -156,9 +180,13 @@ fun MeasuresScreen(uiState: AppUiState, bottomPadding: PaddingValues) {
     ) {
         if (uiState.measures.isEmpty()) {
             item {
-                FastCard(Modifier.fillMaxWidth()) {
-                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                        Text("Žádná opatření ani pochvaly", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                if (uiState.isLoading) {
+                    MeasuresSkeleton()
+                } else {
+                    FastCard(Modifier.fillMaxWidth()) {
+                        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                            Text("Žádná opatření ani pochvaly", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        }
                     }
                 }
             }
@@ -176,14 +204,64 @@ fun MeasuresScreen(uiState: AppUiState, bottomPadding: PaddingValues) {
     }
 }
 
+private fun parseStravaDateSafe(raw: String): LocalDate? = runCatching {
+    val clean = raw.trim()
+    if (clean.contains(".")) {
+        val parts = clean.split(".").map { it.trim() }
+        if (parts.size >= 3) {
+            return@runCatching LocalDate.of(parts[2].take(4).toInt(), parts[1].toInt(), parts[0].toInt())
+        }
+    }
+    LocalDate.parse(clean.take(10))
+}.getOrNull()
+
+private fun formatHistoryDate(raw: String): String {
+    val d = parseStravaDateSafe(raw) ?: return raw.take(10)
+    return "${d.dayOfMonth}. ${d.monthValue}. ${d.year}"
+}
+
+private fun dayShortCz(d: LocalDate): String = when (d.dayOfWeek) {
+    DayOfWeek.MONDAY -> "Po"
+    DayOfWeek.TUESDAY -> "Út"
+    DayOfWeek.WEDNESDAY -> "St"
+    DayOfWeek.THURSDAY -> "Čt"
+    DayOfWeek.FRIDAY -> "Pá"
+    DayOfWeek.SATURDAY -> "So"
+    DayOfWeek.SUNDAY -> "Ne"
+    null -> ""
+}
+
+private fun mealKindMeta(meal: StravaMealItem): Pair<ImageVector, Color> {
+    val d = meal.kind.lowercase()
+    val n = meal.name.lowercase()
+    return when {
+        d.contains("polév") || n.contains("polév") -> Icons.Rounded.SoupKitchen to Color(0xFFF59E0B)
+        d.contains("salát") || n.contains("salát") -> Icons.Rounded.Eco to Color(0xFF22C55E)
+        d.contains("kompot") || n.contains("kompot") -> Icons.Rounded.Eco to Color(0xFFEC4899)
+        d.contains("nápoj") || n.contains("nápoj") || d.contains("čaj") || n.contains("čaj") || d.contains("voda") ->
+            Icons.Rounded.Coffee to Color(0xFF06B6D4)
+        d.contains("sníd") || n.contains("sníd") -> Icons.Rounded.FreeBreakfast to Color(0xFFF97316)
+        d.contains("svač") || n.contains("svač") || d.contains("přesníd") -> Icons.Rounded.LunchDining to Color(0xFFF43F5E)
+        d.contains("večeř") || n.contains("večeř") -> Icons.Rounded.DinnerDining to Color(0xFFA855F7)
+        else -> Icons.Rounded.Restaurant to Color(0xFF3B82F6)
+    }
+}
+
 @Composable
 fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: PaddingValues) {
     val sem = LocalStudentColors.current
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    val pickerState = rememberLazyListState()
     var canteenQuery by remember { mutableStateOf("") }
     var cislo by remember(uiState.stravaSummary.cislo) { mutableStateOf(uiState.stravaSummary.cislo) }
     var jmeno by remember(uiState.stravaSummary.jmeno) { mutableStateOf(uiState.stravaSummary.jmeno) }
     var heslo by remember { mutableStateOf("") }
-    var selectedDayIndex by remember { mutableIntStateOf(-1) } // -1 = Všechny dny
+    var showConnectForm by remember { mutableStateOf(false) }
+    var confirmUnlink by remember { mutableStateOf(false) }
+    var expandedAllergenVeta by remember { mutableStateOf<String?>(null) }
+    var activeDayDatum by remember { mutableStateOf("") }
+    var lastScrolledDataRef by remember { mutableStateOf<Any?>(null) }
 
     LaunchedEffect(Unit) {
         viewModel.loadStravaCanteens()
@@ -193,139 +271,407 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
     val activeAccount = uiState.linkedAccounts.firstOrNull { it.id == uiState.activeAccountId }
     val data = uiState.stravaData
     val filteredCanteens = remember(uiState.stravaCanteens, canteenQuery) {
-        val q = canteenQuery.trim().lowercase()
-        if (q.length < 2) emptyList()
+        if (canteenQuery.trim().length < 2) emptyList()
         else uiState.stravaCanteens.filter {
-            it.id.contains(q) || it.name.lowercase().contains(q) ||
-                it.city.lowercase().contains(q) || it.street.lowercase().contains(q)
-        }.take(6)
+            matchesSearch(canteenQuery, it.id, it.name, it.city, it.street)
+        }.take(20)
     }
 
-    val innerPadding = bottomPadding
-    run {
-        Box(modifier = Modifier.fillMaxSize()) {
-            LazyColumn(
+    val today = remember { LocalDate.now() }
+    val weekGroups = remember(data?.days) {
+        val list = data?.days.orEmpty()
+        if (list.isEmpty()) emptyList()
+        else {
+            val wf = WeekFields.ISO
+            list.groupBy { day ->
+                val d = parseStravaDateSafe(day.datum)
+                if (d != null) "${d.get(wf.weekBasedYear())}-W${d.get(wf.weekOfWeekBasedYear())}" else "other"
+            }.values.toList()
+        }
+    }
+
+    // Index každé položky dne v LazyColumn pro plynulé přeskočení z horního day pickeru
+    val dayLazyIndexMap = remember(weekGroups, data?.source, data?.hasKonto) {
+        val map = mutableMapOf<String, Int>()
+        var idx = 0
+        if (activeAccount?.provider == "edupage" && data?.linked == true) idx++ // source switcher
+        idx++ // canteen header
+        if (data?.hasKonto != false) idx++ // konto card
+        weekGroups.forEach { wDays ->
+            idx++ // week divider
+            wDays.forEach { day ->
+                map[day.datum] = idx
+                idx++
+            }
+        }
+        map
+    }
+
+    LaunchedEffect(data) {
+        if (data != null && data.days.isNotEmpty() && data !== lastScrolledDataRef) {
+            lastScrolledDataRef = data
+            val targetDay = data.days.firstOrNull { day ->
+                val d = parseStravaDateSafe(day.datum)
+                d != null && !d.isBefore(today)
+            } ?: data.days.last()
+            activeDayDatum = targetDay.datum
+            val targetIdx = dayLazyIndexMap[targetDay.datum]
+            if (targetIdx != null) {
+                listState.scrollToItem(targetIdx)
+            }
+            val pickerIdx = data.days.indexOfFirst { it.datum == targetDay.datum }
+            if (pickerIdx >= 0) {
+                pickerState.scrollToItem((pickerIdx - 1).coerceAtLeast(0))
+            }
+        }
+    }
+
+    val liveKonto = remember(data, uiState.stravaChanges) {
+        if (data == null) 0.0
+        else {
+            var k = data.credit
+            data.days.forEach { day ->
+                day.meals.forEach { meal ->
+                    val eff = uiState.stravaChanges[meal.veta]
+                    if (eff != null && eff != meal.orderedCount) {
+                        k -= (eff - meal.orderedCount) * meal.price
+                    }
+                }
+            }
+            k
+        }
+    }
+
+    val needsConnect = showConnectForm || (data == null && !uiState.stravaLoading) || (data != null && !data.linked && !data.available)
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (uiState.stravaLoading && data == null && !showConnectForm) {
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .overScrollVertical(),
+                    .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = bottomPadding.calculateBottomPadding() + 16.dp)
+            ) {
+                StravaSkeleton()
+            }
+        } else if (needsConnect) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().overScrollVertical(),
                 overscrollEffect = null,
-                contentPadding = PaddingValues(
-                    start = 12.dp,
-                    end = 12.dp,
-                    top = 8.dp,
-                    bottom = innerPadding.calculateBottomPadding() + if (uiState.stravaChanges.isNotEmpty()) 80.dp else 20.dp
-                ),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = bottomPadding.calculateBottomPadding() + 20.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (uiState.stravaLoading && data == null) {
-                    item { CardListSkeleton(count = 5, cardHeight = 104.dp, bottomPadding = PaddingValues()) }
-                } else if (data == null || (!data.linked && !data.available)) {
+                if (showConnectForm && data?.available == true) {
                     item {
-                        FastCard(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("Připojit Strava.cz", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Surface(
+                            modifier = Modifier.clickable { showConnectForm = false },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MiuixTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            Text("← Zpět na EduPage jídelnu", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+                        }
+                    }
+                }
+                item {
+                    FastCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .background(Color(0xFFF97316).copy(alpha = 0.16f), RoundedCornerShape(13.dp))
+                                        .border(1.dp, Color(0xFFF97316).copy(alpha = 0.3f), RoundedCornerShape(13.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Rounded.Restaurant, contentDescription = null, tint = Color(0xFFF97316), modifier = Modifier.size(22.dp))
+                                }
+                                Column {
+                                    Text("Připojit Strava.cz", fontSize = 16.sp, fontWeight = FontWeight.Black)
+                                    Text("Objednávání obědů, alergeny a stav konta", fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                }
+                            }
+                            if (activeAccount?.provider == "edupage" && data?.available == false) {
                                 Text(
-                                    "Vyhledej jídelnu podle města nebo názvu a přihlas se svým účtem Strava.cz.",
-                                    fontSize = 12.5.sp,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    "Tato škola nepoužívá EduPage jídelnu – můžeš připojit Strava.cz.",
+                                    fontSize = 12.sp,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))
+                                        .padding(10.dp)
                                 )
-                                TextField(
-                                    value = canteenQuery,
-                                    onValueChange = { canteenQuery = it },
-                                    label = "Hledat jídelnu (název, město, ID)…",
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                filteredCanteens.forEach { c ->
-                                    Surface(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable {
-                                                cislo = c.id
-                                                canteenQuery = ""
-                                            },
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = MiuixTheme.colorScheme.surfaceContainerHigh
-                                    ) {
-                                        Column(Modifier.padding(10.dp)) {
-                                            Text("${c.id} • ${c.name}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                            val loc = listOf(c.city, c.street).filter { it.isNotBlank() }.joinToString(", ")
-                                            if (loc.isNotBlank()) {
-                                                Text(loc, fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                                            }
-                                        }
+                            }
+                            StudentSearchBar(
+                                query = canteenQuery,
+                                onQueryChange = { canteenQuery = it },
+                                placeholder = "Vyhledat jídelnu (město, název, ID)…"
+                            )
+                            filteredCanteens.forEach { c ->
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            cislo = c.id
+                                            canteenQuery = ""
+                                        },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MiuixTheme.colorScheme.surfaceContainerHigh
+                                ) {
+                                    Column(Modifier.padding(10.dp)) {
+                                        Text(c.name, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        val loc = listOf(c.street, c.city).filter { it.isNotBlank() }.joinToString(", ")
+                                        Text("${if (loc.isNotBlank()) "$loc • " else ""}ID: ${c.id}", fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                                     }
                                 }
-                                TextField(
-                                    value = cislo,
-                                    onValueChange = { cislo = it },
-                                    label = "Číslo jídelny",
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                TextField(
-                                    value = jmeno,
-                                    onValueChange = { jmeno = it },
-                                    label = "Uživatelské jméno",
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                TextField(
-                                    value = heslo,
-                                    onValueChange = { heslo = it },
-                                    label = "Heslo",
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Button(
-                                    onClick = { viewModel.connectStrava(cislo, jmeno, heslo) },
-                                    enabled = !uiState.stravaLoading,
-                                    colors = ButtonDefaults.buttonColorsPrimary(),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(if (uiState.stravaLoading) "Připojuji…" else "Připojit Strava.cz", color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(Modifier.weight(1f)) {
+                                    TextField(value = cislo, onValueChange = { cislo = it }, label = "ID", modifier = Modifier.fillMaxWidth())
                                 }
-                                if (activeAccount?.provider == "edupage") {
-                                    Button(
-                                        onClick = { viewModel.loadStravaMenu(preferEdupage = true) },
-                                        enabled = !uiState.stravaLoading,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text("Načíst jídelnu z EduPage")
+                                Box(Modifier.weight(2f)) {
+                                    TextField(value = jmeno, onValueChange = { jmeno = it }, label = "Uživatel", modifier = Modifier.fillMaxWidth())
+                                }
+                            }
+                            TextField(
+                                value = heslo,
+                                onValueChange = { heslo = it },
+                                label = "Heslo",
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xFFF97316).copy(alpha = 0.2f), RoundedCornerShape(12.dp))
+                                    .border(1.dp, Color(0xFFF97316).copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                    .clickable(enabled = !uiState.stravaLoading) { viewModel.connectStrava(cislo, jmeno, heslo) }
+                                    .padding(vertical = 13.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (uiState.stravaLoading) "Připojuji…" else "Přihlásit a propojit účet",
+                                    color = Color(0xFFFB923C),
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 13.5.sp
+                                )
+                            }
+                            if (activeAccount?.provider == "edupage") {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth().clickable(enabled = !uiState.stravaLoading) {
+                                        showConnectForm = false
+                                        viewModel.loadStravaMenu(preferEdupage = true)
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MiuixTheme.colorScheme.surfaceContainerHigh
+                                ) {
+                                    Box(Modifier.padding(vertical = 11.dp), contentAlignment = Alignment.Center) {
+                                        Text("Načíst jídelnu z EduPage", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
                         }
                     }
-                } else {
-                    item {
+                }
+            }
+        } else if (data != null) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Horní posuvný výběr dnů (1:1 se StravaView.svelte)
+                if (data.days.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 6.dp)
+                            .background(if (sem.isDark) Color(0xFF121216) else Color.White, RoundedCornerShape(14.dp))
+                            .border(1.dp, if (sem.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+                            .padding(7.dp)
+                    ) {
+                        LazyRow(
+                            state = pickerState,
+                            modifier = Modifier.fillMaxWidth().overScrollHorizontal(),
+                            overscrollEffect = null,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            itemsIndexed(data.days, key = { _, d -> d.datum }) { idx, day ->
+                                val d = parseStravaDateSafe(day.datum)
+                                val isToday = d == today
+                                val isPast = d != null && d.isBefore(today)
+                                val isActive = activeDayDatum == day.datum
+                                val tileBg = when {
+                                    isToday -> sem.accentBlue
+                                    isActive -> if (sem.isDark) Color.White.copy(alpha = 0.14f) else Color(0xFFE2E8F0)
+                                    else -> if (sem.isDark) Color(0xFF1E1E24) else Color(0xFFF8FAFC)
+                                }
+                                val tileBorder = when {
+                                    isToday -> sem.accentBlue
+                                    isActive -> if (sem.isDark) Color.White.copy(alpha = 0.24f) else Color(0xFFCBD5E1)
+                                    else -> if (sem.isDark) Color.White.copy(alpha = 0.06f) else Color(0xFFE2E8F0)
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .width(54.dp)
+                                        .height(60.dp)
+                                        .alpha(if (isPast && !isActive && !isToday) 0.42f else 1f)
+                                        .background(tileBg, RoundedCornerShape(10.dp))
+                                        .border(1.dp, tileBorder, RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            activeDayDatum = day.datum
+                                            val tIdx = dayLazyIndexMap[day.datum]
+                                            if (tIdx != null) {
+                                                scope.launch { listState.animateScrollToItem(tIdx) }
+                                            }
+                                            scope.launch { pickerState.animateScrollToItem((idx - 1).coerceAtLeast(0)) }
+                                        },
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = d?.let(::dayShortCz) ?: day.displayTitle.take(2),
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isToday) Color.White.copy(alpha = 0.85f) else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
+                                    Text(
+                                        text = d?.dayOfMonth?.toString() ?: day.datum.substringBefore("."),
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = if (isToday) Color.White else MiuixTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(1f).fillMaxWidth().overScrollVertical(),
+                    overscrollEffect = null,
+                    contentPadding = PaddingValues(
+                        start = 12.dp,
+                        end = 12.dp,
+                        top = 4.dp,
+                        bottom = bottomPadding.calculateBottomPadding() + if (uiState.stravaChanges.isNotEmpty()) 84.dp else 20.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (activeAccount?.provider == "edupage" && data.linked) {
+                        item(key = "strava_source_switch") {
+                            Row(
+                                modifier = Modifier
+                                    .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(12.dp))
+                                    .padding(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                listOf("edupage" to "EduPage", "strava" to "Strava.cz").forEach { (src, label) ->
+                                    val sel = data.source == src
+                                    Box(
+                                        modifier = Modifier
+                                            .background(if (sel) sem.accentBlue else Color.Transparent, RoundedCornerShape(9.dp))
+                                            .clickable {
+                                                if (src == "strava" && !uiState.stravaSummary.isLinked) showConnectForm = true
+                                                else viewModel.loadStravaMenu(preferEdupage = src == "edupage")
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                                    ) {
+                                        Text(label, fontSize = 12.sp, fontWeight = FontWeight.Black, color = if (sel) Color.White else MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Hlavička jídelny
+                    item(key = "strava_header") {
                         FastCard(Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .background(sem.accentBlue.copy(alpha = 0.16f), RoundedCornerShape(13.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Rounded.Restaurant, contentDescription = null, tint = sem.accentBlue, modifier = Modifier.size(22.dp))
+                                }
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    val srcLabel = if (data.source == "edupage") "EduPage Jídelna" else "Strava.cz #${uiState.stravaSummary.cislo}"
-                                    Text(srcLabel, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                    if (uiState.stravaSummary.jmeno.isNotBlank() && data.source != "edupage") {
-                                        Text(
-                                            uiState.stravaSummary.jmeno,
-                                            fontSize = 12.sp,
-                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                        )
+                                    Text(
+                                        text = data.canteenName.ifBlank { if (data.source == "edupage") "EduPage jídelna" else "Školní jídelna" },
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Black,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val sub = buildString {
+                                        append(data.userName.ifBlank { uiState.stravaSummary.jmeno.ifBlank { "Uživatel" } })
+                                        if (data.source != "edupage") {
+                                            val num = data.canteenNumber.ifBlank { uiState.stravaSummary.cislo }
+                                            if (num.isNotBlank()) append(" • Číslo $num")
+                                        }
                                     }
-                                    if (data.credit > 0.0 || data.source != "edupage") {
-                                        Text(
-                                            text = "Konto: ${String.format("%.2f", data.credit)} Kč",
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = sem.positive
-                                        )
+                                    Text(sub, fontSize = 11.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1)
+                                }
+                                if (data.source == "edupage" && !uiState.stravaSummary.isLinked) {
+                                    Surface(
+                                        modifier = Modifier.clickable { showConnectForm = true },
+                                        shape = RoundedCornerShape(9.dp),
+                                        color = MiuixTheme.colorScheme.surfaceContainerHigh
+                                    ) {
+                                        Text("Strava.cz", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                                    }
+                                } else if (data.source != "edupage") {
+                                    if (confirmUnlink) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Surface(
+                                                modifier = Modifier.clickable {
+                                                    confirmUnlink = false
+                                                    viewModel.unlinkStrava()
+                                                },
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = sem.danger.copy(alpha = 0.2f)
+                                            ) {
+                                                Text("Odpojit?", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = sem.danger, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
+                                            }
+                                            Surface(
+                                                modifier = Modifier.clickable { confirmUnlink = false },
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = MiuixTheme.colorScheme.surfaceContainerHigh
+                                            ) {
+                                                Text("Zrušit", fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
+                                            }
+                                        }
+                                    } else {
+                                        Surface(
+                                            modifier = Modifier.clickable { confirmUnlink = true },
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = sem.danger.copy(alpha = 0.14f)
+                                        ) {
+                                            Text("Odpojit", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = sem.danger, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                                        }
                                     }
                                 }
-                                if (data.source != "edupage") {
-                                    Button(onClick = { viewModel.unlinkStrava() }) {
-                                        Text("Odpojit", color = sem.danger, fontSize = 12.sp)
-                                    }
+                            }
+                        }
+                    }
+
+                    // Karta Konto
+                    if (data.hasKonto) {
+                        item(key = "strava_konto") {
+                            FastCard(Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 15.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Konto", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                    Text(
+                                        text = "${String.format(Locale.US, "%.2f", liveKonto).replace('.', ',')} Kč",
+                                        fontSize = 21.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = if (sem.isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
+                                    )
                                 }
                             }
                         }
@@ -340,143 +686,223 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
                             }
                         }
                     } else {
-                        item {
-                            LazyRow(
-                                modifier = Modifier.fillMaxWidth().overScrollHorizontal(),
-                                overscrollEffect = null,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                item {
-                                    val sel = selectedDayIndex < 0
-                                    Surface(
-                                        modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { selectedDayIndex = -1 },
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = if (sel) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh
-                                    ) {
-                                        Text(
-                                            "Vše (${data.days.size})",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (sel) Color.White else MiuixTheme.colorScheme.onSurface,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                        )
-                                    }
-                                }
-                                itemsIndexed(data.days) { idx, day ->
-                                    val sel = selectedDayIndex == idx
-                                    val hasOrdered = day.meals.any { it.orderedCount > 0 }
-                                    Surface(
-                                        modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { selectedDayIndex = idx },
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = when {
-                                            sel -> sem.accentBlue
-                                            hasOrdered -> sem.positive.copy(alpha = 0.16f)
-                                            else -> MiuixTheme.colorScheme.surfaceContainerHigh
-                                        }
-                                    ) {
-                                        Text(
-                                            day.displayTitle,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = when {
-                                                sel -> Color.White
-                                                hasOrdered -> sem.positive
-                                                else -> MiuixTheme.colorScheme.onSurface
-                                            },
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                        )
-                                    }
+                        weekGroups.forEachIndexed { wIdx, wDays ->
+                            val firstD = parseStravaDateSafe(wDays.first().datum)
+                            val lastD = parseStravaDateSafe(wDays.last().datum)
+                            val rangeText = if (firstD != null && lastD != null) {
+                                "${firstD.dayOfMonth}. ${firstD.monthValue}. – ${lastD.dayOfMonth}. ${lastD.monthValue}."
+                            } else "${wDays.first().datum} – ${wDays.last().datum}"
+
+                            item(key = "strava_week_$wIdx") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(Modifier.weight(1f).height(1.dp).background(MiuixTheme.colorScheme.outline.copy(alpha = 0.22f)))
+                                    Text(rangeText, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                    Box(Modifier.weight(1f).height(1.dp).background(MiuixTheme.colorScheme.outline.copy(alpha = 0.22f)))
                                 }
                             }
-                        }
 
-                        val visibleDays = if (selectedDayIndex in data.days.indices) {
-                            listOf(data.days[selectedDayIndex])
-                        } else {
-                            data.days
-                        }
+                            items(wDays, key = { it.datum }) { day ->
+                                val d = parseStravaDateSafe(day.datum)
+                                val isToday = d == today
+                                val isPast = d != null && d.isBefore(today)
 
-                        items(visibleDays, key = { it.datum }) { day ->
-                            FastCard(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(day.displayTitle, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                    day.meals.forEach { meal ->
-                                        val ordered = meal.orderedCount > 0
-                                        val staging = uiState.stravaStagingVeta == meal.veta
-                                        val tileBg = if (ordered) sem.positive.copy(alpha = 0.12f)
-                                        else MiuixTheme.colorScheme.surfaceContainerHigh
-                                        Surface(
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .alpha(if (isPast) 0.52f else 1f),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    // Levý kruh dne (1:1 se StravaView.svelte)
+                                    Box(modifier = Modifier.padding(top = 4.dp).size(44.dp)) {
+                                        Column(
                                             modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .clickable(enabled = !meal.isEdupage && meal.canChange && !staging) {
-                                                    viewModel.toggleStravaMeal(meal)
-                                                },
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = tileBg
+                                                .fillMaxSize()
+                                                .background(
+                                                    if (isToday) sem.accentBlue.copy(alpha = 0.2f) else MiuixTheme.colorScheme.surfaceContainer,
+                                                    CircleShape
+                                                )
+                                                .border(
+                                                    1.dp,
+                                                    if (isToday) sem.accentBlue.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.1f),
+                                                    CircleShape
+                                                ),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center
                                         ) {
-                                            Column(
+                                            Text(
+                                                text = d?.let(::dayShortCz) ?: day.displayTitle.take(2),
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isToday) Color(0xFF60A5FA) else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                            )
+                                            Text(
+                                                text = d?.dayOfMonth?.toString() ?: day.datum.substringBefore("."),
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Black,
+                                                color = if (isToday) Color(0xFF60A5FA) else MiuixTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                        if (isToday) {
+                                            Box(
                                                 modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .then(
-                                                        if (ordered) Modifier.border(1.dp, sem.positive.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                                                        else Modifier
-                                                    )
-                                                    .padding(11.dp),
-                                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
+                                                    .align(Alignment.TopEnd)
+                                                    .size(10.dp)
+                                                    .background(sem.accentBlue, CircleShape)
+                                                    .border(2.dp, if (sem.isDark) Color.Black else Color.White, CircleShape)
+                                            )
+                                        }
+                                    }
+
+                                    // Karty jídel pro daný den
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        day.meals.forEach { meal ->
+                                            val effectivePocet = uiState.stravaChanges[meal.veta] ?: meal.orderedCount
+                                            val status = viewModel.getStravaMealStatus(meal, effectivePocet)
+                                            val ordered = effectivePocet > 0
+                                            val staging = uiState.stravaStagingVeta == meal.veta
+                                            val (mealIcon, mealTint) = mealKindMeta(meal)
+                                            val showAllergens = expandedAllergenVeta == meal.veta
+
+                                            if (status == StravaMealStatus.HOLIDAY) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(13.dp))
+                                                        .border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(13.dp))
+                                                        .padding(14.dp),
+                                                    contentAlignment = Alignment.Center
                                                 ) {
-                                                    Text(
-                                                        text = meal.kind.ifBlank { "Jídlo" },
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = if (ordered) sem.positive else sem.accentBlue
-                                                    )
+                                                    Text(meal.name, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                                }
+                                            } else {
+                                                val tileBg = if (ordered) {
+                                                    if (sem.isDark) sem.accentBlue.copy(alpha = 0.12f) else Color(0xFFEFF6FF)
+                                                } else {
+                                                    MiuixTheme.colorScheme.surfaceContainer
+                                                }
+                                                val tileBorder = if (ordered) sem.accentBlue.copy(alpha = 0.5f)
+                                                else if (sem.isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.07f)
+                                                val clickableMeal = status == StravaMealStatus.ORDERABLE && !isPast && !uiState.stravaLoading
+
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .alpha(if (status == StravaMealStatus.LOCKED) 0.52f else 1f)
+                                                        .clip(RoundedCornerShape(13.dp))
+                                                        .background(tileBg)
+                                                        .border(1.dp, tileBorder, RoundedCornerShape(13.dp))
+                                                        .clickable(enabled = clickableMeal) {
+                                                            viewModel.toggleStravaMeal(meal, day.meals)
+                                                        }
+                                                        .padding(12.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                                ) {
                                                     Row(
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                        verticalAlignment = Alignment.CenterVertically
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                        verticalAlignment = Alignment.Top
                                                     ) {
-                                                        if (meal.price > 0) {
-                                                            Text(
-                                                                "${meal.price.roundToInt()} Kč",
-                                                                fontSize = 11.sp,
-                                                                fontWeight = FontWeight.SemiBold,
-                                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                                            )
+                                                        if (status == StravaMealStatus.ORDERABLE || status == StravaMealStatus.LOCKED) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .padding(top = 2.dp)
+                                                                    .size(20.dp)
+                                                                    .background(if (ordered) sem.accentBlue else Color.White.copy(alpha = 0.06f), CircleShape)
+                                                                    .border(
+                                                                        1.2.dp,
+                                                                        if (ordered) sem.accentBlue else MiuixTheme.colorScheme.outline.copy(alpha = 0.35f),
+                                                                        CircleShape
+                                                                    ),
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                if (staging) {
+                                                                    CircularProgressIndicator(size = 11.dp)
+                                                                } else if (ordered) {
+                                                                    Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                                                }
+                                                            }
                                                         }
-                                                        val actionLabel = when {
-                                                            staging -> "…"
-                                                            ordered -> "✓ Objednáno"
-                                                            meal.isEdupage -> "Info"
-                                                            meal.canChange -> "Objednat"
-                                                            else -> "Uzavřeno"
+                                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                                verticalAlignment = Alignment.CenterVertically
+                                                            ) {
+                                                                Row(
+                                                                    modifier = Modifier.weight(1f),
+                                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                                    verticalAlignment = Alignment.CenterVertically
+                                                                ) {
+                                                                    Box(
+                                                                        modifier = Modifier
+                                                                            .size(20.dp)
+                                                                            .background(mealTint.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
+                                                                            .border(0.8.dp, mealTint.copy(alpha = 0.25f), RoundedCornerShape(6.dp)),
+                                                                        contentAlignment = Alignment.Center
+                                                                    ) {
+                                                                        Icon(mealIcon, contentDescription = null, tint = mealTint, modifier = Modifier.size(12.dp))
+                                                                    }
+                                                                    Text(
+                                                                        text = meal.kind.ifBlank { "Oběd" },
+                                                                        fontSize = 11.sp,
+                                                                        fontWeight = FontWeight.SemiBold,
+                                                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis
+                                                                    )
+                                                                    if (meal.allergens.isNotBlank()) {
+                                                                        Text(
+                                                                            text = meal.allergens,
+                                                                            fontSize = 10.sp,
+                                                                            fontWeight = FontWeight.Bold,
+                                                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                                                            modifier = Modifier
+                                                                                .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(5.dp))
+                                                                                .clickable(enabled = meal.allergenDetails.isNotEmpty()) {
+                                                                                    expandedAllergenVeta = if (showAllergens) null else meal.veta
+                                                                                }
+                                                                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                                                                        )
+                                                                    }
+                                                                }
+                                                                if (meal.price > 0.0) {
+                                                                    Text(
+                                                                        text = "${meal.price.roundToInt()} Kč",
+                                                                        fontSize = 11.5.sp,
+                                                                        fontWeight = FontWeight.Bold,
+                                                                        color = if (ordered) Color(0xFF60A5FA) else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                                                    )
+                                                                }
+                                                            }
+                                                            Text(meal.name, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                                                            if (meal.description.isNotBlank()) {
+                                                                Text(meal.description, fontSize = 11.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                                            }
+                                                            if (showAllergens && meal.allergenDetails.isNotEmpty()) {
+                                                                Column(
+                                                                    modifier = Modifier
+                                                                        .fillMaxWidth()
+                                                                        .padding(top = 4.dp)
+                                                                        .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(8.dp))
+                                                                        .padding(8.dp),
+                                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                                ) {
+                                                                    meal.allergenDetails.forEach { (code, name) ->
+                                                                        Text(
+                                                                            text = if (code.isNotBlank() && name.isNotBlank()) "$code: $name" else name.ifBlank { code },
+                                                                            fontSize = 10.5.sp,
+                                                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
                                                         }
-                                                        Text(
-                                                            actionLabel,
-                                                            fontSize = 11.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = if (ordered) sem.positive else if (meal.canChange && !meal.isEdupage) sem.accentBlue else MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                                        )
                                                     }
-                                                }
-                                                Text(meal.name, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-                                                if (meal.description.isNotBlank()) {
-                                                    Text(
-                                                        meal.description,
-                                                        fontSize = 11.5.sp,
-                                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                                    )
-                                                }
-                                                if (meal.allergens.isNotBlank()) {
-                                                    Text(
-                                                        "Alergeny: ${meal.allergens}",
-                                                        fontSize = 10.5.sp,
-                                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                                    )
                                                 }
                                             }
                                         }
@@ -487,26 +913,26 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
                     }
                 }
             }
+        }
 
-            if (uiState.stravaChanges.isNotEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = innerPadding.calculateBottomPadding() + 12.dp)
+        if (uiState.stravaChanges.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = bottomPadding.calculateBottomPadding() + 12.dp)
+            ) {
+                Button(
+                    onClick = { viewModel.saveStravaChanges() },
+                    enabled = !uiState.stravaSaving,
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Button(
-                        onClick = { viewModel.saveStravaChanges() },
-                        enabled = !uiState.stravaSaving,
-                        colors = ButtonDefaults.buttonColorsPrimary(),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = if (uiState.stravaSaving) "Ukládám objednávky…" else "Uložit změny (${uiState.stravaChanges.size})",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    Text(
+                        text = if (uiState.stravaSaving) "Ukládám objednávky…" else "Uložit změny (${uiState.stravaChanges.size})",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
@@ -520,107 +946,134 @@ fun HistoryScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: P
     var expandedSubject by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
-        if (uiState.historySubjects.isEmpty()) viewModel.loadHistory()
+        if (uiState.historySubjects.isEmpty() && !uiState.historyLoading) viewModel.loadHistory()
     }
 
     val filtered = remember(uiState.historySubjects, query) {
-        val q = query.trim().lowercase()
-        if (q.isEmpty()) uiState.historySubjects
+        if (query.isBlank()) uiState.historySubjects
         else uiState.historySubjects.filter { g ->
-            g.subject.lowercase().contains(q) || g.entries.any { it.theme.lowercase().contains(q) }
+            matchesSearch(query, g.subject) || g.entries.any { matchesSearch(query, it.theme) }
         }
     }
 
-    val innerPadding = bottomPadding
-    run {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .overScrollVertical(),
-            overscrollEffect = null,
-            contentPadding = PaddingValues(
-                start = 12.dp,
-                end = 12.dp,
-                top = 8.dp,
-                bottom = innerPadding.calculateBottomPadding() + 20.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            item(key = "history_search") {
-                TextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    label = "Hledat předmět nebo téma…",
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .overScrollVertical(),
+        overscrollEffect = null,
+        contentPadding = PaddingValues(
+            start = 12.dp,
+            end = 12.dp,
+            top = 8.dp,
+            bottom = bottomPadding.calculateBottomPadding() + 20.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item(key = "history_search") {
+            StudentSearchBar(
+                query = query,
+                onQueryChange = { query = it },
+                placeholder = "Hledat předmět nebo téma…"
+            )
+        }
 
-            if (uiState.historyLoading && uiState.historySubjects.isEmpty()) {
-                item { CardListSkeleton(count = 5, cardHeight = 84.dp, bottomPadding = PaddingValues()) }
-            } else if (filtered.isEmpty()) {
-                item {
-                    FastCard(Modifier.fillMaxWidth()) {
-                        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                            Text("Žádné záznamy učiva", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                        }
+        if (uiState.historyLoading && uiState.historySubjects.isEmpty()) {
+            item { HistorySkeleton() }
+        } else if (filtered.isEmpty()) {
+            item {
+                FastCard(Modifier.fillMaxWidth()) {
+                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = if (query.isNotBlank()) "Nic neodpovídá hledání" else "Žádné záznamy učiva",
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        )
                     }
                 }
-            } else {
-                    items(filtered, key = { it.subject }, contentType = { "history_subject" }) { group ->
-                        val expanded = expandedSubject == group.subject || query.isNotBlank()
-                        FastCard(
+            }
+        } else {
+            items(filtered, key = { it.subject }, contentType = { "history_subject" }) { group ->
+                val expanded = expandedSubject == group.subject || query.isNotBlank()
+                val count = group.entries.size
+                val plural = when {
+                    count == 1 -> "1 hodina"
+                    count in 2..4 -> "$count hodiny"
+                    else -> "$count hodin"
+                }
+                FastCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        expandedSubject = if (expandedSubject == group.subject) null else group.subject
+                    }
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
-                            onClick = {
-                                expandedSubject = if (expandedSubject == group.subject) null else group.subject
-                            }
+                            horizontalArrangement = Arrangement.spacedBy(11.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                            SubjectIconBadge(subjectName = group.subject, size = 38.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(group.subject, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(plural, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = sem.accentBlue.copy(alpha = 0.14f)
                             ) {
-                                Text(group.subject, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = sem.accentBlue.copy(alpha = 0.14f)
+                                Text(
+                                    "$count",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = sem.accentBlue,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        if (expanded) {
+                            group.entries.forEach { entry ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(MiuixTheme.colorScheme.surfaceContainerHigh)
+                                        .padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
+                                    if (entry.date.isNotBlank()) {
+                                        Text(
+                                            formatHistoryDate(entry.date),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = sem.accentBlue
+                                        )
+                                    }
                                     Text(
-                                        "${group.entries.size} h",
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = sem.accentBlue,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        entry.theme.ifBlank { "Bez tématu" },
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MiuixTheme.colorScheme.onSurface
                                     )
                                 }
                             }
-                            if (expanded) {
-                                group.entries.forEach { entry ->
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(MiuixTheme.colorScheme.surfaceContainerHigh)
-                                            .padding(10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        if (entry.date.isNotBlank()) {
-                                            Text(
-                                                entry.date,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = sem.accentBlue
-                                            )
-                                        }
-                                        Text(
-                                            entry.theme.ifBlank { "Bez tématu" },
-                                            fontSize = 13.sp,
-                                            color = MiuixTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                }
-                            }
                         }
+                    }
+                }
+            }
+            if (uiState.historyLoading) {
+                item(key = "history_streaming_more") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(size = 14.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Načítám další předměty…",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        )
                     }
                 }
             }
@@ -662,6 +1115,7 @@ fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding:
             HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = true,
+                flingBehavior = PagerDefaults.flingBehavior(state = pagerState, snapPositionalThreshold = 0.30f),
                 beyondViewportPageCount = 1,
                 modifier = Modifier.fillMaxSize()
             ) { activeTab ->

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,10 +55,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import cz.jonas.bakaplus.ui.components.CardListSkeleton
 import cz.jonas.bakaplus.ui.components.FastCard
+import cz.jonas.bakaplus.ui.components.HomeworksSkeleton
+import cz.jonas.bakaplus.ui.components.StudentSearchBar
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
+import cz.jonas.bakaplus.ui.components.matchesSearch
 import cz.jonas.bakaplus.ui.navigation.rememberStagedBeyondPageCount
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
@@ -116,14 +119,13 @@ fun HomeworksPage(
     }
 
     val activeGroupsByMode = remember(uiState.activeHomeworks, query) {
-        val q = query.trim().lowercase()
         val dnes = mutableListOf<UiHomework>()
         val zitra = mutableListOf<UiHomework>()
         val pozdeji = mutableListOf<UiHomework>()
         val hotovo = mutableListOf<UiHomework>()
 
         for (hw in uiState.activeHomeworks) {
-            if (q.isNotEmpty() && !hw.subject.lowercase().contains(q) && !hw.plainText.lowercase().contains(q)) {
+            if (!matchesSearch(query, hw.subject, hw.plainText)) {
                 continue
             }
             if (hw.isDone) {
@@ -144,68 +146,26 @@ fun HomeworksPage(
     }
 
     val historyGroups = remember(uiState.historyHomeworks, query) {
-        val q = query.trim().lowercase()
-        val filtered = if (q.isEmpty()) uiState.historyHomeworks
+        val filtered = if (query.isBlank()) uiState.historyHomeworks
         else uiState.historyHomeworks.filter {
-            it.subject.lowercase().contains(q) || it.plainText.lowercase().contains(q)
+            matchesSearch(query, it.subject, it.plainText)
         }
         filtered.groupBy { it.schoolYearTermLabel }.entries.toList()
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Lehký vyhledávací pruh mimo Pager (nekreslí 4 instance TextFieldu uvnitř LazyColumn)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                    .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(14.dp))
-                    .border(0.75.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.1f), RoundedCornerShape(14.dp))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = null,
-                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.size(18.dp)
-                )
-                Box(modifier = Modifier.weight(1f)) {
-                    if (query.isEmpty()) {
-                        Text(
-                            text = "Hledat v úkolech…",
-                            fontSize = 14.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                        )
-                    }
-                    BasicTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            color = MiuixTheme.colorScheme.onSurface,
-                            fontSize = 14.sp
-                        ),
-                        cursorBrush = SolidColor(sem.accentBlue),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                if (query.isNotEmpty()) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Vymazat",
-                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier
-                            .size(18.dp)
-                            .clickable { query = "" }
-                    )
-                }
-            }
+            StudentSearchBar(
+                query = query,
+                onQueryChange = { query = it },
+                placeholder = "Hledat v úkolech…",
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            )
 
             HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = true,
+                flingBehavior = PagerDefaults.flingBehavior(state = pagerState, snapPositionalThreshold = 0.30f),
                 beyondViewportPageCount = beyondCount,
                 key = { it },
                 modifier = Modifier
@@ -227,7 +187,7 @@ fun HomeworksPage(
                 ) {
                     if (uiState.isLoading && uiState.activeHomeworks.isEmpty() && uiState.historyHomeworks.isEmpty()) {
                         item(key = "hw_skel", contentType = "hw_skel") {
-                            CardListSkeleton(count = 5, cardHeight = 92.dp, bottomPadding = PaddingValues())
+                            HomeworksSkeleton()
                         }
                     } else if (mode != 3) {
                         val groupedTasks = activeGroupsByMode[mode]

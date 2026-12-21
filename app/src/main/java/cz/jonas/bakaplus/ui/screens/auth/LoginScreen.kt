@@ -70,6 +70,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cz.jonas.bakaplus.data.model.SchoolInfo
+import cz.jonas.bakaplus.ui.components.matchesSearch
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
 import top.yukonga.miuix.kmp.basic.Button
@@ -135,7 +136,7 @@ fun LoginScreen(
         val q = schoolSearch.trim().lowercase()
         if (q.length < 2) emptyList()
         else uiState.schools.filter {
-            it.name.lowercase().contains(q) || it.city.lowercase().contains(q) || it.url.lowercase().contains(q)
+            matchesSearch(q, it.name, it.city, it.url)
         }.take(20)
     }
 

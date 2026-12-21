@@ -17,6 +17,7 @@ import cz.jonas.bakaplus.data.model.StravaCanteen
 import cz.jonas.bakaplus.data.model.StravaDayGroup
 import cz.jonas.bakaplus.data.model.StravaMealItem
 import cz.jonas.bakaplus.data.model.StravaParsedData
+import cz.jonas.bakaplus.data.model.StravaStageUpdate
 import cz.jonas.bakaplus.data.model.StravaSummary
 import cz.jonas.bakaplus.data.model.TimetableDay
 import cz.jonas.bakaplus.data.model.TransitConnectionsResponse
@@ -25,12 +26,17 @@ import cz.jonas.bakaplus.data.model.TransitStopsResponse
 import cz.jonas.bakaplus.data.network.BffApiClient
 import cz.jonas.bakaplus.widget.TimetableWidgetProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.time.DayOfWeek
+import java.time.LocalDate
 
 class StudentRepositoryImpl(
     private val context: Context,
@@ -448,9 +454,44 @@ class StudentRepositoryImpl(
         withContext(Dispatchers.Default) { parseStravaOrEdupageJson(raw, isEdupage = false) }
     }
 
-    override suspend fun stageStravaMeal(token: String, veta: String, pocet: Int): Result<Unit> = runCatching {
+    override suspend fun stageStravaMeal(token: String, veta: String, pocet: Int): Result<List<StravaStageUpdate>> = runCatching {
         val body = JSONObject().put("veta", veta).put("pocet", pocet).toString()
-        api.postJson("/api/strava/stage", body, SessionPayload.serializer(), token = token)
+        val raw = api.postJsonRaw("/api/strava/stage", body, token = token)
+        withContext(Dispatchers.Default) {
+            val root = runCatching { JSONObject(raw) }.getOrNull()
+            val arr = root?.optJSONObject("result")?.optJSONArray("produkt")
+            if (arr == null || arr.length() == 0) {
+                emptyList()
+            } else {
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val p = arr.optJSONObject(i) ?: continue
+                        val attrs = p.optJSONObject("$") ?: p
+                        val pVeta = attrs.optString("Veta", "").trim()
+                        if (pVeta.isEmpty()) continue
+                        val pocetVal = attrs.optString("Pocet", "").trim().toIntOrNull()
+                        val nelzeObj = if (attrs.has("NelzeObj") && !attrs.isNull("NelzeObj")) attrs.optString("NelzeObj") else null
+                        val nelzeZm = if (attrs.has("NelzeZm") && !attrs.isNull("NelzeZm")) attrs.optString("NelzeZm") else null
+                        add(StravaStageUpdate(pVeta, pocetVal, nelzeObj, nelzeZm))
+                    }
+                }
+            }
+        }
+    }
+
+    override suspend fun orderEdupageMeal(
+        token: String,
+        accountId: String,
+        edupageMetaJson: String,
+        targetPocet: Int
+    ): Result<Unit> = runCatching {
+        val meta = JSONObject(edupageMetaJson)
+        val prevStav = meta.optString("stav", "")
+        val prevObj = meta.optString("obj", "")
+        meta.put("targetPocet", targetPocet)
+        meta.put("prevStav", prevStav)
+        meta.put("prevObj", prevObj)
+        api.postJsonRaw("/api/strava/edupage/order", meta.toString(), token = token, accountId = accountId)
         Unit
     }
 
@@ -463,39 +504,45 @@ class StudentRepositoryImpl(
             .put("changes", arr)
             .put("alreadyStaged", true)
             .toString()
-        api.postJson("/api/strava/save-all", body, SessionPayload.serializer(), token = token)
+        api.postJsonRaw("/api/strava/save-all", body, token = token)
         Unit
     }
 
-    override suspend fun fetchHistory(token: String, accountId: String): Result<List<HistorySubjectGroup>> = runCatching {
-        val raw = api.getString("/api/themes", token = token, accountId = accountId)
-        withContext(Dispatchers.Default) {
-            val groups = mutableListOf<HistorySubjectGroup>()
-            raw.lineSequence().forEach { line ->
-                val trimmed = line.trim()
-                if (trimmed.isNotEmpty()) {
-                    runCatching {
-                        val obj = JSONObject(trimmed)
-                        val subject = obj.optString("subject", "").trim()
-                        val arr = obj.optJSONArray("history") ?: JSONArray()
-                        val entries = buildList {
-                            for (i in 0 until arr.length()) {
-                                val h = arr.optJSONObject(i) ?: continue
-                                add(
-                                    HistoryLessonEntry(
-                                        date = h.optString("date", ""),
-                                        theme = h.optString("theme", "")
-                                    )
-                                )
-                            }
-                        }
-                        if (subject.isNotEmpty()) groups.add(HistorySubjectGroup(subject, entries))
-                    }
-                }
-            }
-            groups
+    override fun streamHistory(token: String, accountId: String): Flow<HistorySubjectGroup> = flow {
+        api.streamLines("/api/themes", token = token, accountId = accountId) { line ->
+            val group = parseHistoryLine(line)
+            if (group != null) emit(group)
         }
+    }.flowOn(Dispatchers.IO)
+
+    override suspend fun fetchHistory(token: String, accountId: String): Result<List<HistorySubjectGroup>> = runCatching {
+        val groups = mutableListOf<HistorySubjectGroup>()
+        api.streamLines("/api/themes", token = token, accountId = accountId) { line ->
+            parseHistoryLine(line)?.let { groups.add(it) }
+        }
+        groups
     }
+
+    private fun parseHistoryLine(line: String): HistorySubjectGroup? = runCatching {
+        val trimmed = line.trim()
+        if (trimmed.isEmpty()) return@runCatching null
+        val obj = JSONObject(trimmed)
+        val subject = obj.optString("subject", "").trim()
+        if (subject.isEmpty()) return@runCatching null
+        val arr = obj.optJSONArray("history") ?: JSONArray()
+        val entries = buildList {
+            for (i in 0 until arr.length()) {
+                val h = arr.optJSONObject(i) ?: continue
+                add(
+                    HistoryLessonEntry(
+                        date = h.optString("date", ""),
+                        theme = h.optString("theme", "")
+                    )
+                )
+            }
+        }
+        HistorySubjectGroup(subject, entries)
+    }.getOrNull()
 
     override suspend fun submitAbsenceExcuse(
         token: String,
@@ -519,17 +566,28 @@ class StudentRepositoryImpl(
         val userObj = root.optJSONObject("user")
         val kontoStr = userObj?.optString("konto", "0")?.replace(",", ".") ?: "0"
         val credit = kontoStr.toDoubleOrNull() ?: 0.0
+        val canteenName = userObj?.optString("nazevJidelny", "").orEmpty()
+        val userName = userObj?.optString("jmeno", "").orEmpty().ifBlank { userObj?.optString("nazev", "").orEmpty() }
+        val canteenNumber = userObj?.optString("cislo", "").orEmpty()
+        val hasKonto = userObj?.optBoolean("hasKonto", true) ?: true
+
         val menuObj = root.optJSONObject("menu") ?: return StravaParsedData(
             source = if (isEdupage) "edupage" else "strava",
             linked = !isEdupage,
             available = available,
             credit = credit,
+            canteenName = canteenName,
+            userName = userName,
+            canteenNumber = canteenNumber,
+            hasKonto = hasKonto,
             days = emptyList()
         )
         val days = mutableListOf<StravaDayGroup>()
         val keys = menuObj.keys().asSequence().filter { it.startsWith("table") }.sortedBy {
             it.removePrefix("table").toIntOrNull() ?: 999
         }.toList()
+
+        val inlineAllergenRegex = Regex("A\\s*:\\s*[\\d,\\s]+", RegexOption.IGNORE_CASE)
 
         for (key in keys) {
             val arr = menuObj.optJSONArray(key) ?: continue
@@ -541,23 +599,49 @@ class StudentRepositoryImpl(
                 val datum = m.optString("datum", "")
                 if (dayDatum.isEmpty()) dayDatum = datum
                 val omezeni = m.optJSONObject("omezeniObj")
-                val nelzeObj = omezeni?.optString("obj", "0") ?: "0"
-                val nelzeZm = omezeni?.optString("zm", "0") ?: "0"
-                val allergens = extractStravaAllergens(m)
+                val nelzeObj = omezeni?.optString("obj", "") ?: ""
+                val nelzeZm = omezeni?.optString("zm", "") ?: ""
+                val edupageMetaObj = m.optJSONObject("edupageMeta")
+                val edupageMetaJson = edupageMetaObj?.toString()
+                val edupageStav = edupageMetaObj?.optString("stav", "").orEmpty()
+
+                var nameText = m.optString("nazev", "")
+                var descText = m.optString("delsiPopis", "")
+                var (allergensLabel, allergenDetails) = extractStravaAllergens(m)
+
+                val descMatch = inlineAllergenRegex.find(descText)
+                if (descMatch != null) {
+                    if (allergensLabel.isEmpty()) {
+                        allergensLabel = descMatch.value.trim().trimEnd(',').trim()
+                    }
+                    descText = descText.replace(inlineAllergenRegex, "").replace(Regex("\\s*[,-]\\s*$"), "").trim()
+                } else {
+                    val nameMatch = inlineAllergenRegex.find(nameText)
+                    if (nameMatch != null) {
+                        if (allergensLabel.isEmpty()) {
+                            allergensLabel = nameMatch.value.trim().trimEnd(',').trim()
+                        }
+                        nameText = nameText.replace(inlineAllergenRegex, "").replace(Regex("\\s*[,-]\\s*$"), "").trim()
+                    }
+                }
+
                 val price = m.optString("cena", "0").replace(",", ".").toDoubleOrNull() ?: 0.0
                 meals.add(
                     StravaMealItem(
                         veta = m.optString("veta", "${datum}_$i"),
                         datum = datum,
                         kind = m.optString("druh_popis", "Oběd"),
-                        name = m.optString("nazev", ""),
-                        description = m.optString("delsiPopis", ""),
-                        allergens = allergens,
+                        name = nameText,
+                        description = descText,
+                        allergens = allergensLabel,
+                        allergenDetails = allergenDetails,
                         price = price,
                         orderedCount = m.optInt("pocet", 0),
-                        canOrder = nelzeObj == "0",
-                        canChange = nelzeZm == "0",
-                        isEdupage = isEdupage
+                        nelzeObj = nelzeObj,
+                        nelzeZm = nelzeZm,
+                        edupageMetaJson = edupageMetaJson,
+                        edupageStav = edupageStav,
+                        isEdupage = isEdupage || edupageMetaObj != null
                     )
                 )
             }
@@ -571,42 +655,77 @@ class StudentRepositoryImpl(
             linked = true,
             available = available,
             credit = credit,
+            canteenName = canteenName,
+            userName = userName,
+            canteenNumber = canteenNumber,
+            hasKonto = hasKonto,
             days = days
         )
     }
 
-    private fun extractStravaAllergens(m: JSONObject): String {
+    private fun extractStravaAllergens(m: JSONObject): Pair<String, List<Pair<String, String>>> {
         val arr = m.optJSONArray("alergeny")
+        val details = mutableListOf<Pair<String, String>>()
         if (arr != null && arr.length() > 0) {
             val codes = mutableListOf<String>()
             for (i in 0 until arr.length()) {
                 val item = arr.opt(i)
                 when (item) {
-                    is JSONArray -> item.optString(0).trim().takeIf { it.isNotEmpty() }?.let { codes.add(it.trimStart('0').ifEmpty { it }) }
-                    is String -> item.trim().takeIf { it.isNotEmpty() }?.let { codes.add(it) }
+                    is JSONArray -> {
+                        val code = item.optString(0).trim()
+                        val name = item.optString(1).trim()
+                        if (code.isNotEmpty()) {
+                            codes.add(code.trimStart('0').ifEmpty { code })
+                            details.add(code to name)
+                        }
+                    }
+                    is String -> {
+                        val clean = item.trim()
+                        if (clean.isNotEmpty()) {
+                            codes.add(clean)
+                            details.add(clean to "")
+                        }
+                    }
                 }
             }
-            if (codes.isNotEmpty()) return "A: ${codes.joinToString(", ")}"
+            if (codes.isNotEmpty()) return "A: ${codes.joinToString(", ")}" to details
         }
         val text = m.optString("alergeny_text", "").trim()
-        return if (text.isNotEmpty()) text.replace("|", ", ") else ""
+        if (text.isNotEmpty()) {
+            val parts = text.split("|").map { it.trim() }.filter { it.isNotEmpty() }
+            if (parts.isNotEmpty()) {
+                return "Alergeny (${parts.size})" to parts.map { "" to it }
+            }
+        }
+        return "" to emptyList()
     }
 
+    private fun parseStravaLocalDate(raw: String): LocalDate? = runCatching {
+        val clean = raw.trim()
+        if (clean.contains(".")) {
+            val parts = clean.split(".").map { it.trim() }
+            if (parts.size >= 3) {
+                val d = parts[0].toInt()
+                val m = parts[1].toInt()
+                val y = parts[2].take(4).toInt()
+                return@runCatching LocalDate.of(y, m, d)
+            }
+        }
+        LocalDate.parse(clean.take(10))
+    }.getOrNull()
+
     private fun formatStravaDayTitle(raw: String): String {
-        return runCatching {
-            val clean = raw.take(10)
-            val d = java.time.LocalDate.parse(clean)
-            val dayNames = mapOf(
-                java.time.DayOfWeek.MONDAY to "Pondělí",
-                java.time.DayOfWeek.TUESDAY to "Úterý",
-                java.time.DayOfWeek.WEDNESDAY to "Středa",
-                java.time.DayOfWeek.THURSDAY to "Čtvrtek",
-                java.time.DayOfWeek.FRIDAY to "Pátek",
-                java.time.DayOfWeek.SATURDAY to "Sobota",
-                java.time.DayOfWeek.SUNDAY to "Neděle"
-            )
-            "${dayNames[d.dayOfWeek] ?: ""} ${d.dayOfMonth}. ${d.monthValue}."
-        }.getOrDefault(raw.take(10))
+        val d = parseStravaLocalDate(raw) ?: return raw.take(10)
+        val dayNames = mapOf(
+            DayOfWeek.MONDAY to "Pondělí",
+            DayOfWeek.TUESDAY to "Úterý",
+            DayOfWeek.WEDNESDAY to "Středa",
+            DayOfWeek.THURSDAY to "Čtvrtek",
+            DayOfWeek.FRIDAY to "Pátek",
+            DayOfWeek.SATURDAY to "Sobota",
+            DayOfWeek.SUNDAY to "Neděle"
+        )
+        return "${dayNames[d.dayOfWeek] ?: ""} ${d.dayOfMonth}. ${d.monthValue}."
     }
 
     override suspend fun registerPushDevice(token: String, accountId: String, fcmToken: String, deviceId: String) {

@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -70,8 +71,11 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
 import cz.jonas.bakaplus.ui.components.SubjectIconBadge
 import cz.jonas.bakaplus.data.model.CertificateTerm
-import cz.jonas.bakaplus.ui.components.CardListSkeleton
+import cz.jonas.bakaplus.data.model.MarkItem
+import cz.jonas.bakaplus.ui.components.CertificatesSkeleton
 import cz.jonas.bakaplus.ui.components.FastCard
+import cz.jonas.bakaplus.ui.components.MarksRecentSkeleton
+import cz.jonas.bakaplus.ui.components.MarksSubjectsSkeleton
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.navigation.rememberStagedBeyondPageCount
@@ -106,14 +110,15 @@ internal fun markGradeColor(
     neutral: Color = if (sem.isDark) Color.White else Color(0xFF0F172A)
 ): Color {
     if (!colored) return neutral
-    if (isPoints) return sem.accentBlue
-    val first = grade.trim().firstOrNull() ?: return sem.accentBlue
-    return when (first) {
-        '1' -> sem.positive
-        '2' -> sem.accentBlue
-        '3' -> sem.warning
-        '4', '5' -> sem.danger
-        else -> sem.accentBlue
+    if (isPoints) return if (sem.isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
+    val numeric = grade.trim().replace(",", ".").replace("-", ".5").toDoubleOrNull()
+    if (numeric == null) return if (sem.isDark) Color(0xFFA1A1AA) else Color(0xFF64748B)
+    return when {
+        numeric <= 1.5 -> if (sem.isDark) Color(0xFF34D399) else Color(0xFF059669)
+        numeric <= 2.5 -> if (sem.isDark) Color(0xFF4ADE80) else Color(0xFF16A34A)
+        numeric <= 3.5 -> if (sem.isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
+        numeric <= 4.5 -> if (sem.isDark) Color(0xFFFB923C) else Color(0xFFEA580C)
+        else -> if (sem.isDark) Color(0xFFF87171) else Color(0xFFE11D48)
     }
 }
 
@@ -154,7 +159,8 @@ fun MarksPage(
     onToggleExcludeMark: (subjectName: String, index: Int) -> Unit,
     onAddSimulatedMark: (subjectName: String, grade: Double, weight: Double) -> Unit,
     onRemoveSimulatedMark: (subjectName: String, simIndex: Int) -> Unit,
-    onResetSimulation: (subjectName: String) -> Unit
+    onResetSimulation: (subjectName: String) -> Unit,
+    onSetCustomWeight: (subjectName: String, mark: MarkItem, weight: Double?) -> Unit = { _, _, _ -> }
 ) {
     val sem = LocalStudentColors.current
     val initialSubTab = remember(uiState.defaultMarksView) {
@@ -215,6 +221,7 @@ fun MarksPage(
         HorizontalPager(
             state = pagerState,
             userScrollEnabled = true,
+            flingBehavior = PagerDefaults.flingBehavior(state = pagerState, snapPositionalThreshold = 0.30f),
             beyondViewportPageCount = beyondCount,
             key = { it },
             modifier = Modifier.fillMaxSize()
@@ -237,7 +244,7 @@ fun MarksPage(
                         if (uiState.subjects.isEmpty()) {
                             item(key = "marks_sub_empty", contentType = "marks_empty") {
                                 if (uiState.isLoading) {
-                                    CardListSkeleton(count = 5, cardHeight = 96.dp, bottomPadding = PaddingValues())
+                                    MarksSubjectsSkeleton()
                                 } else {
                                     EmptyMarksCard(false)
                                 }
@@ -266,7 +273,7 @@ fun MarksPage(
                         if (recentMarks.isEmpty()) {
                             item(key = "marks_rec_empty", contentType = "marks_empty") {
                                 if (uiState.isLoading) {
-                                    CardListSkeleton(count = 5, cardHeight = 76.dp, bottomPadding = PaddingValues())
+                                    MarksRecentSkeleton()
                                 } else {
                                     EmptyMarksCard(false, "Žádné nové známky")
                                 }
@@ -331,7 +338,11 @@ fun MarksPage(
                                                 text = buildString {
                                                     append(formatMarkDate(entry.raw.date))
                                                     append(" • ")
-                                                    append(if (entry.raw.isPoints) "Max ${formatWeight(entry.raw.maxPoints)}" else "Váha ${formatWeight(entry.raw.weight)}")
+                                                    append(
+                                                        if (entry.raw.isPoints) "Max ${formatWeight(entry.raw.maxPoints)}"
+                                                        else if (entry.hasCustomWeight) "Váha ${formatWeight(entry.effectiveWeight)} (vlastní)"
+                                                        else "Váha ${formatWeight(entry.effectiveWeight)}"
+                                                    )
                                                 },
                                                 fontSize = 11.sp,
                                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary
@@ -352,7 +363,7 @@ fun MarksPage(
                         if (uiState.certificates.isEmpty()) {
                             item {
                                 if (uiState.isLoading) {
-                                    CardListSkeleton(count = 3, cardHeight = 110.dp, bottomPadding = PaddingValues())
+                                    CertificatesSkeleton()
                                 } else {
                                     EmptyMarksCard(false, "Zatím žádná vysvědčení")
                                 }
@@ -387,12 +398,16 @@ fun MarksPage(
     MarkDetailBottomSheet(
         data = selectedMark,
         privacyBlur = uiState.privacyBlur,
+        colorMarks = uiState.colorMarks,
+        customWeights = uiState.customWeights,
+        onSetCustomWeight = onSetCustomWeight,
         onDismiss = { selectedMark = null }
     )
 
     CertificateDetailBottomSheet(
         cert = selectedCertificate,
         privacyBlur = uiState.privacyBlur,
+        colorMarks = uiState.colorMarks,
         onDismiss = { selectedCertificate = null }
     )
 }
@@ -786,9 +801,13 @@ private fun SubjectMarksCard(
                                     )
                                 }
                                 Text(
-                                    text = "${formatMarkDate(entry.raw.date)} • ${if (entry.raw.isPoints) "Max ${formatWeight(entry.raw.maxPoints)}" else "Váha ${formatWeight(entry.raw.weight)}"}",
+                                    text = "${formatMarkDate(entry.raw.date)} • ${
+                                        if (entry.raw.isPoints) "Max ${formatWeight(entry.raw.maxPoints)}"
+                                        else if (entry.hasCustomWeight) "Váha ${formatWeight(entry.effectiveWeight)} (vlastní)"
+                                        else "Váha ${formatWeight(entry.effectiveWeight)}"
+                                    }",
                                     fontSize = 11.sp,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    color = if (entry.hasCustomWeight) sem.accentBlue else MiuixTheme.colorScheme.onSurfaceVariantSummary
                                 )
                             }
                             Icon(
@@ -974,6 +993,9 @@ internal fun CertificateTermRowCard(
 internal fun MarkDetailBottomSheet(
     data: Pair<String, UiMarkEntry>?,
     privacyBlur: Boolean,
+    colorMarks: Boolean = false,
+    customWeights: Map<String, Double> = emptyMap(),
+    onSetCustomWeight: (subjectName: String, mark: MarkItem, weight: Double?) -> Unit = { _, _, _ -> },
     onDismiss: () -> Unit
 ) {
     val sem = LocalStudentColors.current
@@ -988,9 +1010,21 @@ internal fun MarkDetailBottomSheet(
         onDismissFinished = { if (data == null) cached = null }
     ) {
         val (subjectName, entry) = shown ?: return@OverlayBottomSheet
-        val gColor = markGradeColor(entry.displayGrade, entry.raw.isPoints, sem)
-        val innerBg = if (sem.isDark) Color.Black.copy(alpha = 0.28f) else Color.White
+        val gColor = markGradeColor(
+            grade = entry.displayGrade,
+            isPoints = entry.raw.isPoints,
+            sem = sem,
+            colored = colorMarks,
+            neutral = if (sem.isDark) Color.White else Color(0xFF0F172A)
+        )
+        val innerBg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color.White
         val innerBorder = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
+        val cwKey = "${subjectName}_${entry.raw.desc}_${entry.raw.date.orEmpty()}"
+        val currentCustom = customWeights[cwKey]
+        val origWeight = if (entry.raw.weight > 0.0) entry.raw.weight else 1.0
+        var weightInput by remember(cwKey, currentCustom) {
+            mutableStateOf(formatWeight(currentCustom ?: origWeight))
+        }
 
         Column(
             modifier = Modifier
@@ -1028,12 +1062,14 @@ internal fun MarkDetailBottomSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val gradeBoxBg = if (!colorMarks) MiuixTheme.colorScheme.surfaceContainerHigh else gColor.copy(alpha = 0.14f)
+                    val gradeBoxBorder = if (!colorMarks) innerBorder else gColor.copy(alpha = 0.3f)
                     Box(
                         modifier = Modifier
                             .size(52.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(gColor.copy(alpha = 0.14f))
-                            .border(1.dp, gColor.copy(alpha = 0.3f), RoundedCornerShape(14.dp)),
+                            .background(gradeBoxBg)
+                            .border(1.dp, gradeBoxBorder, RoundedCornerShape(14.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -1100,13 +1136,76 @@ internal fun MarkDetailBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Váha známky", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                Text(
-                    text = if (entry.raw.isPoints) "Bodová (Max ${formatWeight(entry.raw.maxPoints)})"
-                    else "Váha ${formatWeight(entry.raw.weight)}",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Váha známky", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    Text(
+                        text = if (entry.raw.isPoints) "Bodová (Max ${formatWeight(entry.raw.maxPoints)})"
+                        else "Původní: ${formatWeight(origWeight)}",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                if (!entry.raw.isPoints && !entry.isSimulated) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Vlastní:",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(54.dp)
+                                .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(9.dp))
+                                .border(
+                                    1.dp,
+                                    if (currentCustom != null) sem.accentBlue.copy(alpha = 0.6f) else innerBorder,
+                                    RoundedCornerShape(9.dp)
+                                )
+                                .padding(horizontal = 8.dp, vertical = 7.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            BasicTextField(
+                                value = weightInput,
+                                onValueChange = { raw ->
+                                    val filtered = raw.filter { it.isDigit() || it == '.' || it == ',' }.take(4)
+                                    weightInput = filtered
+                                    val parsed = filtered.replace(',', '.').toDoubleOrNull()
+                                    if (parsed != null && parsed > 0.0 && parsed <= 100.0) {
+                                        onSetCustomWeight(subjectName, entry.raw, parsed)
+                                    }
+                                },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                textStyle = TextStyle(
+                                    color = MiuixTheme.colorScheme.onSurface,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                ),
+                                cursorBrush = SolidColor(sem.accentBlue),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        if (currentCustom != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .background(sem.danger.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        weightInput = formatWeight(origWeight)
+                                        onSetCustomWeight(subjectName, entry.raw, null)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = "Obnovit váhu", tint = sem.danger, modifier = Modifier.size(15.dp))
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1116,6 +1215,7 @@ internal fun MarkDetailBottomSheet(
 internal fun CertificateDetailBottomSheet(
     cert: CertificateTerm?,
     privacyBlur: Boolean,
+    colorMarks: Boolean = false,
     onDismiss: () -> Unit
 ) {
     val sem = LocalStudentColors.current
@@ -1132,8 +1232,8 @@ internal fun CertificateDetailBottomSheet(
         val c = shown ?: return@OverlayBottomSheet
         val honors = isCertificateHonors(c)
         val honorsAmber = Color(0xFFF59E0B)
-        val innerBg = if (sem.isDark) Color.White.copy(alpha = 0.04f) else Color.White
-        val innerBorder = if (sem.isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.07f)
+        val innerBg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color.White
+        val innerBorder = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
 
         Column(
             modifier = Modifier
@@ -1234,7 +1334,13 @@ internal fun CertificateDetailBottomSheet(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 c.marks.forEach { m ->
-                    val gColor = markGradeColor(m.grade, false, sem)
+                    val gColor = markGradeColor(
+                        grade = m.grade,
+                        isPoints = false,
+                        sem = sem,
+                        colored = colorMarks,
+                        neutral = if (sem.isDark) Color.White else Color(0xFF0F172A)
+                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1255,8 +1361,8 @@ internal fun CertificateDetailBottomSheet(
                             modifier = Modifier
                                 .size(32.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(gColor.copy(alpha = 0.14f))
-                                .border(1.dp, gColor.copy(alpha = 0.25f), RoundedCornerShape(8.dp)),
+                                .background(if (!colorMarks) MiuixTheme.colorScheme.surfaceContainerHigh else gColor.copy(alpha = 0.14f))
+                                .border(1.dp, if (!colorMarks) innerBorder else gColor.copy(alpha = 0.25f), RoundedCornerShape(8.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
