@@ -371,8 +371,8 @@ class StudentRepositoryImpl(
     }
 
     override suspend fun searchTransitStops(token: String?, query: String): Result<List<TransitStop>> = runCatching {
-        val q = URLEncoder.encode(query.trim(), "UTF-8")
-        val res = api.get("/api/transit/stops?q=$q", TransitStopsResponse.serializer(), token = token)
+        val body = JSONObject().put("q", query.trim()).toString()
+        val res = api.postJson("/api/transit/stops", body, TransitStopsResponse.serializer(), token = token)
         res.stops
     }
 
@@ -388,19 +388,18 @@ class StudentRepositoryImpl(
         maxTransfers: Int,
         transportModes: String
     ): Result<TransitConnectionsResponse> = runCatching {
-        val path = buildString {
-            append("/api/transit/connections?")
-            append("from=").append(URLEncoder.encode(fromId, "UTF-8"))
-            append("&to=").append(URLEncoder.encode(toId, "UTF-8"))
-            append("&fromName=").append(URLEncoder.encode(fromName, "UTF-8"))
-            append("&toName=").append(URLEncoder.encode(toName, "UTF-8"))
-            append("&time=").append(URLEncoder.encode(timeIso, "UTF-8"))
-            append("&arriveBy=").append(if (arriveBy) "true" else "false")
-            append("&numItineraries=").append(numItineraries)
-            append("&maxTransfers=").append(maxTransfers)
-            append("&transportModes=").append(URLEncoder.encode(transportModes, "UTF-8"))
-        }
-        api.get(path, TransitConnectionsResponse.serializer(), token = token)
+        val body = JSONObject()
+            .put("from", fromId)
+            .put("to", toId)
+            .put("fromName", fromName)
+            .put("toName", toName)
+            .put("time", timeIso)
+            .put("arriveBy", arriveBy)
+            .put("numItineraries", numItineraries)
+            .put("maxTransfers", maxTransfers)
+            .put("transportModes", transportModes)
+            .toString()
+        api.postJson("/api/transit/connections", body, TransitConnectionsResponse.serializer(), token = token)
     }
 
     override suspend fun fetchStravaCanteens(): Result<List<StravaCanteen>> = runCatching {
