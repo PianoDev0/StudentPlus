@@ -36,6 +36,7 @@ import cz.jonas.bakaplus.data.model.TimetableDay
 import cz.jonas.bakaplus.data.model.TransitConfig
 import cz.jonas.bakaplus.data.model.TransitConnection
 import cz.jonas.bakaplus.data.model.TransitStop
+import cz.jonas.bakaplus.data.migration.LegacyWebViewMigration
 import cz.jonas.bakaplus.data.network.ApiException
 import cz.jonas.bakaplus.data.network.BffApiClient
 import cz.jonas.bakaplus.data.network.NetworkException
@@ -664,6 +665,12 @@ class AppViewModel(
 
     fun bootstrap() {
         viewModelScope.launch {
+            val migrated = LegacyWebViewMigration.migrateIfNeeded(studentApp, settings)
+            if (migrated) {
+                val initialAccId = settings.activeAccountId
+                customWeightsMap = loadCustomWeights(initialAccId).toMutableMap()
+                _uiState.value = readInitialSettingsState()
+            }
             val savedAccounts = loadSavedCentralAccounts()
             val multiAccount = savedAccounts.size > 1
             var token = settings.sessionToken
