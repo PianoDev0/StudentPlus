@@ -414,6 +414,17 @@ data class TransitConnection(
     val legs: List<TransitLeg> = emptyList()
 )
 
+fun TransitConnection.connectionKey(): String =
+    "${firstBoardTime.ifBlank { startTime }}|${endTime}|${summaryLines.joinToString(",")}"
+
+@Serializable
+data class PinnedTransitConnection(
+    val dateIso: String = "",
+    val mode: String = "after_school",
+    val key: String = "",
+    val connection: TransitConnection = TransitConnection()
+)
+
 @Serializable
 data class TransitConnectionsResponse(
     val connections: List<TransitConnection> = emptyList(),

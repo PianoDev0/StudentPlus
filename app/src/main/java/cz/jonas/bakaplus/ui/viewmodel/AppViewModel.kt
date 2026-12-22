@@ -32,10 +32,12 @@ import cz.jonas.bakaplus.data.model.StravaMealItem
 import cz.jonas.bakaplus.data.model.StravaMealStatus
 import cz.jonas.bakaplus.data.model.StravaParsedData
 import cz.jonas.bakaplus.data.model.StravaSummary
+import cz.jonas.bakaplus.data.model.PinnedTransitConnection
 import cz.jonas.bakaplus.data.model.TimetableDay
 import cz.jonas.bakaplus.data.model.TransitConfig
 import cz.jonas.bakaplus.data.model.TransitConnection
 import cz.jonas.bakaplus.data.model.TransitStop
+import cz.jonas.bakaplus.data.model.connectionKey
 import cz.jonas.bakaplus.data.migration.LegacyWebViewMigration
 import cz.jonas.bakaplus.data.network.ApiException
 import cz.jonas.bakaplus.data.network.BffApiClient
@@ -253,6 +255,7 @@ data class AppUiState(
     val transitLoading: Boolean = false,
     val transitError: String? = null,
     val transitHasManualAnchor: Boolean = false,
+    val pinnedTransit: PinnedTransitConnection? = null,
 
     val themeMode: AppThemeMode = AppThemeMode.DARK,
     val defaultTab: MainTab = MainTab.TIMETABLE,
@@ -371,6 +374,59 @@ class AppViewModel(
         else jsonCodec.decodeFromString(TransitConfig.serializer(), raw)
     }.getOrDefault(TransitConfig())
 
+    fun isPinnedTransitValid(pinned: PinnedTransitConnection?): Boolean {
+        if (pinned == null || pinned.key.isBlank()) return false
+        if (pinned.dateIso != LocalDate.now().toString()) return false
+        val depIso = pinned.connection.firstBoardTime.ifBlank { pinned.connection.startTime }
+        val ts = runCatching { Instant.parse(depIso) }.getOrNull() ?: return false
+        return !ts.isBefore(Instant.now().minusSeconds(300))
+    }
+
+    private fun loadPinnedTransit(userId: String): PinnedTransitConnection? {
+        val raw = settings.getPinnedTransitJson(userId)
+        if (raw.isBlank()) return null
+        val parsed = runCatching {
+            jsonCodec.decodeFromString(PinnedTransitConnection.serializer(), raw)
+        }.getOrNull()
+        return if (isPinnedTransitValid(parsed)) parsed else {
+            settings.setPinnedTransitJson(userId, "")
+            null
+        }
+    }
+
+    fun pinTransitConnection(conn: TransitConnection) {
+        val key = conn.connectionKey()
+        val cur = _uiState.value.pinnedTransit
+        if (cur != null && cur.key == key && isPinnedTransitValid(cur)) {
+            unpinTransitConnection(showToast = true)
+            return
+        }
+        val userId = _uiState.value.centralUser?.id ?: settings.activeUserId
+        val pinned = PinnedTransitConnection(
+            dateIso = LocalDate.now().toString(),
+            mode = _uiState.value.transitMode,
+            key = key,
+            connection = conn
+        )
+        runCatching {
+            settings.setPinnedTransitJson(userId, jsonCodec.encodeToString(PinnedTransitConnection.serializer(), pinned))
+        }
+        _uiState.update { it.copy(pinnedTransit = pinned) }
+        val depIso = conn.firstBoardTime.ifBlank { conn.startTime }
+        val clock = runCatching {
+            val zdt = Instant.parse(depIso).atZone(ZoneId.systemDefault())
+            "${zdt.hour}:${zdt.minute.toString().padStart(2, '0')}"
+        }.getOrDefault("")
+        notifyToast(if (clock.isNotBlank()) "Vybrán spoj v $clock" else "Spoj vybrán na dnešek")
+    }
+
+    fun unpinTransitConnection(showToast: Boolean = true) {
+        val userId = _uiState.value.centralUser?.id ?: settings.activeUserId
+        settings.setPinnedTransitJson(userId, "")
+        _uiState.update { it.copy(pinnedTransit = null) }
+        if (showToast) notifyToast("Výběr spoje zrušen")
+    }
+
     private fun loadCustomWeights(accountId: String): Map<String, Double> = runCatching {
         val raw = settings.getCustomWeightsJson(accountId)
         if (raw.isBlank()) return@runCatching emptyMap()
@@ -437,7 +493,8 @@ class AppViewModel(
                 transitConnections = emptyList(),
                 transitError = null,
                 transitContextLabel = "",
-                transitModeManual = false
+                transitModeManual = false,
+                pinnedTransit = null
             )
         }
     }
@@ -460,6 +517,7 @@ class AppViewModel(
             autoLoginEnabled = settings.autoLoginEnabled,
             customWeights = initialWeights,
             transitConfig = loadTransitConfig(userId),
+            pinnedTransit = loadPinnedTransit(userId),
             themeMode = settings.themeMode,
             defaultTab = settings.defaultTab,
             defaultMarksView = settings.defaultMarksView,
@@ -872,7 +930,13 @@ class AppViewModel(
         viewModelScope.launch {
             flushAccountData(nextDisplayName = target.displayName.ifBlank { target.username })
             settings.saveSession(target.token, target.userId, "", false)
-            _uiState.update { it.copy(transitConfig = loadTransitConfig(target.userId), activeAccountId = "") }
+            _uiState.update {
+                it.copy(
+                    transitConfig = loadTransitConfig(target.userId),
+                    pinnedTransit = loadPinnedTransit(target.userId),
+                    activeAccountId = ""
+                )
+            }
             repo.getSessionMe(target.token)
                 .onSuccess { session ->
                     val accId = resolveAccountId(session, "")
@@ -968,7 +1032,8 @@ class AppViewModel(
                 isAddingAccount = false,
                 showAccountSwitcher = false,
                 activeMenuSection = MenuSection.MAIN,
-                transitConfig = loadTransitConfig(res.user?.id.orEmpty())
+                transitConfig = loadTransitConfig(res.user?.id.orEmpty()),
+                pinnedTransit = loadPinnedTransit(res.user?.id.orEmpty())
             )
         }
         if (accId.isNotBlank()) {
@@ -1048,7 +1113,8 @@ class AppViewModel(
                             isGuest = false,
                             isAddingAccount = false,
                             customWeights = customWeightsMap.toMap(),
-                            transitConfig = loadTransitConfig(target.userId)
+                            transitConfig = loadTransitConfig(target.userId),
+                            pinnedTransit = loadPinnedTransit(target.userId)
                         )
                     }
                     if (accId.isNotBlank()) {
@@ -1599,13 +1665,24 @@ class AppViewModel(
     }
 
     fun updateTransitConfig(transform: (TransitConfig) -> TransitConfig) {
-        val next = transform(_uiState.value.transitConfig)
+        val prev = _uiState.value.transitConfig
+        val next = transform(prev)
         val userId = _uiState.value.centralUser?.id ?: settings.activeUserId
         runCatching {
             settings.setTransitConfigJson(userId, jsonCodec.encodeToString(TransitConfig.serializer(), next))
         }
+        val stopsChanged = prev.fromStop?.id != next.fromStop?.id || prev.toStop?.id != next.toStop?.id
+        if (stopsChanged) {
+            settings.setPinnedTransitJson(userId, "")
+        }
         clearTransitManualAnchor()
-        _uiState.update { it.copy(transitConfig = next, transitModeManual = false) }
+        _uiState.update {
+            it.copy(
+                transitConfig = next,
+                transitModeManual = false,
+                pinnedTransit = if (stopsChanged) null else it.pinnedTransit
+            )
+        }
         if (next.enabled && next.fromStop != null && next.toStop != null) {
             loadTransitConnections()
         }
@@ -1889,12 +1966,32 @@ class AppViewModel(
                             manualTransitAnchorMode = activeMode
                         }
                     }
+                    val userId = _uiState.value.centralUser?.id ?: settings.activeUserId
+                    val curPinned = state.pinnedTransit
+                    val updatedPinned = when {
+                        curPinned == null -> null
+                        !isPinnedTransitValid(curPinned) -> {
+                            settings.setPinnedTransitJson(userId, "")
+                            null
+                        }
+                        else -> {
+                            val fresh = merged.firstOrNull { it.connectionKey() == curPinned.key }
+                            if (fresh != null) {
+                                val nextPinned = curPinned.copy(connection = fresh)
+                                runCatching {
+                                    settings.setPinnedTransitJson(userId, jsonCodec.encodeToString(PinnedTransitConnection.serializer(), nextPinned))
+                                }
+                                nextPinned
+                            } else curPinned
+                        }
+                    }
                     state.copy(
                         transitConnections = merged,
                         transitIdosUrl = res.idosUrl,
                         transitLoading = false,
                         transitError = null,
-                        transitHasManualAnchor = manualTransitAnchorIso != null && manualTransitAnchorMode == activeMode
+                        transitHasManualAnchor = manualTransitAnchorIso != null && manualTransitAnchorMode == activeMode,
+                        pinnedTransit = updatedPinned
                     )
                 }
                 if (showFeedback) notifyToast("Spoje aktualizovány")

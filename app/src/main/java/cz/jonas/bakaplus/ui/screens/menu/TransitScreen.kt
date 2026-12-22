@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.DirectionsWalk
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Schedule
@@ -52,6 +54,7 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
@@ -64,6 +67,8 @@ import androidx.compose.ui.unit.sp
 import cz.jonas.bakaplus.data.model.TransitConnection
 import cz.jonas.bakaplus.data.model.TransitLeg
 import cz.jonas.bakaplus.data.model.TransitStop
+import cz.jonas.bakaplus.data.model.connectionKey
+import cz.jonas.bakaplus.system.LocalHaptic
 import cz.jonas.bakaplus.ui.components.FastCard
 import cz.jonas.bakaplus.ui.components.LocalWindowLayout
 import cz.jonas.bakaplus.ui.components.StudentSearchBar
@@ -206,11 +211,13 @@ private fun TransitDeparturesTab(
     bottomPadding: PaddingValues
 ) {
     val sem = LocalStudentColors.current
+    val haptic = LocalHaptic.current
     val windowLayout = LocalWindowLayout.current
     val cfg = uiState.transitConfig
     val isMorning = uiState.transitMode == "morning"
     val from = if (isMorning) cfg.toStop else cfg.fromStop
     val to = if (isMorning) cfg.fromStop else cfg.toStop
+    val activePinned = uiState.pinnedTransit?.takeIf { viewModel.isPinnedTransitValid(it) }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -336,6 +343,67 @@ private fun TransitDeparturesTab(
                 }
             }
 
+            if (activePinned != null) {
+                item(key = "pinned_banner") {
+                    val pConn = activePinned.connection
+                    val pBoard = pConn.firstBoardTime.ifBlank { pConn.startTime }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(sem.accentBlue.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                            .border(1.dp, sem.accentBlue.copy(alpha = 0.40f), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PushPin,
+                                contentDescription = null,
+                                tint = Color(0xFF38BDF8),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Vybraný spoj na dnešek: ${formatTransitClock(pBoard)} → ${formatTransitClock(pConn.endTime)}",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MiuixTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (pConn.summaryLines.isNotEmpty()) {
+                                    Text(
+                                        text = pConn.summaryLines.joinToString(" → "),
+                                        fontSize = 11.sp,
+                                        color = Color(0xFF7DD3FC),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(sem.accentBlue.copy(alpha = 0.22f))
+                                .clickable {
+                                    haptic("tick")
+                                    viewModel.unpinTransitConnection()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text("Zrušit", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+                    }
+                }
+            }
+
             if (uiState.transitConnections.isNotEmpty()) {
                 item(key = "load_earlier") {
                     Surface(
@@ -386,13 +454,19 @@ private fun TransitDeparturesTab(
             } else {
                 items(
                     items = uiState.transitConnections,
-                    key = { "${it.firstBoardTime.ifBlank { it.startTime }}|${it.endTime}|${it.summaryLines.joinToString(",")}" }
+                    key = { it.connectionKey() }
                 ) { conn ->
-                    val key = "${conn.firstBoardTime.ifBlank { conn.startTime }}|${conn.endTime}|${conn.summaryLines.joinToString(",")}"
+                    val key = conn.connectionKey()
                     val expanded = expandedKey == key
+                    val isPinned = activePinned?.key == key
                     TransitConnectionCard(
                         conn = conn,
                         expanded = expanded,
+                        isPinned = isPinned,
+                        onTogglePin = {
+                            haptic("confirm")
+                            viewModel.pinTransitConnection(conn)
+                        },
                         onClick = { onToggleExpand(key) }
                     )
                 }
@@ -431,6 +505,8 @@ private fun TransitDeparturesTab(
 private fun TransitConnectionCard(
     conn: TransitConnection,
     expanded: Boolean,
+    isPinned: Boolean = false,
+    onTogglePin: () -> Unit = {},
     onClick: () -> Unit
 ) {
     val sem = LocalStudentColors.current
@@ -442,7 +518,15 @@ private fun TransitConnectionCard(
         else -> "${conn.transfers} přestupy"
     }
 
-    FastCard(modifier = Modifier.fillMaxWidth(), onClick = onClick) {
+    FastCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (isPinned) Modifier.border(1.5.dp, sem.accentBlue, RoundedCornerShape(16.dp))
+                else Modifier
+            ),
+        onClick = onClick
+    ) {
         Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -454,20 +538,37 @@ private fun TransitConnectionCard(
                     Text("→", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     Text(formatTransitClock(conn.endTime), fontSize = 18.sp, fontWeight = FontWeight.Black)
                 }
-                if (countdown.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (countdown.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .background(
+                                    (if (departed) sem.danger else Color(0xFF06B6D4)).copy(alpha = 0.16f),
+                                    RoundedCornerShape(7.dp)
+                                )
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = countdown,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (departed) sem.danger else Color(0xFF06B6D4)
+                            )
+                        }
+                    }
                     Box(
                         modifier = Modifier
-                            .background(
-                                (if (departed) sem.danger else Color(0xFF06B6D4)).copy(alpha = 0.16f),
-                                RoundedCornerShape(7.dp)
-                            )
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isPinned) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh)
+                            .clickable(onClick = onTogglePin),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = countdown,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (departed) sem.danger else Color(0xFF06B6D4)
+                        Icon(
+                            imageVector = Icons.Rounded.PushPin,
+                            contentDescription = if (isPinned) "Zrušit výběr spoje" else "Vybrat spoj na dnešek",
+                            tint = if (isPinned) Color.White else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(14.dp)
                         )
                     }
                 }
@@ -544,6 +645,33 @@ private fun TransitConnectionCard(
                                 )
                             }
                         }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isPinned) sem.accentBlue.copy(alpha = 0.20f) else sem.accentBlue)
+                        .clickable(onClick = onTogglePin)
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PushPin,
+                            contentDescription = null,
+                            tint = if (isPinned) Color(0xFF7DD3FC) else Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = if (isPinned) "Vybráno na dnešek · Zrušit" else "Vybrat jako dnešní spoj",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isPinned) Color(0xFF7DD3FC) else Color.White
+                        )
                     }
                 }
             }

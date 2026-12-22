@@ -128,6 +128,16 @@ class SettingsRepositoryImpl(context: Context) : SettingsRepository {
         prefs.edit { putString(key, json) }
     }
 
+    override fun getPinnedTransitJson(userId: String): String {
+        val key = if (userId.isBlank()) "pinnedTransit_default" else "pinnedTransit_$userId"
+        return prefs.getString(key, "") ?: ""
+    }
+
+    override fun setPinnedTransitJson(userId: String, json: String) {
+        val key = if (userId.isBlank()) "pinnedTransit_default" else "pinnedTransit_$userId"
+        prefs.edit { putString(key, json) }
+    }
+
     override fun getCustomWeightsJson(accountId: String): String {
         val key = "customWeights_${accountId.ifBlank { "default" }}"
         return prefs.getString(key, "") ?: ""

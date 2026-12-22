@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.School
@@ -88,6 +89,7 @@ import cz.jonas.bakaplus.data.model.TimetableDay
 import cz.jonas.bakaplus.data.model.TimetableHour
 import cz.jonas.bakaplus.data.model.TransitConnection
 import cz.jonas.bakaplus.data.model.TransitLeg
+import cz.jonas.bakaplus.data.model.connectionKey
 import cz.jonas.bakaplus.system.LocalHaptic
 import cz.jonas.bakaplus.ui.components.ContextMenuAction
 import cz.jonas.bakaplus.ui.components.ContextMenuState
@@ -415,6 +417,16 @@ fun TimetablePage(
                     }
                 )
             )
+            if (uiState.pinnedTransit != null && viewModel.isPinnedTransitValid(uiState.pinnedTransit)) {
+                add(
+                    ContextMenuAction(
+                        label = "Zrušit vybraný spoj",
+                        icon = Icons.Rounded.Close,
+                        destructive = true,
+                        onSelect = { viewModel.unpinTransitConnection() }
+                    )
+                )
+            }
             add(
                 ContextMenuAction(
                     label = "Aktualizovat spoje",
@@ -1033,6 +1045,10 @@ fun TimetablePage(
 
     val upcomingConnections = remember(uiState.transitConnections) { viewModel.getUpcomingTransitConnections() }
     val nextBus = upcomingConnections.firstOrNull()
+    val activePinned = remember(uiState.pinnedTransit) {
+        uiState.pinnedTransit?.takeIf { viewModel.isPinnedTransitValid(it) }
+    }
+    val displayedBus = activePinned?.connection ?: nextBus
     val statCount = (if (showAverage) 1 else 0) + (if (showHomeworks) 1 else 0) + (if (showTransitBanner) 1 else 0)
     val compactStats = statCount >= 3
 
@@ -1112,10 +1128,15 @@ fun TimetablePage(
     }
 
     val transitCard: @Composable (Modifier) -> Unit = { m ->
+        val isPinnedTile = activePinned != null
         Surface(
             modifier = m
                 .height(44.dp)
                 .clip(RoundedCornerShape(12.dp))
+                .then(
+                    if (isPinnedTile) Modifier.border(1.dp, sem.accentBlue.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                    else Modifier
+                )
                 .combinedClickable(
                     onClick = {
                         haptic("tick")
@@ -1134,18 +1155,31 @@ fun TimetablePage(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = if (uiState.transitMode == "morning") "Ráno" else "Domů",
-                    fontSize = if (compactStats && !windowLayout.isExpandedWidth) 11.5.sp else 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    maxLines = 1
-                )
-                if (uiState.transitLoading && nextBus == null) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isPinnedTile) {
+                        Icon(
+                            imageVector = Icons.Rounded.PushPin,
+                            contentDescription = "Vybraný spoj",
+                            tint = Color(0xFF38BDF8),
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+                    Text(
+                        text = if ((activePinned?.mode ?: uiState.transitMode) == "morning") "Ráno" else "Domů",
+                        fontSize = if (compactStats && !windowLayout.isExpandedWidth) 11.5.sp else 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 1
+                    )
+                }
+                if (uiState.transitLoading && displayedBus == null) {
                     ShimmerBox(Modifier.width(38.dp).height(16.dp), 5.dp)
                 } else {
                     Text(
-                        text = nextBus?.let { formatBusClock(it.firstBoardTime.ifBlank { it.startTime }) } ?: "--:--",
+                        text = displayedBus?.let { formatBusClock(it.firstBoardTime.ifBlank { it.startTime }) } ?: "--:--",
                         fontSize = if (compactStats && !windowLayout.isExpandedWidth) 14.5.sp else 17.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFF38BDF8),
@@ -1611,6 +1645,7 @@ private fun TransitBottomSheet(
     val isMorning = uiState.transitMode == "morning"
     val from = if (isMorning) cfg.toStop else cfg.fromStop
     val to = if (isMorning) cfg.fromStop else cfg.toStop
+    val activePinned = uiState.pinnedTransit?.takeIf { viewModel.isPinnedTransitValid(it) }
     var expandedKey by remember { mutableStateOf<String?>(null) }
 
     OverlayBottomSheet(
@@ -1706,6 +1741,65 @@ private fun TransitBottomSheet(
                             fontWeight = FontWeight.Bold,
                             color = if (sel) Color.White else MiuixTheme.colorScheme.onSurfaceVariantSummary
                         )
+                    }
+                }
+            }
+
+            if (activePinned != null) {
+                val pConn = activePinned.connection
+                val pBoard = pConn.firstBoardTime.ifBlank { pConn.startTime }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(sem.accentBlue.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                        .border(1.dp, sem.accentBlue.copy(alpha = 0.40f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 11.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PushPin,
+                            contentDescription = null,
+                            tint = Color(0xFF38BDF8),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Vybraný spoj: ${formatBusClock(pBoard)} → ${formatBusClock(pConn.endTime)}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MiuixTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (pConn.summaryLines.isNotEmpty()) {
+                                Text(
+                                    text = pConn.summaryLines.joinToString(" → "),
+                                    fontSize = 10.5.sp,
+                                    color = Color(0xFF7DD3FC),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(sem.accentBlue.copy(alpha = 0.22f))
+                            .clickable {
+                                haptic("tick")
+                                viewModel.unpinTransitConnection()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text("Zrušit", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     }
                 }
             }
@@ -1841,11 +1935,17 @@ private fun TransitBottomSheet(
                         }
                     } else {
                         uiState.transitConnections.forEach { conn ->
-                            val key = "${conn.firstBoardTime.ifBlank { conn.startTime }}|${conn.endTime}|${conn.summaryLines.joinToString(",")}"
+                            val key = conn.connectionKey()
                             val expanded = expandedKey == key
+                            val isPinned = activePinned?.key == key
                             TransitSheetConnectionCard(
                                 conn = conn,
                                 expanded = expanded,
+                                isPinned = isPinned,
+                                onTogglePin = {
+                                    haptic("confirm")
+                                    viewModel.pinTransitConnection(conn)
+                                },
                                 onClick = { expandedKey = if (expanded) null else key }
                             )
                         }
@@ -1990,6 +2090,8 @@ private fun TransitBottomSheet(
 private fun TransitSheetConnectionCard(
     conn: TransitConnection,
     expanded: Boolean,
+    isPinned: Boolean = false,
+    onTogglePin: () -> Unit = {},
     onClick: () -> Unit
 ) {
     val sem = LocalStudentColors.current
@@ -2000,11 +2102,18 @@ private fun TransitSheetConnectionCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(12.dp))
-            .border(
-                1.dp,
-                if (expanded) Color(0xFF38BDF8).copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f),
+            .background(
+                if (isPinned) sem.accentBlue.copy(alpha = 0.09f) else MiuixTheme.colorScheme.surfaceContainer,
                 RoundedCornerShape(12.dp)
+            )
+            .border(
+                width = if (isPinned) 1.5.dp else 1.dp,
+                color = when {
+                    isPinned -> sem.accentBlue
+                    expanded -> Color(0xFF38BDF8).copy(alpha = 0.45f)
+                    else -> Color.White.copy(alpha = 0.08f)
+                },
+                shape = RoundedCornerShape(12.dp)
             )
             .clickable(onClick = onClick)
             .padding(12.dp),
@@ -2027,13 +2136,30 @@ private fun TransitSheetConnectionCard(
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = countdown,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (departed) MiuixTheme.colorScheme.onSurfaceVariantSummary else sem.positive
                 )
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (isPinned) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh
+                        )
+                        .clickable(onClick = onTogglePin),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PushPin,
+                        contentDescription = if (isPinned) "Zrušit výběr spoje" else "Vybrat spoj na dnešek",
+                        tint = if (isPinned) Color.White else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
                 Icon(
                     imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                     contentDescription = null,
@@ -2136,6 +2262,33 @@ private fun TransitSheetConnectionCard(
                             modifier = Modifier.padding(start = 20.dp)
                         )
                     }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isPinned) sem.accentBlue.copy(alpha = 0.20f) else sem.accentBlue)
+                    .clickable(onClick = onTogglePin)
+                    .padding(vertical = 9.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PushPin,
+                        contentDescription = null,
+                        tint = if (isPinned) Color(0xFF7DD3FC) else Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = if (isPinned) "Vybráno na dnešek · Zrušit" else "Vybrat jako dnešní spoj",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isPinned) Color(0xFF7DD3FC) else Color.White
+                    )
                 }
             }
         }
