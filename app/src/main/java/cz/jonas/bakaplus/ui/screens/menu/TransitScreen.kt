@@ -6,6 +6,8 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -103,6 +105,7 @@ import cz.jonas.bakaplus.ui.components.LocalWindowLayout
 import cz.jonas.bakaplus.ui.components.StudentSearchBar
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
+import cz.jonas.bakaplus.ui.components.TransitRouteDetails
 import cz.jonas.bakaplus.ui.components.TransitSkeleton
 import cz.jonas.bakaplus.ui.components.rememberCurrentMinute
 import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
@@ -430,13 +433,12 @@ private fun TransitIdosPlannerTab(
         out
     }
 
-    // Compute exact LazyColumn index of each row key for accurate prepend scroll anchoring
+    // Compute exact LazyColumn index of each row key for jump-free bidirectional infinite scroll
     val listState = rememberLazyListState()
     val density = LocalDensity.current
-    val topTriggerPx = remember(density) { with(density) { 72.dp.toPx() } }
+    val topTriggerPx = remember(density) { with(density) { 12.dp.toPx() } }
     var topPullAccumPx by remember { mutableFloatStateOf(0f) }
-    var pullReadyHapticFired by remember { mutableStateOf(false) }
-    val pullReady = topPullAccumPx >= topTriggerPx
+    var hasEverPrepended by remember(search.queryNonce) { mutableStateOf(false) }
 
     val firstConnKey = search.connections.firstOrNull()?.connectionKey()
     var prevFirstConnKey by remember(search.queryNonce) { mutableStateOf<String?>(null) }
@@ -447,40 +449,30 @@ private fun TransitIdosPlannerTab(
         prevConnCount = 0
         prevFirstConnKey = null
         topPullAccumPx = 0f
-        pullReadyHapticFired = false
+        hasEverPrepended = false
         listState.scrollToItem(0)
     }
 
-    // Header item count inside bottom LazyColumn before resultRows
-    val headerItemsCount = remember(
-        activePinned != null,
-        search.hasSearched,
-        search.connections.isNotEmpty(),
-        search.loadingEarlier,
-        search.canLoadEarlier
-    ) {
-        var count = 0
-        if (activePinned != null) count += 1
-        if (search.hasSearched) {
-            if (search.loadingEarlier || (search.connections.isNotEmpty() && search.canLoadEarlier)) {
-                count += 1
-            }
-        }
-        count
-    }
+    // Header item count inside bottom LazyColumn before resultRows (floating top loader never shifts indices)
+    val headerItemsCount = if (activePinned != null) 1 else 0
 
-    // Anchor scroll position when earlier connections are prepended
+    // Jump-free scroll anchoring when earlier connections are prepended
     LaunchedEffect(search.connections.size, firstConnKey) {
         val curSize = search.connections.size
         if (curSize > prevConnCount && prevConnCount > 0 && firstConnKey != prevFirstConnKey && prevFirstConnKey != null) {
-            if (listState.firstVisibleItemIndex <= headerItemsCount) {
-                listState.scrollToItem(0)
-            } else {
-                val anchorKey = "conn_$prevFirstConnKey"
-                val anchorRowIdx = resultRows.indexOfFirst { it is TransitResultRow.Connection && it.key == anchorKey }
-                if (anchorRowIdx >= 0) {
+            hasEverPrepended = true
+            val anchorKey = "conn_$prevFirstConnKey"
+            val anchorRowIdx = resultRows.indexOfFirst { it is TransitResultRow.Connection && it.key == anchorKey }
+            if (anchorRowIdx >= 0) {
+                val targetIndex = (headerItemsCount + anchorRowIdx).coerceAtLeast(0)
+                val wasAtVeryTop = listState.firstVisibleItemIndex <= headerItemsCount && listState.firstVisibleItemScrollOffset == 0
+                if (wasAtVeryTop) {
+                    listState.scrollToItem(targetIndex, 0)
+                    if (targetIndex > headerItemsCount) {
+                        listState.animateScrollToItem((targetIndex - 1).coerceAtLeast(0))
+                    }
+                } else {
                     val curOff = listState.firstVisibleItemScrollOffset
-                    val targetIndex = (headerItemsCount + anchorRowIdx).coerceAtLeast(0)
                     listState.scrollToItem(targetIndex, curOff)
                 }
             }
@@ -489,7 +481,7 @@ private fun TransitIdosPlannerTab(
         prevFirstConnKey = firstConnKey
     }
 
-    // Automatic infinite scroll DOWN (later connections) — keyed only on listState & queryNonce so toggling loadingLater never restarts snapshotFlow
+    // Automatic infinite scroll DOWN (later connections)
     LaunchedEffect(listState, search.queryNonce) {
         snapshotFlow {
             val info = listState.layoutInfo
@@ -500,7 +492,7 @@ private fun TransitIdosPlannerTab(
             .collect { (last, total) ->
                 val s = latestSearch
                 if (total > 0 &&
-                    last >= total - 2 &&
+                    last >= total - 3 &&
                     (listState.firstVisibleItemIndex > 0 || listState.canScrollBackward || s.connections.size >= 4) &&
                     s.connections.isNotEmpty() &&
                     !s.loading &&
@@ -512,6 +504,25 @@ private fun TransitIdosPlannerTab(
             }
     }
 
+    // Automatic infinite scroll UP once earlier history has been entered
+    LaunchedEffect(listState, hasEverPrepended, search.queryNonce) {
+        if (!hasEverPrepended) return@LaunchedEffect
+        snapshotFlow { listState.firstVisibleItemIndex }
+            .distinctUntilChanged()
+            .collect { firstIdx ->
+                val s = latestSearch
+                if (firstIdx <= headerItemsCount + 1 &&
+                    s.connections.isNotEmpty() &&
+                    !s.loading &&
+                    !s.loadingEarlier &&
+                    s.canLoadEarlier
+                ) {
+                    viewModel.loadEarlierSearchTransit()
+                }
+            }
+    }
+
+    // Seamless pull-up trigger when already at index 0 before earlier pages have loaded
     val infiniteScrollConnection = remember(topTriggerPx, listState) {
         object : NestedScrollConnection {
             override fun onPostScroll(
@@ -522,43 +533,26 @@ private fun TransitIdosPlannerTab(
                 val s = latestSearch
                 val atTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
                 if (source == NestedScrollSource.UserInput &&
+                    available.y > 0f &&
+                    atTop &&
                     s.connections.isNotEmpty() &&
                     !s.loading &&
                     !s.loadingEarlier &&
                     s.canLoadEarlier
                 ) {
-                    if (available.y > 0f && atTop) {
-                        val next = (topPullAccumPx + available.y).coerceAtMost(topTriggerPx * 1.4f)
-                        topPullAccumPx = next
-                        if (next >= topTriggerPx && !pullReadyHapticFired) {
-                            pullReadyHapticFired = true
-                            haptic("tick")
-                        }
-                    } else if (available.y < 0f && topPullAccumPx > 0f) {
-                        topPullAccumPx = (topPullAccumPx + available.y).coerceAtLeast(0f)
-                        if (topPullAccumPx < topTriggerPx) {
-                            pullReadyHapticFired = false
-                        }
+                    topPullAccumPx += available.y
+                    if (topPullAccumPx >= topTriggerPx) {
+                        topPullAccumPx = 0f
+                        viewModel.loadEarlierSearchTransit()
                     }
-                } else if (topPullAccumPx > 0f) {
+                } else if (available.y < 0f) {
                     topPullAccumPx = 0f
-                    pullReadyHapticFired = false
                 }
                 return Offset.Zero
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                val s = latestSearch
-                val shouldLoad = topPullAccumPx >= topTriggerPx &&
-                    s.connections.isNotEmpty() &&
-                    !s.loading &&
-                    !s.loadingEarlier &&
-                    s.canLoadEarlier
                 topPullAccumPx = 0f
-                pullReadyHapticFired = false
-                if (shouldLoad) {
-                    viewModel.loadEarlierSearchTransit()
-                }
                 return Velocity.Zero
             }
         }
@@ -1289,12 +1283,16 @@ private fun TransitIdosPlannerTab(
                 }
             }
 
-            // Independently scrollable bottom connections list
-            LazyColumn(
-                state = listState,
+            // Independently scrollable bottom connections list with floating top earlier-loader pill
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+            ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
                     .overScrollVertical()
                     .nestedScroll(infiniteScrollConnection),
                 overscrollEffect = null,
@@ -1393,44 +1391,6 @@ private fun TransitIdosPlannerTab(
                     }
                 }
             } else {
-                // Earlier loader / hint chip
-                if (search.loadingEarlier) {
-                    item(key = "earlier_loader") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = sem.accentBlue)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Načítám dřívější spoje…", fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                        }
-                    }
-                } else if (search.connections.isNotEmpty() && search.canLoadEarlier) {
-                    item(key = "load_earlier_hint") {
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable(enabled = !search.loading && !search.loadingEarlier) {
-                                    haptic("tick")
-                                    viewModel.loadEarlierSearchTransit()
-                                },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (pullReady) sem.accentBlue.copy(alpha = 0.16f) else MiuixTheme.colorScheme.surfaceContainer
-                        ) {
-                            Box(Modifier.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = if (pullReady) "↑ Pusť pro načtení dřívějších" else "↑ Načíst dřívější spoje",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (pullReady) sem.accentBlue else MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                )
-                            }
-                        }
-                    }
-                }
-
                 if (search.loading && search.connections.isEmpty()) {
                     item(key = "search_skeleton") { TransitSkeleton(count = 4) }
                 } else if (!search.error.isNullOrBlank() && search.connections.isEmpty()) {
@@ -1530,29 +1490,32 @@ private fun TransitIdosPlannerTab(
                                 Text("Načítám další spoje…", fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                             }
                         }
-                    } else if (search.canLoadLater && search.connections.isNotEmpty()) {
-                        item(key = "load_later_hint") {
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable(enabled = !search.loading) {
-                                        haptic("tick")
-                                        viewModel.loadLaterSearchTransit()
-                                    },
-                                shape = RoundedCornerShape(10.dp),
-                                color = MiuixTheme.colorScheme.surfaceContainer
-                            ) {
-                                Box(Modifier.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = "↓ Načíst další spoje",
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                    )
-                                }
-                            }
-                        }
+                    }
+                }
+            }
+            }
+
+            // Floating top loader pill for earlier connections (never shifts LazyColumn indices)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = search.loadingEarlier,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MiuixTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.border(1.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 2.dp, color = sem.accentBlue)
+                        Text("Načítám dřívější…", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -1773,6 +1736,12 @@ private fun TransitConnectionCard(
                             )
                         }
                     }
+                    Icon(
+                        imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = if (expanded) "Skrýt podrobnosti" else "Zobrazit podrobnosti",
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
 
@@ -2109,96 +2078,40 @@ private fun TransitConnectionCard(
                 }
             }
 
-            if (expanded) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(if (sem.isDark) Color(0xFF0A0A0D) else Color(0xFFF8FAFC), RoundedCornerShape(10.dp))
-                        .border(1.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.15f), RoundedCornerShape(10.dp))
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    conn.legs.forEach { leg ->
-                        val legIcon = when {
-                            leg.isWalk -> Icons.Rounded.DirectionsWalk
-                            leg.mode.contains("RAIL", true) -> Icons.Rounded.Train
-                            leg.mode.contains("TRAM", true) -> Icons.Rounded.Tram
-                            else -> Icons.Rounded.DirectionsBus
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.Top
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TransitRouteDetails(legs = conn.legs)
+                    if (canPin) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isPinned) sem.accentBlue.copy(alpha = 0.20f) else sem.accentBlue)
+                                .clickable(onClick = onTogglePin)
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = legIcon,
-                                contentDescription = null,
-                                tint = if (leg.isWalk) MiuixTheme.colorScheme.onSurfaceVariantSummary else sem.accentBlue,
-                                modifier = Modifier.size(16.dp).padding(top = 2.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = if (leg.isWalk) "Pěšky (${legMinutes(leg)} min)" else leg.line,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    if (leg.track.isNotBlank() && !leg.isWalk) {
-                                        Box(
-                                            modifier = Modifier
-                                                .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(5.dp))
-                                                .padding(horizontal = 5.dp, vertical = 1.dp)
-                                        ) {
-                                            Text(
-                                                text = "nást. ${leg.track}",
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                            )
-                                        }
-                                    }
-                                    if (leg.delayMin > 0) {
-                                        Text("+${leg.delayMin} min", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = sem.danger)
-                                    }
-                                    if (leg.headsign.isNotBlank() && !leg.isWalk) {
-                                        Text("→ ${leg.headsign}", fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PushPin,
+                                    contentDescription = null,
+                                    tint = if (isPinned) Color(0xFF7DD3FC) else Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
                                 Text(
-                                    text = "${formatTransitClock(leg.startTime)} ${leg.from} → ${formatTransitClock(leg.endTime)} ${leg.to}",
-                                    fontSize = 11.5.sp,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    text = if (isPinned) "Vybráno na dnešek · Zrušit" else "Vybrat jako dnešní spoj",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isPinned) Color(0xFF7DD3FC) else Color.White
                                 )
                             }
-                        }
-                    }
-                }
-                if (canPin) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (isPinned) sem.accentBlue.copy(alpha = 0.20f) else sem.accentBlue)
-                            .clickable(onClick = onTogglePin)
-                            .padding(vertical = 9.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PushPin,
-                                contentDescription = null,
-                                tint = if (isPinned) Color(0xFF7DD3FC) else Color.White,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = if (isPinned) "Vybráno na dnešek · Zrušit" else "Vybrat jako dnešní spoj",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isPinned) Color(0xFF7DD3FC) else Color.White
-                            )
                         }
                     }
                 }
