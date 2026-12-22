@@ -64,7 +64,7 @@ jobs:
           ./gradlew :app:assembleRelease --stacktrace
 
       - name: Sign App
-        if: steps.version.outputs.is_new == 'true' && steps.version.outputs.has_signing == 'true'
+        if: steps.version.outputs.has_signing == 'true'
         id: sign_app
         uses: ilharp/sign-android-release@v2.0.0
         with:
@@ -75,32 +75,42 @@ jobs:
           keyPassword: ${{ secrets.KEY_PASSWORD }}
 
       - name: Rename APK
-        if: steps.version.outputs.is_new == 'true' && steps.version.outputs.has_signing == 'true'
         id: rename_apk
+        env:
+          HAS_SIGNING: ${{ steps.version.outputs.has_signing }}
+          SIGNED_FILE: ${{ steps.sign_app.outputs.signedFile }}
+          VERSION: ${{ steps.version.outputs.tag }}
         run: |
-          SHORT_SHA=$(echo ${{ github.sha }} | cut -c1-7)
-          VERSION="${{ steps.version.outputs.tag }}"
+          SHORT_SHA=$(echo "${GITHUB_SHA}" | cut -c1-7)
 
-          TARGET_FILE="${{ steps.sign_app.outputs.signedFile }}"
-          if [ -z "$TARGET_FILE" ] || [ ! -f "$TARGET_FILE" ]; then
-            TARGET_FILE=$(find app/build/outputs/apk/release/ -type f -name "*-signed.apk" | head -n 1)
-          fi
-
-          if [ -z "$TARGET_FILE" ] || [ ! -f "$TARGET_FILE" ]; then
-            echo "ERROR: Signed APK not found in app/build/outputs/apk/release/"
-            exit 1
+          if [ "$HAS_SIGNING" = "true" ]; then
+            TARGET_FILE="$SIGNED_FILE"
+            if [ -z "$TARGET_FILE" ] || [ ! -f "$TARGET_FILE" ]; then
+              TARGET_FILE=$(find app/build/outputs/apk/release/ -type f -name "*-signed.apk" | head -n 1)
+            fi
+            if [ -z "$TARGET_FILE" ] || [ ! -f "$TARGET_FILE" ]; then
+              echo "ERROR: Signed APK not found in app/build/outputs/apk/release/"
+              exit 1
+            fi
+          else
+            TARGET_FILE=$(find app/build/outputs/apk/release/ -type f -name "*.apk" | head -n 1)
+            if [ -z "$TARGET_FILE" ] || [ ! -f "$TARGET_FILE" ]; then
+              echo "ERROR: APK not found in app/build/outputs/apk/release/"
+              exit 1
+            fi
           fi
 
           NEW_NAME="StudentPlus-${VERSION}-${SHORT_SHA}.apk"
           NEW_PATH="app/build/outputs/apk/release/${NEW_NAME}"
           mv "$TARGET_FILE" "$NEW_PATH"
           echo "apk_path=${NEW_PATH}" >> $GITHUB_OUTPUT
+          echo "short_sha=${SHORT_SHA}" >> $GITHUB_OUTPUT
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: StudentPlus-Native-${{ steps.version.outputs.tag }}
-          path: app/build/outputs/apk/release/*.apk
+          name: StudentPlus-Native-${{ steps.version.outputs.tag }}-${{ steps.rename_apk.outputs.short_sha }}
+          path: ${{ steps.rename_apk.outputs.apk_path }}
           if-no-files-found: error
 
       - name: Create Release
