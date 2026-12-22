@@ -103,6 +103,7 @@ import cz.jonas.bakaplus.ui.components.StudentSearchBar
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.TransitSkeleton
+import cz.jonas.bakaplus.ui.components.rememberCurrentMinute
 import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
 import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
 import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
@@ -173,12 +174,15 @@ private fun formatDateChipLabel(dateIso: String): String {
     }
 }
 
-private fun countdownText(iso: String): Pair<String, Boolean> = runCatching {
+private fun countdownText(
+    iso: String,
+    nowMinute: Instant = Instant.now().truncatedTo(ChronoUnit.MINUTES)
+): Pair<String, Boolean> = runCatching {
     val zone = ZoneId.systemDefault()
     val target = Instant.parse(iso)
-    val today = LocalDate.now(zone)
+    val today = nowMinute.atZone(zone).toLocalDate()
     val targetDate = target.atZone(zone).toLocalDate()
-    val diff = ChronoUnit.MINUTES.between(Instant.now().truncatedTo(ChronoUnit.MINUTES), target.truncatedTo(ChronoUnit.MINUTES))
+    val diff = ChronoUnit.MINUTES.between(nowMinute, target.truncatedTo(ChronoUnit.MINUTES))
     when {
         targetDate.isAfter(today.plusDays(1)) -> "${targetDate.dayOfMonth}. ${targetDate.monthValue}." to false
         targetDate == today.plusDays(1) && diff >= 180 -> "zítra" to false
@@ -304,8 +308,11 @@ private fun TransitIdosPlannerTab(
     val search = uiState.transitSearch
     val cfg = uiState.transitConfig
     val widgetConfigured = cfg.fromStop != null && cfg.toStop != null
-    val activePinned = uiState.pinnedTransit?.takeIf { viewModel.isPinnedTransitValid(it) }
-    val today = remember { LocalDate.now(ZoneId.systemDefault()) }
+    val nowMinute = rememberCurrentMinute()
+    val activePinned = remember(uiState.pinnedTransit, nowMinute) {
+        uiState.pinnedTransit?.takeIf { viewModel.isPinnedTransitValid(it) }
+    }
+    val today = remember(nowMinute) { nowMinute.atZone(ZoneId.systemDefault()).toLocalDate() }
 
     var fromQuery by remember { mutableStateOf(search.fromStop?.name.orEmpty()) }
     var toQuery by remember { mutableStateOf(search.toStop?.name.orEmpty()) }
@@ -1427,6 +1434,7 @@ private fun TransitIdosPlannerTab(
                                 val canPin = connDate == null || connDate == today
                                 TransitConnectionCard(
                                     conn = conn,
+                                    nowMinute = nowMinute,
                                     expanded = expanded,
                                     isPinned = isPinned,
                                     canPin = canPin,
@@ -1576,6 +1584,7 @@ private fun IdosQuickChip(
 @Composable
 private fun TransitConnectionCard(
     conn: TransitConnection,
+    nowMinute: Instant,
     expanded: Boolean,
     isPinned: Boolean = false,
     canPin: Boolean = true,
@@ -1584,7 +1593,7 @@ private fun TransitConnectionCard(
 ) {
     val sem = LocalStudentColors.current
     val boardIso = conn.firstBoardTime.ifBlank { conn.startTime }
-    val (countdown, departed) = countdownText(boardIso)
+    val (countdown, departed) = countdownText(boardIso, nowMinute)
     val transfersText = when (conn.transfers) {
         0 -> "Přímý"
         1 -> "1 přestup"

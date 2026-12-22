@@ -105,6 +105,7 @@ import cz.jonas.bakaplus.ui.components.ShimmerBox
 import cz.jonas.bakaplus.ui.components.StudentContextMenuSheet
 import cz.jonas.bakaplus.ui.components.TimetableGridSkeleton
 import cz.jonas.bakaplus.ui.components.TransitSkeleton
+import cz.jonas.bakaplus.ui.components.rememberCurrentMinute
 import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
@@ -1054,16 +1055,17 @@ fun TimetablePage(
         }
     }
 
-    val upcomingConnections = remember(uiState.transitConnections) { viewModel.getUpcomingTransitConnections() }
+    val nowMinute = rememberCurrentMinute()
+    val upcomingConnections = remember(uiState.transitConnections, nowMinute) { viewModel.getUpcomingTransitConnections() }
     val nextBus = upcomingConnections.firstOrNull()
-    val recommendedBus = remember(uiState.recommendedTransit, nextBus) {
+    val recommendedBus = remember(uiState.recommendedTransit, nextBus, nowMinute) {
         val rec = uiState.recommendedTransit
         val recIso = rec?.let { it.firstBoardTime.ifBlank { it.startTime } }
         val recTs = recIso?.let { runCatching { Instant.parse(it) }.getOrNull() }
-        if (rec != null && (recTs == null || !recTs.isBefore(Instant.now().minusSeconds(60)))) rec
+        if (rec != null && (recTs == null || !recTs.isBefore(nowMinute.minusSeconds(60)))) rec
         else nextBus
     }
-    val activePinned = remember(uiState.pinnedTransit) {
+    val activePinned = remember(uiState.pinnedTransit, nowMinute) {
         uiState.pinnedTransit?.takeIf { viewModel.isPinnedTransitValid(it) }
     }
     val displayedBus = activePinned?.connection ?: recommendedBus
@@ -1628,10 +1630,13 @@ private fun formatBusClock(iso: String): String = runCatching {
     busClockFmt.format(Instant.parse(iso))
 }.getOrDefault("--:--")
 
-private fun busCountdown(iso: String): Pair<String, Boolean> = runCatching {
+private fun busCountdown(
+    iso: String,
+    nowMinute: Instant = Instant.now().truncatedTo(ChronoUnit.MINUTES)
+): Pair<String, Boolean> = runCatching {
     val target = Instant.parse(iso)
     val diff = ChronoUnit.MINUTES.between(
-        Instant.now().truncatedTo(ChronoUnit.MINUTES),
+        nowMinute,
         target.truncatedTo(ChronoUnit.MINUTES)
     )
     when {
@@ -1674,7 +1679,10 @@ private fun TransitBottomSheet(
     val isMorning = uiState.transitMode == "morning"
     val from = if (isMorning) cfg.toStop else cfg.fromStop
     val to = if (isMorning) cfg.fromStop else cfg.toStop
-    val activePinned = uiState.pinnedTransit?.takeIf { viewModel.isPinnedTransitValid(it) }
+    val nowMinute = rememberCurrentMinute()
+    val activePinned = remember(uiState.pinnedTransit, nowMinute) {
+        uiState.pinnedTransit?.takeIf { viewModel.isPinnedTransitValid(it) }
+    }
     var expandedKey by remember { mutableStateOf<String?>(null) }
 
     OverlayBottomSheet(
@@ -2028,6 +2036,7 @@ private fun TransitBottomSheet(
                             val isPinned = activePinned?.key == key
                             TransitSheetConnectionCard(
                                 conn = conn,
+                                nowMinute = nowMinute,
                                 expanded = expanded,
                                 isPinned = isPinned,
                                 onTogglePin = {
@@ -2150,6 +2159,7 @@ private fun TransitBottomSheet(
 @Composable
 private fun TransitSheetConnectionCard(
     conn: TransitConnection,
+    nowMinute: Instant,
     expanded: Boolean,
     isPinned: Boolean = false,
     onTogglePin: () -> Unit = {},
@@ -2157,7 +2167,7 @@ private fun TransitSheetConnectionCard(
 ) {
     val sem = LocalStudentColors.current
     val boardIso = conn.firstBoardTime.ifBlank { conn.startTime }
-    val (countdown, departed) = busCountdown(boardIso)
+    val (countdown, departed) = busCountdown(boardIso, nowMinute)
     val transitLegs = conn.legs.filter { !it.isWalk }
 
     Column(
