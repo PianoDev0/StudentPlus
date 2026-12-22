@@ -158,21 +158,34 @@ class MainActivity : AppCompatActivity() {
             LaunchedEffect(activeIntent, uiState.isBootstrapped, uiState.isAuthenticated) {
                 if (uiState.isBootstrapped && uiState.isAuthenticated && activeIntent != null) {
                     val i = activeIntent!!
-                    val targetTab = i.getStringExtra("targetTab")
-                        ?: when (i.getStringExtra("type")) {
-                            "grade" -> "marks"
-                            "homework" -> "homeworks"
-                            "message" -> "komens"
-                            "timetable" -> "dashboard"
-                            "absence" -> "absence"
-                            "chat" -> "chat"
-                            else -> null
+                    val rawType = i.getStringExtra("type")?.trim()?.lowercase().orEmpty()
+                    val rawTab = i.getStringExtra("targetTab")?.trim()?.lowercase().orEmpty()
+                    val rawSubject = i.getStringExtra("targetSubject")?.trim().orEmpty()
+                    val rawMsgId = i.getStringExtra("messageId")?.trim().orEmpty()
+                    val targetTab = if (rawType == "message" || rawTab == "komens" || rawSubject.startsWith("komens", ignoreCase = true)) {
+                        "komens"
+                    } else {
+                        rawTab.ifBlank {
+                            when (rawType) {
+                                "grade" -> "marks"
+                                "homework" -> "homeworks"
+                                "message" -> "komens"
+                                "timetable" -> "dashboard"
+                                "absence" -> "absence"
+                                "chat" -> "chat"
+                                else -> null
+                            }
                         }
+                    }
+                    val resolvedMsgId = rawMsgId.ifBlank {
+                        if (rawSubject.startsWith("komens:", ignoreCase = true)) rawSubject.substringAfter(":").trim() else ""
+                    }.takeIf { it.isNotBlank() }
+                    val resolvedSubject = rawSubject.takeIf { it.isNotBlank() && !it.startsWith("komens", ignoreCase = true) }
                     if (!targetTab.isNullOrBlank()) {
                         viewModel.handleNotificationDeepLink(
                             targetTab = targetTab,
-                            targetSubject = i.getStringExtra("targetSubject"),
-                            messageId = i.getStringExtra("messageId"),
+                            targetSubject = resolvedSubject,
+                            messageId = resolvedMsgId,
                             accountId = i.getStringExtra("accountId"),
                             userId = i.getStringExtra("userId")
                         )

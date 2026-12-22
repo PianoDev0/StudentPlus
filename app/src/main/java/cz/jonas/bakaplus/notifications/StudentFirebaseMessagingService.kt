@@ -56,22 +56,37 @@ class StudentFirebaseMessagingService : FirebaseMessagingService() {
             }
         }
 
-        val resolvedTab = remoteMessage.data["targetTab"]?.trim()?.takeIf { it.isNotBlank() } ?: when (type) {
-            "grade" -> "marks"
-            "homework" -> "homeworks"
-            "message" -> "komens"
-            "timetable" -> "dashboard"
-            "absence" -> "absence"
-            "chat" -> "chat"
-            else -> "dashboard"
+        val rawTab = remoteMessage.data["targetTab"]?.trim()?.lowercase().orEmpty()
+        val rawSubject = remoteMessage.data["targetSubject"]?.trim().orEmpty()
+        val rawMsgId = remoteMessage.data["messageId"]?.trim().orEmpty()
+
+        val resolvedTab = if (type == "message" || rawTab == "komens" || rawSubject.startsWith("komens", ignoreCase = true)) {
+            "komens"
+        } else {
+            rawTab.ifBlank {
+                when (type) {
+                    "grade" -> "marks"
+                    "homework" -> "homeworks"
+                    "message" -> "komens"
+                    "timetable" -> "dashboard"
+                    "absence" -> "absence"
+                    "chat" -> "chat"
+                    else -> "dashboard"
+                }
+            }
+        }
+        val resolvedMsgId = rawMsgId.ifBlank {
+            if (rawSubject.startsWith("komens:", ignoreCase = true)) rawSubject.substringAfter(":").trim() else ""
         }
 
         val intent = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             putExtra("targetTab", resolvedTab)
             if (!type.isNullOrBlank()) putExtra("type", type)
-            remoteMessage.data["targetSubject"]?.let { putExtra("targetSubject", it) }
-            remoteMessage.data["messageId"]?.let { putExtra("messageId", it) }
+            if (rawSubject.isNotBlank() && !rawSubject.startsWith("komens", ignoreCase = true)) {
+                putExtra("targetSubject", rawSubject)
+            }
+            if (resolvedMsgId.isNotBlank()) putExtra("messageId", resolvedMsgId)
             if (!accountId.isNullOrBlank()) putExtra("accountId", accountId)
             if (!userId.isNullOrBlank()) putExtra("userId", userId)
         }

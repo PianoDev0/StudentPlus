@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
@@ -95,6 +96,7 @@ import cz.jonas.bakaplus.ui.components.MarksRecentSkeleton
 import cz.jonas.bakaplus.ui.components.MarksSubjectsSkeleton
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
+import cz.jonas.bakaplus.ui.components.matchesSearch
 import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
 import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
 import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
@@ -187,6 +189,7 @@ fun MarksPage(
     onResetSimulation: (subjectName: String) -> Unit,
     onSetCustomWeight: (subjectName: String, mark: MarkItem, weight: Double?) -> Unit = { _, _, _ -> },
     onTogglePrivacyBlur: () -> Unit = {},
+    onConsumeDeepLink: () -> Unit = {},
     onToast: (String, Boolean) -> Unit = { _, _ -> },
     mainPageIndex: Int = 1
 ) {
@@ -201,27 +204,36 @@ fun MarksPage(
     }
     val pagerState = rememberPagerState(initialPage = initialSubTab, pageCount = { 3 })
     val subPagerCtrl = rememberSyncedPagerController(pagerState)
+    val subjectsListState = rememberLazyListState()
     val beyondCount = rememberStagedBeyondPageCount(2)
     var expandedSubject by remember { mutableStateOf<String?>(null) }
     var selectedMark by remember { mutableStateOf<Pair<String, UiMarkEntry>?>(null) }
     var selectedCertificate by remember { mutableStateOf<CertificateTerm?>(null) }
 
-    LaunchedEffect(uiState.pendingDeepLink) {
+    LaunchedEffect(uiState.pendingDeepLink, uiState.subjects) {
         val link = uiState.pendingDeepLink ?: return@LaunchedEffect
         if (link.targetTab == "marks") {
             val targetSubj = link.targetSubject?.trim()?.lowercase()
             if (!targetSubj.isNullOrBlank()) {
-                val match = uiState.subjects.firstOrNull {
-                    it.subjectName.lowercase().contains(targetSubj) || it.subjectAbbrev.equals(targetSubj, true)
+                subPagerCtrl.animateToPage(0)
+                val matchIdx = uiState.subjects.indexOfFirst {
+                    it.subjectName.equals(targetSubj, ignoreCase = true) ||
+                        it.subjectAbbrev.equals(targetSubj, ignoreCase = true)
+                }.takeIf { it >= 0 } ?: uiState.subjects.indexOfFirst {
+                    it.subjectName.lowercase().contains(targetSubj) ||
+                        matchesSearch(targetSubj, it.subjectName, it.subjectAbbrev)
                 }
-                if (match != null) {
+                if (matchIdx >= 0) {
+                    val match = uiState.subjects[matchIdx]
                     expandedSubject = match.subjectName
-                    subPagerCtrl.animateToPage(0)
-                } else {
-                    subPagerCtrl.animateToPage(1)
+                    subjectsListState.animateScrollToItem(matchIdx)
+                    onConsumeDeepLink()
+                } else if (uiState.subjects.isNotEmpty()) {
+                    onConsumeDeepLink()
                 }
             } else {
                 subPagerCtrl.animateToPage(1)
+                onConsumeDeepLink()
             }
         }
     }
@@ -261,7 +273,9 @@ fun MarksPage(
                     .enforceHorizontalSwipeAngle(),
                 contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
             ) {
+            val modeListState = if (mode == 0) subjectsListState else rememberLazyListState()
             LazyColumn(
+                state = modeListState,
                 modifier = Modifier
                     .fillMaxSize()
                     .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)

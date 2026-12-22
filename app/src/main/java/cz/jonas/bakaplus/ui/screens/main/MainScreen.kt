@@ -208,9 +208,11 @@ fun MainScreen(
                         viewModel.selectMainPage(mapped)
                     }
                     // Při odchodu z Menu se podsekce resetuje, takže návrat na Menu neotevře starý tab
+                    val activeDeepTab = viewModel.uiState.value.pendingDeepLink?.targetTab
+                    val deepLinkTargetsMenu = activeDeepTab == "komens" || activeDeepTab == "absence" || activeDeepTab == "transit" || activeDeepTab == "chat"
                     if (page == menuIdx) {
                         programmaticMenuTarget = false
-                    } else if (!programmaticMenuTarget && currentMenuSection != MenuSection.MAIN) {
+                    } else if (!programmaticMenuTarget && !deepLinkTargetsMenu && currentMenuSection != MenuSection.MAIN) {
                         viewModel.closeMenuSection()
                     }
                 }
@@ -420,6 +422,9 @@ fun MainScreen(
                                                 val idx = visibleSlots.indexOf(NavSlot.MARKS)
                                                 if (idx >= 0) mainPagerState.animateToPage(idx)
                                             },
+                                            onOpenSubjectMarks = { subj ->
+                                                viewModel.openMarksForSubject(subj)
+                                            },
                                             onOpenHomeworksTab = {
                                                 val idx = visibleSlots.indexOf(NavSlot.HOMEWORKS)
                                                 if (idx >= 0) mainPagerState.animateToPage(idx)
@@ -437,6 +442,7 @@ fun MainScreen(
                                             onResetSimulation = viewModel::resetSubjectSimulation,
                                             onSetCustomWeight = viewModel::setCustomMarkWeight,
                                             onTogglePrivacyBlur = viewModel::togglePrivacyBlurPeek,
+                                            onConsumeDeepLink = viewModel::consumeDeepLink,
                                             onToast = viewModel::notifyToast,
                                             mainPageIndex = page
                                         )

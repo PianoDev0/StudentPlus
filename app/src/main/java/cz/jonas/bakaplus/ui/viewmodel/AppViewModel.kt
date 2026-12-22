@@ -724,6 +724,20 @@ class AppViewModel(
         _tabIdRequests.trySend(MainTab.fromIndex(idx).id)
     }
 
+    fun openMarksForSubject(subject: String) {
+        val cleanSubject = subject.trim().takeIf { it.isNotBlank() }
+        closeMenuSection()
+        selectMainTabById("marks")
+        _uiState.update {
+            it.copy(
+                pendingDeepLink = NotificationDeepLink(
+                    targetTab = "marks",
+                    targetSubject = cleanSubject
+                )
+            )
+        }
+    }
+
     fun handleNotificationDeepLink(
         targetTab: String,
         targetSubject: String? = null,
@@ -740,7 +754,19 @@ class AppViewModel(
             refreshAll(silent = true)
         }
 
-        val cleanTab = targetTab.trim().lowercase()
+        val rawTab = targetTab.trim().lowercase()
+        val rawSubject = targetSubject?.trim().orEmpty()
+        val cleanTab = if (rawTab == "komens" || (rawTab == "menu" && rawSubject.startsWith("komens", ignoreCase = true))) {
+            "komens"
+        } else {
+            rawTab
+        }
+        val resolvedMsgId = messageId?.trim()?.takeIf { it.isNotBlank() }
+            ?: rawSubject.takeIf { it.startsWith("komens:", ignoreCase = true) }
+                ?.substringAfter(":")
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+
         when (cleanTab) {
             "komens" -> {
                 openMenuSection(MenuSection.KOMENS)
@@ -776,8 +802,8 @@ class AppViewModel(
             it.copy(
                 pendingDeepLink = NotificationDeepLink(
                     targetTab = cleanTab,
-                    targetSubject = targetSubject?.takeIf { s -> s.isNotBlank() },
-                    messageId = messageId?.takeIf { s -> s.isNotBlank() },
+                    targetSubject = rawSubject.takeIf { s -> s.isNotBlank() && !s.startsWith("komens", ignoreCase = true) },
+                    messageId = resolvedMsgId,
                     accountId = accountId?.takeIf { s -> s.isNotBlank() },
                     userId = userId?.takeIf { s -> s.isNotBlank() }
                 )

@@ -167,19 +167,37 @@ fun KomensScreen(
         }
     }
 
-    LaunchedEffect(uiState.pendingDeepLink, uiState.receivedMessages) {
+    LaunchedEffect(uiState.pendingDeepLink, uiState.receivedMessages, uiState.noticeboardMessages, uiState.sentMessages) {
         val link = uiState.pendingDeepLink ?: return@LaunchedEffect
         if (link.targetTab == "komens") {
-            subPagerCtrl.animateToPage(0)
             val msgId = link.messageId
             if (!msgId.isNullOrBlank()) {
-                val found = uiState.receivedMessages.firstOrNull { it.raw.id == msgId }
-                if (found != null) {
-                    selectedMessage = found
-                    viewModel.markMessageRead(found)
-                    viewModel.consumeDeepLink()
+                val foundReceived = uiState.receivedMessages.firstOrNull { it.raw.id == msgId }
+                val foundNotice = uiState.noticeboardMessages.firstOrNull { it.raw.id == msgId }
+                val foundSent = uiState.sentMessages.firstOrNull { it.raw.id == msgId }
+                when {
+                    foundReceived != null -> {
+                        subPagerCtrl.animateToPage(0)
+                        selectedMessage = foundReceived
+                        viewModel.markMessageRead(foundReceived)
+                        viewModel.consumeDeepLink()
+                    }
+                    foundNotice != null -> {
+                        subPagerCtrl.animateToPage(2)
+                        selectedMessage = foundNotice
+                        viewModel.consumeDeepLink()
+                    }
+                    foundSent != null -> {
+                        subPagerCtrl.animateToPage(1)
+                        selectedMessage = foundSent
+                        viewModel.consumeDeepLink()
+                    }
+                    else -> {
+                        subPagerCtrl.animateToPage(0)
+                    }
                 }
             } else {
+                subPagerCtrl.animateToPage(0)
                 viewModel.consumeDeepLink()
             }
         }

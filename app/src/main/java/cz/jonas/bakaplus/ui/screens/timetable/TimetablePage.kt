@@ -186,6 +186,7 @@ fun TimetablePage(
     bottomPadding: PaddingValues,
     onLoadWeek: (weekOffset: Int, permanent: Boolean) -> Unit,
     onOpenMarksTab: () -> Unit,
+    onOpenSubjectMarks: (String) -> Unit = { onOpenMarksTab() },
     onOpenHomeworksTab: () -> Unit,
     onOpenTransit: () -> Unit = {},
     onTogglePrivacyBlur: () -> Unit = {},
@@ -350,7 +351,10 @@ fun TimetablePage(
                     label = "Známky z předmětu",
                     sublabel = subjTitle,
                     icon = Icons.Rounded.School,
-                    onSelect = { onOpenMarksTab() }
+                    onSelect = {
+                        val target = h.subjectName.ifBlank { h.subject.ifBlank { tile.displaySubject } }
+                        onOpenSubjectMarks(target)
+                    }
                 )
             )
             if (tile.hasTask) {
