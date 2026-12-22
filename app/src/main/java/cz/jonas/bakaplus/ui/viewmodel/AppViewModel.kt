@@ -2408,7 +2408,7 @@ class AppViewModel(
             timeIso = lastIso,
             arriveBy = false,
             pageCursor = cursor,
-            allowPast = !s.useNow,
+            allowPast = !s.useNow || (lastTs != null && lastTs.isBefore(Instant.now())),
             prepend = false,
             append = true,
             showFeedback = false

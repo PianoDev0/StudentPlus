@@ -414,6 +414,7 @@ private fun TransitIdosPlannerTab(
     val density = LocalDensity.current
     val topTriggerPx = remember(density) { with(density) { 24.dp.toPx() } }
     var topPullAccumPx by remember { mutableFloatStateOf(0f) }
+    var bottomPullAccumPx by remember { mutableFloatStateOf(0f) }
     var hasScrolledEarlier by remember(search.queryNonce) { mutableStateOf(false) }
 
     val firstConnKey = search.connections.firstOrNull()?.connectionKey()
@@ -440,16 +441,18 @@ private fun TransitIdosPlannerTab(
         count
     }
 
-    // Anchor scroll position when earlier connections are prepended
+    // Anchor scroll position when earlier connections are prepended (only if user scrolled into the list)
     LaunchedEffect(search.connections.size, firstConnKey) {
         val curSize = search.connections.size
         if (curSize > prevConnCount && prevConnCount > 0 && firstConnKey != prevFirstConnKey && prevFirstConnKey != null) {
-            val anchorKey = "conn_$prevFirstConnKey"
-            val anchorRowIdx = resultRows.indexOfFirst { it is TransitResultRow.Connection && it.key == anchorKey }
-            if (anchorRowIdx >= 0) {
-                val curOff = listState.firstVisibleItemScrollOffset
-                val targetIndex = (headerItemsCount + anchorRowIdx).coerceAtLeast(0)
-                listState.scrollToItem(targetIndex, curOff)
+            if (listState.firstVisibleItemIndex >= headerItemsCount) {
+                val anchorKey = "conn_$prevFirstConnKey"
+                val anchorRowIdx = resultRows.indexOfFirst { it is TransitResultRow.Connection && it.key == anchorKey }
+                if (anchorRowIdx >= 0) {
+                    val curOff = listState.firstVisibleItemScrollOffset
+                    val targetIndex = (headerItemsCount + anchorRowIdx).coerceAtLeast(0)
+                    listState.scrollToItem(targetIndex, curOff)
+                }
             }
         }
         prevConnCount = curSize
@@ -507,11 +510,13 @@ private fun TransitIdosPlannerTab(
             }
     }
 
-    val topInfiniteScrollConnection = remember(
+    val infiniteScrollConnection = remember(
         topTriggerPx,
         search.loading,
         search.loadingEarlier,
+        search.loadingLater,
         search.canLoadEarlier,
+        search.canLoadLater,
         search.connections.isNotEmpty()
     ) {
         object : NestedScrollConnection {
@@ -520,26 +525,38 @@ private fun TransitIdosPlannerTab(
                 available: Offset,
                 source: NestedScrollSource
             ): Offset {
-                if (source == NestedScrollSource.UserInput && available.y > 0f && search.connections.isNotEmpty()) {
-                    topPullAccumPx += available.y
-                    if (topPullAccumPx >= topTriggerPx &&
-                        !search.loading &&
-                        !search.loadingEarlier &&
-                        search.canLoadEarlier
-                    ) {
+                if (source == NestedScrollSource.UserInput && search.connections.isNotEmpty()) {
+                    if (available.y > 0f) {
+                        bottomPullAccumPx = 0f
+                        topPullAccumPx += available.y
+                        if (topPullAccumPx >= topTriggerPx &&
+                            !search.loading &&
+                            !search.loadingEarlier &&
+                            search.canLoadEarlier
+                        ) {
+                            topPullAccumPx = 0f
+                            hasScrolledEarlier = true
+                            viewModel.loadEarlierSearchTransit()
+                        }
+                    } else if (available.y < 0f) {
                         topPullAccumPx = 0f
-                        hasScrolledEarlier = true
-                        viewModel.loadEarlierSearchTransit()
+                        bottomPullAccumPx += -available.y
+                        if (bottomPullAccumPx >= topTriggerPx &&
+                            !search.loading &&
+                            !search.loadingLater &&
+                            search.canLoadLater
+                        ) {
+                            bottomPullAccumPx = 0f
+                            viewModel.loadLaterSearchTransit()
+                        }
                     }
-                }
-                if (available.y < 0f) {
-                    topPullAccumPx = 0f
                 }
                 return Offset.Zero
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
                 topPullAccumPx = 0f
+                bottomPullAccumPx = 0f
                 return Velocity.Zero
             }
         }
@@ -561,9 +578,7 @@ private fun TransitIdosPlannerTab(
     }
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .nestedScroll(topInfiniteScrollConnection),
+        modifier = Modifier.fillMaxSize(),
         contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
     ) {
         LazyColumn(
@@ -571,7 +586,8 @@ private fun TransitIdosPlannerTab(
             modifier = Modifier
                 .fillMaxSize()
                 .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
-                .overScrollVertical(),
+                .overScrollVertical()
+                .nestedScroll(infiniteScrollConnection),
             overscrollEffect = null,
             contentPadding = PaddingValues(
                 start = 12.dp,
