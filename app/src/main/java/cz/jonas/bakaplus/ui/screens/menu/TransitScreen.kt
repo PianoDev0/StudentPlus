@@ -1496,6 +1496,26 @@ private fun TransitConnectionCard(
         1 -> "1 přestup"
         else -> "${conn.transfers} přestupy"
     }
+    val transitLegs = remember(conn.legs) { conn.legs.filter { !it.isWalk } }
+    val firstTransit = transitLegs.firstOrNull() ?: conn.legs.firstOrNull()
+    val lastTransit = transitLegs.lastOrNull() ?: conn.legs.lastOrNull()
+    val originName = remember(conn.firstStopName, firstTransit?.from) {
+        compactStopLabel(conn.firstStopName.ifBlank { firstTransit?.from.orEmpty() })
+    }
+    val destName = remember(conn.lastStopName, lastTransit?.to) {
+        compactStopLabel(conn.lastStopName.ifBlank { lastTransit?.to.orEmpty() })
+    }
+    val transferStops = remember(transitLegs) {
+        if (transitLegs.size > 1) {
+            transitLegs.dropLast(1)
+                .mapNotNull { compactStopLabel(it.to).takeIf { s -> s.isNotBlank() } }
+                .distinct()
+        } else {
+            emptyList()
+        }
+    }
+    val firstDelay = firstTransit?.delayMin ?: 0
+    val firstTrack = firstTransit?.track.orEmpty()
 
     FastCard(
         modifier = Modifier
@@ -1506,16 +1526,27 @@ private fun TransitConnectionCard(
             ),
         onClick = onClick
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Top row: line pills + countdown + optional pin
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(formatTransitClock(boardIso), fontSize = 18.sp, fontWeight = FontWeight.Black)
-                    Text("→", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                    Text(formatTransitClock(conn.endTime), fontSize = 18.sp, fontWeight = FontWeight.Black)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    conn.summaryLines.take(5).forEach { line ->
+                        Box(
+                            modifier = Modifier
+                                .background(sem.accentBlue.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        ) {
+                            Text(line, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = sem.accentBlue, maxLines = 1)
+                        }
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (countdown.isNotEmpty()) {
@@ -1555,31 +1586,115 @@ private fun TransitConnectionCard(
                 }
             }
 
-            Row(
+            // IDOS-style route summary: origin -> duration/transfers -> destination
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
+                // Origin row
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    conn.summaryLines.take(5).forEach { line ->
+                    Text(
+                        text = formatTransitClock(boardIso),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Black,
+                        modifier = Modifier.width(48.dp)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .background(sem.accentBlue, CircleShape)
+                    )
+                    Text(
+                        text = originName.ifBlank { "Výchozí zastávka" },
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (firstTrack.isNotBlank()) {
                         Box(
                             modifier = Modifier
-                                .background(sem.accentBlue.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
-                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                                .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(5.dp))
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
                         ) {
-                            Text(line, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = sem.accentBlue, maxLines = 1)
+                            Text(
+                                text = "nást. $firstTrack",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            )
                         }
                     }
+                    if (firstDelay > 0) {
+                        Text(
+                            text = "+$firstDelay min",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = sem.danger
+                        )
+                    }
                 }
-                Text(
-                    text = "${conn.durationMin} min • $transfersText",
-                    fontSize = 11.5.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                )
+
+                // Middle connector + duration / transfers / via summary
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Spacer(Modifier.width(48.dp))
+                    Box(
+                        modifier = Modifier.width(8.dp).height(18.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(2.dp)
+                                .height(18.dp)
+                                .background(MiuixTheme.colorScheme.outline.copy(alpha = 0.30f))
+                        )
+                    }
+                    val viaSuffix = if (transferStops.isNotEmpty()) " • přes ${transferStops.joinToString(", ")}" else ""
+                    Text(
+                        text = "${conn.durationMin} min • $transfersText$viaSuffix",
+                        fontSize = 11.5.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                // Destination row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = formatTransitClock(conn.endTime),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Black,
+                        modifier = Modifier.width(48.dp)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .background(Color(0xFF06B6D4), CircleShape)
+                    )
+                    Text(
+                        text = destName.ifBlank { "Cílová zastávka" },
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
 
             if (expanded) {
