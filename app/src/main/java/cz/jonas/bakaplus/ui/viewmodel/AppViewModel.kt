@@ -508,6 +508,7 @@ class AppViewModel(
         val userId = settings.activeUserId
         val initialAccId = settings.activeAccountId
         val initialWeights = loadCustomWeights(initialAccId)
+        val initialTransitCfg = loadTransitConfig(userId)
         customWeightsMap = initialWeights.toMutableMap()
         return AppUiState(
             isAuthenticated = token.isNotBlank(),
@@ -518,7 +519,8 @@ class AppViewModel(
             primaryCentralUserId = settings.primaryCentralUserId,
             autoLoginEnabled = settings.autoLoginEnabled,
             customWeights = initialWeights,
-            transitConfig = loadTransitConfig(userId),
+            transitConfig = initialTransitCfg,
+            transitMode = resolveAutoTransitMode(initialTransitCfg, emptyList()),
             pinnedTransit = loadPinnedTransit(userId),
             themeMode = settings.themeMode,
             defaultTab = settings.defaultTab,
@@ -1739,7 +1741,10 @@ class AppViewModel(
         return cfg.lunchMinutes
     }
 
-    private fun resolveAutoTransitMode(cfg: TransitConfig): String {
+    private fun resolveAutoTransitMode(
+        cfg: TransitConfig,
+        timetableDays: List<TimetableDay> = _uiState.value.timetableDays
+    ): String {
         val forced = cfg.defaultMode
         if (forced == "morning" && cfg.morningEnabled) return "morning"
         if (forced == "after_school") return "after_school"
@@ -1750,23 +1755,32 @@ class AppViewModel(
         val now = Instant.now().atZone(zone)
         val today = now.toLocalDate()
         val dow = today.dayOfWeek.value
-        val todayHours = _uiState.value.timetableDays
-            .firstOrNull { !it.isHoliday && it.date?.take(10) == today.toString() }
-            ?.hours
+        if (dow == 6 || dow == 7) return "morning"
+
+        val todayDay = timetableDays.firstOrNull { it.date?.take(10) == today.toString() }
+        val todayHours = todayDay?.hours
             ?.filter { !it.isEmpty && !it.change?.type.equals("Canceled", true) && !it.change?.type.equals("Removed", true) }
             .orEmpty()
-        val todayFirst = todayHours.mapNotNull { parseHourClock(it.beginTime) }.minOrNull()
-        val todayLast = if (cfg.useTimetableEnd && todayHours.isNotEmpty()) {
+        if (todayDay != null && (todayDay.isHoliday || todayHours.isEmpty())) {
+            return "morning"
+        }
+
+        val firstStart = todayHours.mapNotNull { parseHourClock(it.beginTime) }.minOrNull()
+            ?: parseHourClock(cfg.morningFallbackTime)
+            ?: LocalTime.of(8, 0)
+        if (now.toLocalTime().isBefore(firstStart)) return "morning"
+
+        val lastEnd = if (cfg.useTimetableEnd && todayHours.isNotEmpty()) {
             todayHours.mapNotNull { parseHourClock(it.endTime) }.maxOrNull()
         } else {
             cfg.customEndTimes[dow]?.let(::parseHourClock)
         }
-        if (todayFirst != null && now.toLocalTime().isBefore(todayFirst)) return "morning"
-        if (todayLast != null) {
-            val switchAt = today.atTime(todayLast).plusMinutes(cfg.eveningSwitchMinutes.toLong()).atZone(zone)
+        val postDelay = effectiveAfterSchoolBufferMinutes(cfg, today, todayHours.takeIf { it.isNotEmpty() })
+        if (lastEnd != null) {
+            val switchAt = today.atTime(lastEnd)
+                .plusMinutes((postDelay + cfg.eveningSwitchMinutes).toLong())
+                .atZone(zone)
             if (now.isAfter(switchAt)) return "morning"
-        } else if (now.hour < 10) {
-            return "morning"
         }
         return "after_school"
     }
@@ -1813,7 +1827,10 @@ class AppViewModel(
             }
 
         if (mode == "morning") {
-            val ld = candidateDay?.first ?: if (now.hour >= 12) today.plusDays(1) else today
+            var ld = candidateDay?.first ?: if (now.hour >= 12) today.plusDays(1) else today
+            if (candidateDay == null) {
+                while (ld.dayOfWeek.value > 5) ld = ld.plusDays(1)
+            }
             val firstBegin = candidateDay?.third?.mapNotNull { parseHourClock(it.beginTime) }?.minOrNull()
                 ?: parseHourClock(cfg.morningFallbackTime) ?: LocalTime.of(8, 0)
             val arriveDt = ld.atTime(firstBegin).minusMinutes(cfg.morningBufferMinutes.toLong()).atZone(zone)
