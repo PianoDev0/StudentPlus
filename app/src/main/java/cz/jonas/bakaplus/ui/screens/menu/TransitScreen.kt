@@ -74,6 +74,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -322,6 +323,12 @@ private fun TransitIdosPlannerTab(
     var searchingTo by remember { mutableStateOf(false) }
     var editingFrom by remember { mutableStateOf(false) }
     var editingTo by remember { mutableStateOf(false) }
+    var fromFocused by remember { mutableStateOf(false) }
+    var toFocused by remember { mutableStateOf(false) }
+    var savedFromQuery by remember { mutableStateOf("") }
+    var savedFromStop by remember { mutableStateOf<TransitStop?>(null) }
+    var savedToQuery by remember { mutableStateOf("") }
+    var savedToStop by remember { mutableStateOf<TransitStop?>(null) }
     var resolvingStops by remember { mutableStateOf(false) }
     var showFilters by remember { mutableStateOf(false) }
     var searchCollapsed by remember { mutableStateOf(false) }
@@ -426,14 +433,23 @@ private fun TransitIdosPlannerTab(
     // Compute exact LazyColumn index of each row key for accurate prepend scroll anchoring
     val listState = rememberLazyListState()
     val density = LocalDensity.current
-    val topTriggerPx = remember(density) { with(density) { 24.dp.toPx() } }
+    val topTriggerPx = remember(density) { with(density) { 72.dp.toPx() } }
     var topPullAccumPx by remember { mutableFloatStateOf(0f) }
-    var bottomPullAccumPx by remember { mutableFloatStateOf(0f) }
-    var hasScrolledEarlier by remember(search.queryNonce) { mutableStateOf(false) }
+    var pullReadyHapticFired by remember { mutableStateOf(false) }
+    val pullReady = topPullAccumPx >= topTriggerPx
 
     val firstConnKey = search.connections.firstOrNull()?.connectionKey()
-    var prevFirstConnKey by remember(search.queryNonce) { mutableStateOf(firstConnKey) }
-    var prevConnCount by remember(search.queryNonce) { mutableIntStateOf(search.connections.size) }
+    var prevFirstConnKey by remember(search.queryNonce) { mutableStateOf<String?>(null) }
+    var prevConnCount by remember(search.queryNonce) { mutableIntStateOf(0) }
+
+    // Always reset scroll position to top when a new search or refresh starts
+    LaunchedEffect(search.queryNonce) {
+        prevConnCount = 0
+        prevFirstConnKey = null
+        topPullAccumPx = 0f
+        pullReadyHapticFired = false
+        listState.scrollToItem(0)
+    }
 
     // Header item count inside bottom LazyColumn before resultRows
     val headerItemsCount = remember(
@@ -441,24 +457,25 @@ private fun TransitIdosPlannerTab(
         search.hasSearched,
         search.connections.isNotEmpty(),
         search.loadingEarlier,
-        hasScrolledEarlier,
         search.canLoadEarlier
     ) {
         var count = 0
         if (activePinned != null) count += 1
         if (search.hasSearched) {
-            if (search.loadingEarlier || (search.connections.isNotEmpty() && !hasScrolledEarlier && search.canLoadEarlier)) {
+            if (search.loadingEarlier || (search.connections.isNotEmpty() && search.canLoadEarlier)) {
                 count += 1
             }
         }
         count
     }
 
-    // Anchor scroll position when earlier connections are prepended (only if user scrolled into the list)
+    // Anchor scroll position when earlier connections are prepended
     LaunchedEffect(search.connections.size, firstConnKey) {
         val curSize = search.connections.size
         if (curSize > prevConnCount && prevConnCount > 0 && firstConnKey != prevFirstConnKey && prevFirstConnKey != null) {
-            if (listState.firstVisibleItemIndex >= headerItemsCount) {
+            if (listState.firstVisibleItemIndex <= headerItemsCount) {
+                listState.scrollToItem(0)
+            } else {
                 val anchorKey = "conn_$prevFirstConnKey"
                 val anchorRowIdx = resultRows.indexOfFirst { it is TransitResultRow.Connection && it.key == anchorKey }
                 if (anchorRowIdx >= 0) {
@@ -495,24 +512,6 @@ private fun TransitIdosPlannerTab(
             }
     }
 
-    // Automatic continuous prefetch UP once user starts browsing earlier connections
-    LaunchedEffect(listState, hasScrolledEarlier, search.queryNonce) {
-        if (!hasScrolledEarlier) return@LaunchedEffect
-        snapshotFlow { listState.firstVisibleItemIndex }
-            .distinctUntilChanged()
-            .collect { firstIdx ->
-                val s = latestSearch
-                if (firstIdx <= headerItemsCount + 1 &&
-                    s.connections.isNotEmpty() &&
-                    !s.loading &&
-                    !s.loadingEarlier &&
-                    s.canLoadEarlier
-                ) {
-                    viewModel.loadEarlierSearchTransit()
-                }
-            }
-    }
-
     val infiniteScrollConnection = remember(topTriggerPx, listState) {
         object : NestedScrollConnection {
             override fun onPostScroll(
@@ -521,38 +520,45 @@ private fun TransitIdosPlannerTab(
                 source: NestedScrollSource
             ): Offset {
                 val s = latestSearch
-                if (source == NestedScrollSource.UserInput && s.connections.isNotEmpty()) {
-                    if (available.y > 0f) {
-                        bottomPullAccumPx = 0f
-                        topPullAccumPx += available.y
-                        if (topPullAccumPx >= topTriggerPx &&
-                            !s.loading &&
-                            !s.loadingEarlier &&
-                            s.canLoadEarlier
-                        ) {
-                            topPullAccumPx = 0f
-                            hasScrolledEarlier = true
-                            viewModel.loadEarlierSearchTransit()
+                val atTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+                if (source == NestedScrollSource.UserInput &&
+                    s.connections.isNotEmpty() &&
+                    !s.loading &&
+                    !s.loadingEarlier &&
+                    s.canLoadEarlier
+                ) {
+                    if (available.y > 0f && atTop) {
+                        val next = (topPullAccumPx + available.y).coerceAtMost(topTriggerPx * 1.4f)
+                        topPullAccumPx = next
+                        if (next >= topTriggerPx && !pullReadyHapticFired) {
+                            pullReadyHapticFired = true
+                            haptic("tick")
                         }
-                    } else if (available.y < 0f) {
-                        topPullAccumPx = 0f
-                        bottomPullAccumPx += -available.y
-                        if (bottomPullAccumPx >= topTriggerPx &&
-                            !s.loading &&
-                            !s.loadingLater &&
-                            s.canLoadLater
-                        ) {
-                            bottomPullAccumPx = 0f
-                            viewModel.loadLaterSearchTransit()
+                    } else if (available.y < 0f && topPullAccumPx > 0f) {
+                        topPullAccumPx = (topPullAccumPx + available.y).coerceAtLeast(0f)
+                        if (topPullAccumPx < topTriggerPx) {
+                            pullReadyHapticFired = false
                         }
                     }
+                } else if (topPullAccumPx > 0f) {
+                    topPullAccumPx = 0f
+                    pullReadyHapticFired = false
                 }
                 return Offset.Zero
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
+                val s = latestSearch
+                val shouldLoad = topPullAccumPx >= topTriggerPx &&
+                    s.connections.isNotEmpty() &&
+                    !s.loading &&
+                    !s.loadingEarlier &&
+                    s.canLoadEarlier
                 topPullAccumPx = 0f
-                bottomPullAccumPx = 0f
+                pullReadyHapticFired = false
+                if (shouldLoad) {
+                    viewModel.loadEarlierSearchTransit()
+                }
                 return Velocity.Zero
             }
         }
@@ -705,6 +711,31 @@ private fun TransitIdosPlannerTab(
                                     placeholder = "Odkud (zastávka, město)…",
                                     imeAction = ImeAction.Next,
                                     onImeAction = {},
+                                    onFocusChanged = { focused ->
+                                        if (focused && !fromFocused) {
+                                            fromFocused = true
+                                            if (fromQuery.isNotEmpty() && !editingFrom) {
+                                                savedFromQuery = fromQuery
+                                                savedFromStop = search.fromStop
+                                                fromQuery = ""
+                                                fromResults = emptyList()
+                                                editingFrom = true
+                                                editingTo = false
+                                            }
+                                        } else if (!focused && fromFocused) {
+                                            fromFocused = false
+                                            if (fromQuery.isBlank() && savedFromQuery.isNotEmpty()) {
+                                                val restoredQ = savedFromQuery
+                                                val restoredS = savedFromStop
+                                                fromQuery = restoredQ
+                                                editingFrom = false
+                                                fromResults = emptyList()
+                                                if (restoredS != null) {
+                                                    viewModel.updateTransitSearch { it.copy(fromStop = restoredS) }
+                                                }
+                                            }
+                                        }
+                                    },
                                     onValueChange = { v ->
                                         fromQuery = v
                                         editingFrom = true
@@ -714,6 +745,8 @@ private fun TransitIdosPlannerTab(
                                     },
                                     onClear = {
                                         fromQuery = ""
+                                        savedFromQuery = ""
+                                        savedFromStop = null
                                         fromResults = emptyList()
                                         editingFrom = true
                                         viewModel.updateTransitSearch { it.copy(fromStop = null) }
@@ -724,6 +757,31 @@ private fun TransitIdosPlannerTab(
                                     placeholder = "Kam (zastávka, město)…",
                                     imeAction = ImeAction.Search,
                                     onImeAction = { triggerSearch() },
+                                    onFocusChanged = { focused ->
+                                        if (focused && !toFocused) {
+                                            toFocused = true
+                                            if (toQuery.isNotEmpty() && !editingTo) {
+                                                savedToQuery = toQuery
+                                                savedToStop = search.toStop
+                                                toQuery = ""
+                                                toResults = emptyList()
+                                                editingTo = true
+                                                editingFrom = false
+                                            }
+                                        } else if (!focused && toFocused) {
+                                            toFocused = false
+                                            if (toQuery.isBlank() && savedToQuery.isNotEmpty()) {
+                                                val restoredQ = savedToQuery
+                                                val restoredS = savedToStop
+                                                toQuery = restoredQ
+                                                editingTo = false
+                                                toResults = emptyList()
+                                                if (restoredS != null) {
+                                                    viewModel.updateTransitSearch { it.copy(toStop = restoredS) }
+                                                }
+                                            }
+                                        }
+                                    },
                                     onValueChange = { v ->
                                         toQuery = v
                                         editingTo = true
@@ -733,6 +791,8 @@ private fun TransitIdosPlannerTab(
                                     },
                                     onClear = {
                                         toQuery = ""
+                                        savedToQuery = ""
+                                        savedToStop = null
                                         toResults = emptyList()
                                         editingTo = true
                                         viewModel.updateTransitSearch { it.copy(toStop = null) }
@@ -779,9 +839,12 @@ private fun TransitIdosPlannerTab(
                                     TransitStopResultRow(stop = stop) {
                                         haptic("tick")
                                         fromQuery = stop.name
+                                        savedFromQuery = ""
+                                        savedFromStop = null
                                         fromResults = emptyList()
                                         editingFrom = false
                                         viewModel.updateTransitSearch { it.copy(fromStop = stop) }
+                                        focusManager.clearFocus()
                                     }
                                 }
                             }
@@ -799,9 +862,12 @@ private fun TransitIdosPlannerTab(
                                     TransitStopResultRow(stop = stop) {
                                         haptic("tick")
                                         toQuery = stop.name
+                                        savedToQuery = ""
+                                        savedToStop = null
                                         toResults = emptyList()
                                         editingTo = false
                                         viewModel.updateTransitSearch { it.copy(toStop = stop) }
+                                        focusManager.clearFocus()
                                     }
                                 }
                             }
@@ -1340,22 +1406,26 @@ private fun TransitIdosPlannerTab(
                             Text("Načítám dřívější spoje…", fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                         }
                     }
-                } else if (search.connections.isNotEmpty() && !hasScrolledEarlier && search.canLoadEarlier) {
+                } else if (search.connections.isNotEmpty() && search.canLoadEarlier) {
                     item(key = "load_earlier_hint") {
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable(enabled = !search.loading) {
+                                .clickable(enabled = !search.loading && !search.loadingEarlier) {
                                     haptic("tick")
-                                    hasScrolledEarlier = true
                                     viewModel.loadEarlierSearchTransit()
                                 },
                             shape = RoundedCornerShape(10.dp),
-                            color = MiuixTheme.colorScheme.surfaceContainer
+                            color = if (pullReady) sem.accentBlue.copy(alpha = 0.16f) else MiuixTheme.colorScheme.surfaceContainer
                         ) {
-                            Box(Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                                Text("↑ Dřívější spoje", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                            Box(Modifier.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = if (pullReady) "↑ Pusť pro načtení dřívějších" else "↑ Načíst dřívější spoje",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (pullReady) sem.accentBlue else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                )
                             }
                         }
                     }
@@ -1460,6 +1530,29 @@ private fun TransitIdosPlannerTab(
                                 Text("Načítám další spoje…", fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                             }
                         }
+                    } else if (search.canLoadLater && search.connections.isNotEmpty()) {
+                        item(key = "load_later_hint") {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(enabled = !search.loading) {
+                                        haptic("tick")
+                                        viewModel.loadLaterSearchTransit()
+                                    },
+                                shape = RoundedCornerShape(10.dp),
+                                color = MiuixTheme.colorScheme.surfaceContainer
+                            ) {
+                                Box(Modifier.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "↓ Načíst další spoje",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1474,6 +1567,7 @@ private fun IdosStopInputBox(
     placeholder: String,
     imeAction: ImeAction,
     onImeAction: () -> Unit,
+    onFocusChanged: (Boolean) -> Unit = {},
     onValueChange: (String) -> Unit,
     onClear: () -> Unit
 ) {
@@ -1516,7 +1610,9 @@ private fun IdosStopInputBox(
                 cursorBrush = SolidColor(sem.accentBlue),
                 keyboardOptions = KeyboardOptions(imeAction = imeAction),
                 keyboardActions = KeyboardActions(onAny = { onImeAction() }),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { onFocusChanged(it.isFocused) }
             )
         }
         if (value.isNotEmpty()) {

@@ -64,6 +64,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -1852,36 +1853,50 @@ private fun TransitBottomSheet(
 
             // IDOS-style bidirectional infinite scroll LazyColumn
             val listState = rememberLazyListState()
+            val sheetScope = rememberCoroutineScope()
             val density = androidx.compose.ui.platform.LocalDensity.current
-            val topTriggerPx = remember(density) { with(density) { 24.dp.toPx() } }
+            val topTriggerPx = remember(density) { with(density) { 72.dp.toPx() } }
             var topPullAccumPx by remember { mutableFloatStateOf(0f) }
-            var hasScrolledEarlier by remember(uiState.transitMode) { mutableStateOf(false) }
+            var pullReadyHapticFired by remember { mutableStateOf(false) }
+            val pullReady = topPullAccumPx >= topTriggerPx
+            val latestUiState by rememberUpdatedState(uiState)
 
             val firstConnKey = uiState.transitConnections.firstOrNull()?.connectionKey()
-            var prevFirstConnKey by remember(uiState.transitMode) { mutableStateOf(firstConnKey) }
-            var prevConnCount by remember(uiState.transitMode) { mutableIntStateOf(uiState.transitConnections.size) }
+            var prevFirstConnKey by remember(uiState.transitMode) { mutableStateOf<String?>(null) }
+            var prevConnCount by remember(uiState.transitMode) { mutableIntStateOf(0) }
+            val topHeaderOffset = if (uiState.transitLoadingEarlier || (uiState.transitConnections.isNotEmpty() && uiState.transitCanLoadEarlier)) 1 else 0
 
-            // Anchor scroll position when earlier connections are prepended so viewport doesn't jump
+            // Always reset scroll position to top when sheet opens or mode switches
+            LaunchedEffect(uiState.transitMode, show) {
+                if (show) {
+                    prevFirstConnKey = null
+                    prevConnCount = 0
+                    topPullAccumPx = 0f
+                    pullReadyHapticFired = false
+                    listState.scrollToItem(0)
+                }
+            }
+
+            // Anchor scroll position when earlier connections are prepended
             LaunchedEffect(uiState.transitConnections.size, firstConnKey) {
                 val curSize = uiState.transitConnections.size
-                if (curSize > prevConnCount && prevConnCount > 0 && firstConnKey != prevFirstConnKey) {
-                    val added = curSize - prevConnCount
-                    val curIdx = listState.firstVisibleItemIndex
-                    val curOff = listState.firstVisibleItemScrollOffset
-                    listState.scrollToItem((curIdx + added).coerceAtLeast(0), curOff)
+                if (curSize > prevConnCount && prevConnCount > 0 && firstConnKey != prevFirstConnKey && prevFirstConnKey != null) {
+                    if (listState.firstVisibleItemIndex <= topHeaderOffset) {
+                        listState.scrollToItem(0)
+                    } else {
+                        val anchorIdx = uiState.transitConnections.indexOfFirst { it.connectionKey() == prevFirstConnKey }
+                        if (anchorIdx >= 0) {
+                            val curOff = listState.firstVisibleItemScrollOffset
+                            listState.scrollToItem((topHeaderOffset + anchorIdx).coerceAtLeast(0), curOff)
+                        }
+                    }
                 }
                 prevConnCount = curSize
                 prevFirstConnKey = firstConnKey
             }
 
-            // Automatic infinite scroll DOWN (later connections)
-            LaunchedEffect(
-                listState,
-                uiState.transitConnections.size,
-                uiState.transitLoading,
-                uiState.transitLoadingLater,
-                uiState.transitCanLoadLater
-            ) {
+            // Automatic infinite scroll DOWN (later connections) — keyed only on listState & mode so loadingLater never restarts snapshotFlow
+            LaunchedEffect(listState, uiState.transitMode) {
                 snapshotFlow {
                     val info = listState.layoutInfo
                     val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
@@ -1889,77 +1904,69 @@ private fun TransitBottomSheet(
                 }
                     .distinctUntilChanged()
                     .collect { (last, total) ->
+                        val s = latestUiState
                         if (total > 0 &&
                             last >= total - 2 &&
-                            uiState.transitConnections.isNotEmpty() &&
-                            !uiState.transitLoading &&
-                            !uiState.transitLoadingLater &&
-                            uiState.transitCanLoadLater
+                            (listState.firstVisibleItemIndex > 0 || listState.canScrollBackward || s.transitConnections.size >= 4) &&
+                            s.transitConnections.isNotEmpty() &&
+                            !s.transitLoading &&
+                            !s.transitLoadingLater &&
+                            s.transitCanLoadLater
                         ) {
                             viewModel.loadLaterTransitConnections()
                         }
                     }
             }
 
-            // Automatic continuous prefetch UP once user starts browsing earlier connections
-            LaunchedEffect(
-                listState,
-                hasScrolledEarlier,
-                uiState.transitConnections.size,
-                uiState.transitLoading,
-                uiState.transitLoadingEarlier,
-                uiState.transitCanLoadEarlier
-            ) {
-                if (!hasScrolledEarlier) return@LaunchedEffect
-                snapshotFlow { listState.firstVisibleItemIndex }
-                    .distinctUntilChanged()
-                    .collect { firstIdx ->
-                        if (firstIdx <= 1 &&
-                            uiState.transitConnections.isNotEmpty() &&
-                            !uiState.transitLoading &&
-                            !uiState.transitLoadingEarlier &&
-                            uiState.transitCanLoadEarlier
-                        ) {
-                            viewModel.loadEarlierTransitConnections()
-                        }
-                    }
-            }
-
-            // Consume downward drag at the top edge so bottom sheet doesn't dismiss, and trigger earlier load smoothly
-            val topInfiniteScrollConnection = remember(
-                topTriggerPx,
-                uiState.transitLoading,
-                uiState.transitLoadingEarlier,
-                uiState.transitCanLoadEarlier,
-                uiState.transitConnections.isNotEmpty()
-            ) {
+            // Deliberate pull-and-release at the top edge to load earlier connections
+            val topInfiniteScrollConnection = remember(topTriggerPx, listState) {
                 object : NestedScrollConnection {
                     override fun onPostScroll(
                         consumed: Offset,
                         available: Offset,
                         source: NestedScrollSource
                     ): Offset {
-                        if (source == NestedScrollSource.UserInput && available.y > 0f && uiState.transitConnections.isNotEmpty()) {
-                            topPullAccumPx += available.y
-                            if (topPullAccumPx >= topTriggerPx &&
-                                !uiState.transitLoading &&
-                                !uiState.transitLoadingEarlier &&
-                                uiState.transitCanLoadEarlier
-                            ) {
-                                topPullAccumPx = 0f
-                                hasScrolledEarlier = true
-                                viewModel.loadEarlierTransitConnections()
+                        val s = latestUiState
+                        val atTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+                        if (source == NestedScrollSource.UserInput &&
+                            s.transitConnections.isNotEmpty() &&
+                            !s.transitLoading &&
+                            !s.transitLoadingEarlier &&
+                            s.transitCanLoadEarlier
+                        ) {
+                            if (available.y > 0f && atTop) {
+                                val next = (topPullAccumPx + available.y).coerceAtMost(topTriggerPx * 1.4f)
+                                topPullAccumPx = next
+                                if (next >= topTriggerPx && !pullReadyHapticFired) {
+                                    pullReadyHapticFired = true
+                                    haptic("tick")
+                                }
+                                return Offset(0f, available.y)
+                            } else if (available.y < 0f && topPullAccumPx > 0f) {
+                                topPullAccumPx = (topPullAccumPx + available.y).coerceAtLeast(0f)
+                                if (topPullAccumPx < topTriggerPx) {
+                                    pullReadyHapticFired = false
+                                }
                             }
-                            return Offset(0f, available.y)
-                        }
-                        if (available.y < 0f) {
+                        } else if (topPullAccumPx > 0f) {
                             topPullAccumPx = 0f
+                            pullReadyHapticFired = false
                         }
                         return Offset.Zero
                     }
 
                     override suspend fun onPreFling(available: Velocity): Velocity {
+                        val s = latestUiState
+                        val shouldLoad = topPullAccumPx >= topTriggerPx &&
+                            s.transitConnections.isNotEmpty() &&
+                            !s.transitLoading &&
+                            !s.transitLoadingEarlier &&
+                            s.transitCanLoadEarlier
                         topPullAccumPx = 0f
+                        pullReadyHapticFired = false
+                        if (shouldLoad) {
+                            viewModel.loadEarlierTransitConnections()
+                        }
                         return Velocity.Zero
                     }
                 }
@@ -2025,6 +2032,29 @@ private fun TransitBottomSheet(
                                     Text("Načítám dřívější spoje…", fontSize = 11.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                                 }
                             }
+                        } else if (uiState.transitCanLoadEarlier) {
+                            item(key = "earlier_hint") {
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable(enabled = !uiState.transitLoading) {
+                                            haptic("tick")
+                                            viewModel.loadEarlierTransitConnections()
+                                        },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (pullReady) sem.accentBlue.copy(alpha = 0.16f) else MiuixTheme.colorScheme.surfaceContainer
+                                ) {
+                                    Box(Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = if (pullReady) "↑ Pusť pro načtení dřívějších" else "↑ Načíst dřívější spoje",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (pullReady) sem.accentBlue else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                        )
+                                    }
+                                }
+                            }
                         }
 
                         items(
@@ -2059,6 +2089,29 @@ private fun TransitBottomSheet(
                                     Text("Načítám další spoje…", fontSize = 11.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                                 }
                             }
+                        } else if (uiState.transitCanLoadLater) {
+                            item(key = "later_hint") {
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable(enabled = !uiState.transitLoading) {
+                                            haptic("tick")
+                                            viewModel.loadLaterTransitConnections()
+                                        },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MiuixTheme.colorScheme.surfaceContainer
+                                ) {
+                                    Box(Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "↓ Načíst další spoje",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -2076,7 +2129,11 @@ private fun TransitBottomSheet(
                         .clickable(enabled = !uiState.transitLoading) {
                             haptic("tick")
                             expandedKey = null
-                            hasScrolledEarlier = false
+                            prevFirstConnKey = null
+                            prevConnCount = 0
+                            topPullAccumPx = 0f
+                            pullReadyHapticFired = false
+                            sheetScope.launch { listState.scrollToItem(0) }
                             viewModel.clearTransitManualAnchor()
                             viewModel.loadTransitConnections(showFeedback = true)
                         },
