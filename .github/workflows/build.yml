@@ -26,6 +26,8 @@ jobs:
         id: version
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           GRADLE_VER=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
           VERSION="v${GRADLE_VER:-1.0.0}"
@@ -41,6 +43,12 @@ jobs:
             echo "has_signing=true" >> $GITHUB_OUTPUT
           else
             echo "has_signing=false" >> $GITHUB_OUTPUT
+          fi
+
+          if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+            echo "has_telegram=true" >> $GITHUB_OUTPUT
+          else
+            echo "has_telegram=false" >> $GITHUB_OUTPUT
           fi
 
       - name: Setup JDK
@@ -142,3 +150,47 @@ jobs:
           tag: ${{ steps.version.outputs.tag }}
           name: ${{ steps.version.outputs.tag }}
           makeLatest: true
+
+      - name: Notify Telegram
+        if: steps.version.outputs.has_telegram == 'true'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          APK_PATH: ${{ steps.rename_apk.outputs.apk_path }}
+          VERSION: ${{ steps.version.outputs.tag }}
+          SHORT_SHA: ${{ steps.rename_apk.outputs.short_sha }}
+          IS_NEW: ${{ steps.version.outputs.is_new }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RELEASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ steps.version.outputs.tag }}
+        run: |
+          COMMIT_MSG=$(git log -1 --pretty=%s | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')
+          if [ "$IS_NEW" = "true" ]; then
+            LINK_LINE="<a href=\"${RELEASE_URL}\">Otevřít Release ${VERSION}</a>"
+            HEADER="🚀 <b>Nový release Student+ ${VERSION}</b>"
+          else
+            LINK_LINE="<a href=\"${RUN_URL}\">Zobrazit workflow run</a>"
+            HEADER="📦 <b>Nový build Student+ ${VERSION}</b>"
+          fi
+          CAPTION="${HEADER}
+          Commit: <code>${SHORT_SHA}</code>
+          ${COMMIT_MSG}
+          ${LINK_LINE}"
+
+          if [ -n "$APK_PATH" ] && [ -f "$APK_PATH" ]; then
+            curl -fsS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument" \
+              -F "chat_id=${TELEGRAM_CHAT_ID}" \
+              -F "document=@${APK_PATH}" \
+              -F "parse_mode=HTML" \
+              -F "caption=${CAPTION}" \
+              || curl -fsS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+                -d "chat_id=${TELEGRAM_CHAT_ID}" \
+                -d "parse_mode=HTML" \
+                --data-urlencode "text=${CAPTION}" \
+              || echo "WARN: Telegram notification failed"
+          else
+            curl -fsS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+              -d "chat_id=${TELEGRAM_CHAT_ID}" \
+              -d "parse_mode=HTML" \
+              --data-urlencode "text=${CAPTION}" \
+              || echo "WARN: Telegram notification failed"
+          fi
