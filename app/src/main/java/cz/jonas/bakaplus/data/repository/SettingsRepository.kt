@@ -53,6 +53,7 @@ interface SettingsRepository {
     var biometricLock: Boolean
     var privacyBlur: Boolean
     var blurName: Boolean
+    var customDisplayName: String
     var showRecordedHighlight: Boolean
     var hideTips: Boolean
     var includePointMarks: Boolean

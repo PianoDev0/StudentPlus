@@ -326,6 +326,7 @@ fun MainScreen(
                             isInMenuSubview = isInMenuSubview,
                             studentDisplayName = uiState.studentDisplayName,
                             blurName = uiState.blurName,
+                            customDisplayName = uiState.customDisplayName,
                             isGuest = uiState.isGuest,
                             isAnyRefreshing = isAnyRefreshing,
                             spinAngle = spinAngle,
@@ -697,6 +698,7 @@ private fun MainTopBar(
     isInMenuSubview: Boolean,
     studentDisplayName: String,
     blurName: Boolean,
+    customDisplayName: String,
     isGuest: Boolean,
     isAnyRefreshing: Boolean,
     spinAngle: Float,
@@ -792,9 +794,10 @@ private fun MainTopBar(
                                 modifier = Modifier.size(12.dp)
                             )
                         }
-                        if (!blurName) {
+                        val headerName = if (blurName) customDisplayName.trim() else studentDisplayName.ifBlank { "Student" }
+                        if (headerName.isNotBlank()) {
                             Text(
-                                text = studentDisplayName.ifBlank { "Student" },
+                                text = headerName,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MiuixTheme.colorScheme.onSurface,

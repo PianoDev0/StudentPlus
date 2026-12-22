@@ -61,6 +61,10 @@ class SettingsRepositoryImpl(context: Context) : SettingsRepository {
         get() = prefs.getBoolean("blurName", false)
         set(value) = prefs.edit { putBoolean("blurName", value) }
 
+    override var customDisplayName: String
+        get() = prefs.getString("customDisplayName", "") ?: ""
+        set(value) = prefs.edit { putString("customDisplayName", value) }
+
     override var showRecordedHighlight: Boolean
         get() = prefs.getBoolean("showRecordedHighlight", true)
         set(value) = prefs.edit { putBoolean("showRecordedHighlight", value) }

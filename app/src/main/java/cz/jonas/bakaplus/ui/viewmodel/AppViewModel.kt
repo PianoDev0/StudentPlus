@@ -305,6 +305,7 @@ data class AppUiState(
     val privacyBlur: Boolean = false,
     val isPrivacyBlurred: Boolean = false,
     val blurName: Boolean = false,
+    val customDisplayName: String = "",
     val showRecordedHighlight: Boolean = true,
     val hideTips: Boolean = false,
     val includePointMarks: Boolean = false,
@@ -602,6 +603,7 @@ class AppViewModel(
             privacyBlur = settings.privacyBlur,
             isPrivacyBlurred = settings.privacyBlur,
             blurName = settings.blurName,
+            customDisplayName = settings.customDisplayName,
             showRecordedHighlight = settings.showRecordedHighlight,
             hideTips = settings.hideTips,
             includePointMarks = settings.includePointMarks,
@@ -626,6 +628,7 @@ class AppViewModel(
                 privacyBlur = settings.privacyBlur,
                 isPrivacyBlurred = if (it.privacyBlur != settings.privacyBlur) settings.privacyBlur else it.isPrivacyBlurred,
                 blurName = settings.blurName,
+                customDisplayName = settings.customDisplayName,
                 showRecordedHighlight = settings.showRecordedHighlight,
                 hideTips = settings.hideTips,
                 includePointMarks = settings.includePointMarks,
@@ -2906,6 +2909,7 @@ class AppViewModel(
             put("includePointMarks", settings.includePointMarks)
             put("privacyBlur", settings.privacyBlur)
             put("blurName", settings.blurName)
+            put("customDisplayName", settings.customDisplayName)
             put("hideTips", settings.hideTips)
             put("showRecordedHighlight", settings.showRecordedHighlight)
             put("customWeights", activeWeightsObj)
@@ -2949,6 +2953,9 @@ class AppViewModel(
         obj["includePointMarks"]?.jsonPrimitive?.booleanOrNull?.let { settings.includePointMarks = it }
         obj["privacyBlur"]?.jsonPrimitive?.booleanOrNull?.let { settings.privacyBlur = it }
         obj["blurName"]?.jsonPrimitive?.booleanOrNull?.let { settings.blurName = it }
+        obj["customDisplayName"]?.jsonPrimitive?.let {
+            if (it.isString) settings.customDisplayName = it.content.trim().take(48)
+        }
         obj["hideTips"]?.jsonPrimitive?.booleanOrNull?.let { settings.hideTips = it }
         obj["showRecordedHighlight"]?.jsonPrimitive?.booleanOrNull?.let { settings.showRecordedHighlight = it }
         runCatching {
@@ -3048,6 +3055,14 @@ class AppViewModel(
     fun setBlurName(enabled: Boolean) {
         settings.blurName = enabled
         notifyToast(if (enabled) "Skrytí jména zapnuto" else "Skrytí jména vypnuto")
+        scheduleCloudSettingsSync()
+    }
+
+    fun setCustomDisplayName(name: String) {
+        val clean = name.trim().take(48)
+        settings.customDisplayName = clean
+        syncSettingsIntoState()
+        notifyToast(if (clean.isNotBlank()) "Zobrazované jméno: $clean" else "Vlastní jméno zrušeno (skryto)")
         scheduleCloudSettingsSync()
     }
 
@@ -3258,6 +3273,7 @@ class AppViewModel(
             if (s.has("biometricLock")) settings.biometricLock = s.optBoolean("biometricLock", false)
             if (s.has("privacyBlur")) settings.privacyBlur = s.optBoolean("privacyBlur", false)
             if (s.has("blurName")) settings.blurName = s.optBoolean("blurName", false)
+            if (s.has("customDisplayName")) settings.customDisplayName = s.optString("customDisplayName", "").trim().take(48)
             if (s.has("hideTips")) settings.hideTips = s.optBoolean("hideTips", false)
             if (s.has("showRecordedHighlight")) settings.showRecordedHighlight = s.optBoolean("showRecordedHighlight", true)
             if (s.has("includePointMarks")) settings.includePointMarks = s.optBoolean("includePointMarks", false)

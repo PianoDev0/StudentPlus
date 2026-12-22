@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -2009,6 +2010,9 @@ fun SettingsScreen(
     var isDeletingAccount by remember { mutableStateOf(false) }
     var deleteAccountError by remember { mutableStateOf<String?>(null) }
 
+    var showCustomNameSheet by remember { mutableStateOf(false) }
+    var customNameDraft by remember { mutableStateOf("") }
+
     LaunchedEffect(resendCooldown) {
         if (resendCooldown > 0) {
             delay(1000)
@@ -2102,13 +2106,14 @@ fun SettingsScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
+                                        val hasFakeName = uiState.blurName && uiState.customDisplayName.isNotBlank()
                                         Text(
-                                            text = uiState.studentDisplayName.ifBlank { "Host" },
+                                            text = if (hasFakeName) uiState.customDisplayName else uiState.studentDisplayName.ifBlank { "Host" },
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 15.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
-                                            modifier = if (uiState.blurName) Modifier.blur(6.dp) else Modifier
+                                            modifier = if (uiState.blurName && !hasFakeName) Modifier.blur(6.dp) else Modifier
                                         )
                                         Surface(
                                             shape = RoundedCornerShape(10.dp),
@@ -2152,15 +2157,16 @@ fun SettingsScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
+                                        val hasFakeName = uiState.blurName && uiState.customDisplayName.isNotBlank()
                                         Text(
-                                            text = uiState.centralUser?.displayName?.ifBlank { null }
+                                            text = if (hasFakeName) uiState.customDisplayName else (uiState.centralUser?.displayName?.ifBlank { null }
                                                 ?: uiState.centralUser?.username
-                                                ?: uiState.studentDisplayName,
+                                                ?: uiState.studentDisplayName),
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 15.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
-                                            modifier = if (uiState.blurName) Modifier.blur(6.dp) else Modifier
+                                            modifier = if (uiState.blurName && !hasFakeName) Modifier.blur(6.dp) else Modifier
                                         )
                                         uiState.centralUser?.let { cu ->
                                             Surface(
@@ -2690,10 +2696,24 @@ fun SettingsScreen(
                     pos = SettingCardPos.TOP,
                     icon = Icons.Rounded.VisibilityOff,
                     title = "Skrýt jméno uživatele",
-                    summary = "Skryje jméno uživatele v horní hlavičce",
+                    summary = "Skryje nebo nahradí jméno uživatele v horní hlavičce",
                     checked = uiState.blurName,
                     onCheckedChange = viewModel::setBlurName
                 )
+            }
+            if (uiState.blurName) {
+                item(key = "row_custom_name", contentType = "arrow") {
+                    FastArrowRow(
+                        pos = SettingCardPos.MIDDLE,
+                        icon = Icons.Rounded.Edit,
+                        title = "Vlastní jméno",
+                        summary = uiState.customDisplayName.ifBlank { "Skryto (např. Pepa Novák)" },
+                        onClick = {
+                            customNameDraft = uiState.customDisplayName
+                            showCustomNameSheet = true
+                        }
+                    )
+                }
             }
             item(key = "row_blur_marks", contentType = "switch") {
                 FastSwitchRow(
@@ -2957,11 +2977,12 @@ fun SettingsScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
+                                        val hasFakeName = uiState.blurName && uiState.customDisplayName.isNotBlank()
                                         Text(
-                                            text = activeSchool.name.ifBlank { activeSchool.username },
+                                            text = if (hasFakeName) uiState.customDisplayName else activeSchool.name.ifBlank { activeSchool.username },
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 13.5.sp,
-                                            modifier = if (uiState.blurName) Modifier.blur(6.dp) else Modifier
+                                            modifier = if (uiState.blurName && !hasFakeName) Modifier.blur(6.dp) else Modifier
                                         )
                                         Text(
                                             text = listOfNotNull(
@@ -3270,6 +3291,128 @@ fun SettingsScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+
+    OverlayBottomSheet(
+        show = showCustomNameSheet,
+        title = "Vlastní jméno",
+        backgroundColor = sheetBg,
+        onDismissRequest = { showCustomNameSheet = false }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Zobrazí se místo tvého skutečného jména, když máš zapnuté skrytí jména.",
+                fontSize = 12.5.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color(0xFFF4F6FA), RoundedCornerShape(12.dp))
+                    .border(
+                        width = 1.dp,
+                        color = if (sem.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+            ) {
+                if (customNameDraft.isEmpty()) {
+                    Text(
+                        text = "Např. Pepa Novák",
+                        fontSize = 14.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.6f)
+                    )
+                }
+                BasicTextField(
+                    value = customNameDraft,
+                    onValueChange = { if (it.length <= 48) customNameDraft = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = MiuixTheme.colorScheme.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium),
+                    cursorBrush = SolidColor(sem.accentBlue),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf("Pepa Novák", "Jan Novák", "Karel Vomáčka").forEach { preset ->
+                    val active = customNameDraft.trim() == preset
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(
+                                if (active) sem.accentBlue.copy(alpha = 0.18f)
+                                else if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer
+                                else Color(0xFFF1F5F9)
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = if (active) sem.accentBlue.copy(alpha = 0.45f) else Color.Transparent,
+                                shape = RoundedCornerShape(9.dp)
+                            )
+                            .clickable {
+                                haptic("tick")
+                                customNameDraft = preset
+                            }
+                            .padding(horizontal = 6.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = preset,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (active) sem.accentBlue else MiuixTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color(0xFFF1F5F9))
+                        .clickable {
+                            haptic("tick")
+                            viewModel.setCustomDisplayName("")
+                            showCustomNameSheet = false
+                        }
+                        .padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Jen skrýt", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurface)
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(sem.accentBlue)
+                        .clickable {
+                            haptic("confirm")
+                            viewModel.setCustomDisplayName(customNameDraft)
+                            showCustomNameSheet = false
+                        }
+                        .padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Uložit", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
             }
         }
