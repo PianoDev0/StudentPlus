@@ -1840,28 +1840,14 @@ private fun TransitBottomSheet(
 
             val triggerLoadEarlier: () -> Unit = {
                 if (!uiState.transitLoading && uiState.transitConnections.isNotEmpty()) {
-                    val firstIso = uiState.transitConnections.first().let { it.firstBoardTime.ifBlank { it.startTime } }
-                    val minNow = Instant.now().plusSeconds(120)
-                    val firstTs = runCatching { Instant.parse(firstIso) }.getOrNull()
-                    if (firstTs == null || firstTs.isAfter(minNow)) {
-                        val target = firstTs?.minusSeconds(3600)?.let { if (it.isBefore(Instant.now())) Instant.now() else it }
-                        if (target != null) {
-                            haptic("tick")
-                            viewModel.loadTransitConnections(timeIso = target.toString(), arriveBy = false, numItineraries = 6, prepend = true)
-                        }
-                    } else {
-                        viewModel.notifyToast("Žádné dřívější spoje už dnes nejedou", false)
-                    }
+                    haptic("tick")
+                    viewModel.loadEarlierTransitConnections()
                 }
             }
             val triggerLoadLater: () -> Unit = {
                 if (!uiState.transitLoading && uiState.transitConnections.isNotEmpty()) {
-                    val lastIso = uiState.transitConnections.last().let { it.firstBoardTime.ifBlank { it.startTime } }
-                    val target = runCatching { Instant.parse(lastIso).plusSeconds(120).toString() }.getOrNull()
-                    if (target != null) {
-                        haptic("tick")
-                        viewModel.loadTransitConnections(timeIso = target, arriveBy = false, numItineraries = 5, append = true)
-                    }
+                    haptic("tick")
+                    viewModel.loadLaterTransitConnections()
                 }
             }
 

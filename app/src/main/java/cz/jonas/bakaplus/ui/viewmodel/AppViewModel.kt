@@ -255,6 +255,8 @@ data class AppUiState(
     val transitLoading: Boolean = false,
     val transitError: String? = null,
     val transitHasManualAnchor: Boolean = false,
+    val transitPrevCursor: String = "",
+    val transitNextCursor: String = "",
     val recommendedTransit: TransitConnection? = null,
     val pinnedTransit: PinnedTransitConnection? = null,
 
@@ -495,6 +497,8 @@ class AppViewModel(
                 transitError = null,
                 transitContextLabel = "",
                 transitModeManual = false,
+                transitPrevCursor = "",
+                transitNextCursor = "",
                 recommendedTransit = null,
                 pinnedTransit = null
             )
@@ -1684,6 +1688,8 @@ class AppViewModel(
             it.copy(
                 transitConfig = next,
                 transitModeManual = false,
+                transitPrevCursor = if (stopsChanged) "" else it.transitPrevCursor,
+                transitNextCursor = if (stopsChanged) "" else it.transitNextCursor,
                 recommendedTransit = if (stopsChanged) null else it.recommendedTransit,
                 pinnedTransit = if (stopsChanged) null else it.pinnedTransit
             )
@@ -1701,7 +1707,15 @@ class AppViewModel(
             else -> "after_school"
         }
         clearTransitManualAnchor()
-        _uiState.update { it.copy(transitMode = norm, transitModeManual = true, transitConnections = emptyList()) }
+        _uiState.update {
+            it.copy(
+                transitMode = norm,
+                transitModeManual = true,
+                transitConnections = emptyList(),
+                transitPrevCursor = "",
+                transitNextCursor = ""
+            )
+        }
         loadTransitConnections()
     }
 
@@ -1896,13 +1910,51 @@ class AppViewModel(
         return repo.searchTransitStops(settings.sessionToken.takeIf { it.isNotBlank() }, query).getOrDefault(emptyList())
     }
 
+    fun loadEarlierTransitConnections() {
+        val state = _uiState.value
+        if (state.transitLoading || state.transitConnections.isEmpty()) return
+        val firstIso = state.transitConnections.first().let { it.firstBoardTime.ifBlank { it.startTime } }
+        val firstTs = runCatching { Instant.parse(firstIso) }.getOrNull()
+        val cursor = state.transitPrevCursor.ifBlank {
+            if (firstTs != null) "EARLIER|${firstTs.epochSecond - 60}" else ""
+        }
+        loadTransitConnections(
+            timeIso = firstIso,
+            arriveBy = false,
+            numItineraries = 6,
+            prepend = true,
+            pageCursor = cursor,
+            allowPast = true
+        )
+    }
+
+    fun loadLaterTransitConnections() {
+        val state = _uiState.value
+        if (state.transitLoading || state.transitConnections.isEmpty()) return
+        val lastIso = state.transitConnections.last().let { it.firstBoardTime.ifBlank { it.startTime } }
+        val lastTs = runCatching { Instant.parse(lastIso) }.getOrNull()
+        val cursor = state.transitNextCursor.ifBlank {
+            if (lastTs != null) "LATER|${lastTs.epochSecond + 60}" else ""
+        }
+        loadTransitConnections(
+            timeIso = lastIso,
+            arriveBy = false,
+            numItineraries = 6,
+            append = true,
+            pageCursor = cursor,
+            allowPast = false
+        )
+    }
+
     fun loadTransitConnections(
         timeIso: String? = null,
         arriveBy: Boolean? = null,
         numItineraries: Int? = null,
         append: Boolean = false,
         prepend: Boolean = false,
-        showFeedback: Boolean = false
+        showFeedback: Boolean = false,
+        pageCursor: String = "",
+        allowPast: Boolean = false
     ) {
         val cfg = _uiState.value.transitConfig
         var activeMode = _uiState.value.transitMode
@@ -1957,7 +2009,9 @@ class AppViewModel(
                 arriveBy = effectiveArriveBy,
                 numItineraries = limit,
                 maxTransfers = cfg.maxTransfers,
-                transportModes = cfg.transportModes
+                transportModes = cfg.transportModes,
+                pageCursor = pageCursor,
+                allowPast = allowPast
             ).onSuccess { res ->
                 _uiState.update { state ->
                     val merged = when {
@@ -1971,6 +2025,16 @@ class AppViewModel(
                             map.values.sortedBy { it.firstBoardTime.ifBlank { it.startTime } }
                         }
                         else -> res.connections
+                    }
+                    val nextPrevCursor = when {
+                        prepend -> res.previousPageCursor.ifBlank { state.transitPrevCursor }
+                        append -> state.transitPrevCursor
+                        else -> res.previousPageCursor
+                    }
+                    val nextNextCursor = when {
+                        append -> res.nextPageCursor.ifBlank { state.transitNextCursor }
+                        prepend -> state.transitNextCursor
+                        else -> res.nextPageCursor
                     }
                     val cutoff = Instant.now().minusSeconds(60)
                     fun isStillUpcoming(c: TransitConnection?): Boolean {
@@ -2011,6 +2075,8 @@ class AppViewModel(
                         transitLoading = false,
                         transitError = null,
                         transitHasManualAnchor = false,
+                        transitPrevCursor = nextPrevCursor,
+                        transitNextCursor = nextNextCursor,
                         recommendedTransit = nextRecommended,
                         pinnedTransit = updatedPinned
                     )

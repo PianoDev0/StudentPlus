@@ -454,7 +454,9 @@ data class TransitConnectionsResponse(
     val connections: List<TransitConnection> = emptyList(),
     val idosUrl: String = "",
     val requestedTime: String = "",
-    val arriveBy: Boolean = false
+    val arriveBy: Boolean = false,
+    val previousPageCursor: String = "",
+    val nextPageCursor: String = ""
 )
 
 @Serializable

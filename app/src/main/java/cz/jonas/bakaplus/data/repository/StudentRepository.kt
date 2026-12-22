@@ -100,7 +100,9 @@ interface StudentRepository {
         arriveBy: Boolean,
         numItineraries: Int = 4,
         maxTransfers: Int = -1,
-        transportModes: String = "all"
+        transportModes: String = "all",
+        pageCursor: String = "",
+        allowPast: Boolean = false
     ): Result<TransitConnectionsResponse>
 
     suspend fun fetchStravaCanteens(): Result<List<StravaCanteen>>

@@ -410,11 +410,8 @@ private fun TransitDeparturesTab(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(enabled = !uiState.transitLoading) {
-                                val firstIso = uiState.transitConnections.first().let { it.firstBoardTime.ifBlank { it.startTime } }
-                                val target = runCatching { Instant.parse(firstIso).minusSeconds(3600).toString() }.getOrNull()
-                                if (target != null) {
-                                    viewModel.loadTransitConnections(timeIso = target, numItineraries = 4, prepend = true)
-                                }
+                                haptic("tick")
+                                viewModel.loadEarlierTransitConnections()
                             },
                         shape = RoundedCornerShape(10.dp),
                         color = MiuixTheme.colorScheme.surfaceContainer
@@ -476,11 +473,8 @@ private fun TransitDeparturesTab(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(enabled = !uiState.transitLoading) {
-                                val lastIso = uiState.transitConnections.last().let { it.firstBoardTime.ifBlank { it.startTime } }
-                                val target = runCatching { Instant.parse(lastIso).plusSeconds(120).toString() }.getOrNull()
-                                if (target != null) {
-                                    viewModel.loadTransitConnections(timeIso = target, numItineraries = 5, append = true)
-                                }
+                                haptic("tick")
+                                viewModel.loadLaterTransitConnections()
                             },
                         shape = RoundedCornerShape(10.dp),
                         color = MiuixTheme.colorScheme.surfaceContainer

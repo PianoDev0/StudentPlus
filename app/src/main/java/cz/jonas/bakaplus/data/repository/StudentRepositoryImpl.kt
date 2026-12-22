@@ -403,7 +403,9 @@ class StudentRepositoryImpl(
         arriveBy: Boolean,
         numItineraries: Int,
         maxTransfers: Int,
-        transportModes: String
+        transportModes: String,
+        pageCursor: String,
+        allowPast: Boolean
     ): Result<TransitConnectionsResponse> = runCatching {
         val body = JSONObject()
             .put("from", fromId)
@@ -415,6 +417,10 @@ class StudentRepositoryImpl(
             .put("numItineraries", numItineraries)
             .put("maxTransfers", maxTransfers)
             .put("transportModes", transportModes)
+            .apply {
+                if (pageCursor.isNotBlank()) put("pageCursor", pageCursor)
+                if (allowPast) put("allowPast", true)
+            }
             .toString()
         api.postJson("/api/transit/connections", body, TransitConnectionsResponse.serializer(), token = token)
     }
