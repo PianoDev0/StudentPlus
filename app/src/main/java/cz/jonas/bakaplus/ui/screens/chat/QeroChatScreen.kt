@@ -1,6 +1,7 @@
 package cz.jonas.bakaplus.ui.screens.chat
 
 import android.annotation.SuppressLint
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.webkit.JavascriptInterface
@@ -20,6 +21,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -85,6 +88,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -98,6 +102,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -136,9 +141,12 @@ import cz.jonas.bakaplus.system.LocalHaptic
 import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
 import cz.jonas.bakaplus.ui.components.ContextMenuAction
 import cz.jonas.bakaplus.ui.components.ContextMenuState
+import cz.jonas.bakaplus.ui.components.CropPreset
 import cz.jonas.bakaplus.ui.components.FastCard
+import cz.jonas.bakaplus.ui.components.ImageCropDialog
 import cz.jonas.bakaplus.ui.components.LocalWindowLayout
 import cz.jonas.bakaplus.ui.components.RemoteImage
+import cz.jonas.bakaplus.ui.components.RemoteImageCache
 import cz.jonas.bakaplus.ui.components.StudentContextMenuSheet
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppViewModel
@@ -221,38 +229,55 @@ private fun QeroAvatar(
     tint: Color = Color(0xFF3B82F6),
     cornerRadius: Dp = (size.value * 0.30f).dp,
     ringColor: Color = MiuixTheme.colorScheme.surfaceContainer,
+    outerBorderWidth: Dp = 0.dp,
+    outerBorderColor: Color = Color.Transparent,
     onClick: (() -> Unit)? = null
 ) {
-    val shape = RoundedCornerShape(cornerRadius)
+    val innerShape = RoundedCornerShape(cornerRadius)
+    val outerShape = RoundedCornerShape(cornerRadius + outerBorderWidth)
+    val totalSize = size + outerBorderWidth * 2
     Box(
         modifier = Modifier
-            .size(size)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-    ) {
-        RemoteImage(
-            url = avatarUrl,
-            contentDescription = name,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(size)
-                .clip(shape)
-                .background(tint.copy(alpha = 0.2f), shape),
-            fallback = {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(tint.copy(alpha = 0.2f), shape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = qeroInitials(name),
-                        fontSize = (size.value * 0.34f).sp,
-                        fontWeight = FontWeight.Black,
-                        color = tint
-                    )
+            .size(totalSize)
+            .then(
+                if (outerBorderWidth > 0.dp) {
+                    Modifier.background(outerBorderColor, outerShape)
+                } else {
+                    Modifier
                 }
-            }
-        )
+            )
+    ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .size(size)
+                .clip(innerShape)
+                .background(tint.copy(alpha = 0.2f), innerShape)
+                .border(0.75.dp, Color.White.copy(alpha = 0.10f), innerShape)
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+        ) {
+            RemoteImage(
+                url = avatarUrl,
+                contentDescription = name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+                fallback = {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(tint.copy(alpha = 0.2f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = qeroInitials(name),
+                            fontSize = (size.value * 0.34f).sp,
+                            fontWeight = FontWeight.Black,
+                            color = tint
+                        )
+                    }
+                }
+            )
+        }
         if (status != null) {
             val dotSize = (size.value * 0.28f).coerceIn(9f, 14f).dp
             Box(
@@ -483,32 +508,111 @@ fun QeroChatScreen(
     previewImage?.let { (url, title) ->
         Dialog(
             onDismissRequest = { previewImage = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
         ) {
+            var zoom by remember(url) { mutableFloatStateOf(1f) }
+            var panX by remember(url) { mutableFloatStateOf(0f) }
+            var panY by remember(url) { mutableFloatStateOf(0f) }
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.94f))
-                    .clickable { previewImage = null },
+                    .background(Color.Black.copy(alpha = 0.96f))
+                    .pointerInput(url) {
+                        detectTapGestures(
+                            onTap = {
+                                if (zoom <= 1.05f) previewImage = null
+                            },
+                            onDoubleTap = {
+                                if (zoom > 1.2f) {
+                                    zoom = 1f
+                                    panX = 0f
+                                    panY = 0f
+                                } else {
+                                    zoom = 2.5f
+                                }
+                            }
+                        )
+                    }
+                    .pointerInput(url) {
+                        detectTransformGestures { _, pan, gestureZoom, _ ->
+                            val nextZoom = (zoom * gestureZoom).coerceIn(1f, 4f)
+                            if (nextZoom <= 1.01f) {
+                                zoom = 1f
+                                panX = 0f
+                                panY = 0f
+                            } else {
+                                val maxPanX = (size.width * (nextZoom - 1f)) / 2f
+                                val maxPanY = (size.height * (nextZoom - 1f)) / 2f
+                                zoom = nextZoom
+                                panX = (panX + pan.x).coerceIn(-maxPanX, maxPanX)
+                                panY = (panY + pan.y).coerceIn(-maxPanY, maxPanY)
+                            }
+                        }
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 RemoteImage(
                     url = url,
                     contentDescription = title,
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxWidth().padding(16.dp)
-                )
-                Box(
+                    maxDimPx = 2048,
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 44.dp, end = 18.dp)
-                        .size(38.dp)
-                        .background(Color.White.copy(alpha = 0.16f), CircleShape)
-                        .clickable { previewImage = null },
-                    contentAlignment = Alignment.Center
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp, vertical = 72.dp)
+                        .graphicsLayer {
+                            scaleX = zoom
+                            scaleY = zoom
+                            translationX = panX
+                            translationY = panY
+                        }
+                )
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Zavřít", tint = Color.White, modifier = Modifier.size(20.dp))
+                    Text(
+                        text = title,
+                        color = Color.White,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 12.dp)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .clickable { previewImage = null },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Zavřít",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
+                Text(
+                    text = if (zoom > 1.05f) "Dvojitým klepnutím oddálíš" else "Dvojitým klepnutím nebo roztažením přiblížíš",
+                    color = Color.White.copy(alpha = 0.55f),
+                    fontSize = 11.5.sp,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 18.dp)
+                )
             }
         }
     }
@@ -1515,7 +1619,7 @@ private fun QeroHubView(
                         // Overlapping avatar positioned cleanly across banner bottom edge
                         Box(
                             modifier = Modifier
-                                .padding(start = 12.dp, top = bannerHeight - 20.dp)
+                                .padding(start = 9.dp, top = bannerHeight - 23.dp)
                                 .clickable {
                                     haptic("light")
                                     onOpenContactProfile(selectedContact.id)
@@ -1528,7 +1632,9 @@ private fun QeroHubView(
                                 cornerRadius = 12.dp,
                                 status = if (disabled) null else selectedContact.status,
                                 tint = sem.accentBlue,
-                                ringColor = MiuixTheme.colorScheme.surfaceContainer
+                                ringColor = MiuixTheme.colorScheme.surfaceContainer,
+                                outerBorderWidth = 3.dp,
+                                outerBorderColor = MiuixTheme.colorScheme.surfaceContainer
                             )
                         }
                     }
@@ -1826,13 +1932,15 @@ private fun QeroHubView(
                         Box {
                             Box(
                                 modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
                                     .border(
                                         width = if (sel) 2.dp else 1.dp,
                                         color = if (sel) sem.accentBlue else subtleBorder,
-                                        shape = RoundedCornerShape(12.dp)
+                                        shape = RoundedCornerShape(14.dp)
                                     )
+                                    .padding(2.dp),
+                                contentAlignment = Alignment.Center
                             ) {
                                 QeroAvatar(
                                     name = if (contact.deleted) "×" else contact.name,
@@ -2767,8 +2875,7 @@ private fun QeroContactProfileSheet(
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(start = 12.dp)
-                        .border(4.dp, sem.sheetBackground, RoundedCornerShape(18.dp))
+                        .padding(start = 10.dp)
                 ) {
                     QeroAvatar(
                         name = c.name,
@@ -2778,6 +2885,8 @@ private fun QeroContactProfileSheet(
                         tint = Color(0xFF8B5CF6),
                         cornerRadius = 15.dp,
                         ringColor = sem.sheetBackground,
+                        outerBorderWidth = 3.5.dp,
+                        outerBorderColor = sem.sheetBackground,
                         onClick = { c.avatarUrl?.let { onPreviewImage(it, c.name) } }
                     )
                 }
@@ -3024,7 +3133,6 @@ private fun QeroProfileSheet(
     onDismiss: () -> Unit
 ) {
     val sem = LocalStudentColors.current
-    val context = LocalContext.current
     val me = qero.user ?: return
     var displayName by remember(me.name, show) { mutableStateOf(me.name) }
     var status by remember(me.status, show) { mutableStateOf(me.status) }
@@ -3038,32 +3146,73 @@ private fun QeroProfileSheet(
     var oldPw by remember { mutableStateOf("") }
     var newPw by remember { mutableStateOf("") }
 
+    var pendingCrop by remember { mutableStateOf<Pair<Uri, CropPreset>?>(null) }
+
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
-            runCatching {
-                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching
-                val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
-                uploadingAvatar = true
-                manager.uploadImage(bytes, "avatar.jpg", mime, "PROFILE_PICTURE") { url ->
-                    uploadingAvatar = false
-                    if (url != null) avatarUrl = url
-                }
-            }
+            pendingCrop = uri to CropPreset.AVATAR
         }
     }
 
     val bannerPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
-            runCatching {
-                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching
-                val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
-                uploadingBanner = true
-                manager.uploadImage(bytes, "banner.jpg", mime, "BANNER") { url ->
-                    uploadingBanner = false
-                    if (url != null) bannerUrl = url
+            pendingCrop = uri to CropPreset.BANNER
+        }
+    }
+
+    pendingCrop?.let { (cropUri, cropPreset) ->
+        ImageCropDialog(
+            uri = cropUri,
+            preset = cropPreset,
+            onDismiss = { pendingCrop = null },
+            onError = { msg -> onNotify(msg, true) },
+            onCropped = { croppedBytes ->
+                pendingCrop = null
+                val safeName = displayName.trim().takeIf { it.length in 3..20 } ?: me.name
+                val safeStatusText = statusText.trim().ifBlank { null }
+                if (cropPreset == CropPreset.AVATAR) {
+                    val prevAvatar = avatarUrl
+                    uploadingAvatar = true
+                    manager.uploadImage(
+                        bytes = croppedBytes,
+                        fileName = "avatar.jpg",
+                        mimeType = "image/jpeg",
+                        fileType = "PROFILE_PICTURE",
+                        silentToast = true
+                    ) { url ->
+                        if (url != null) {
+                            prevAvatar?.let { RemoteImageCache.evict(it) }
+                            avatarUrl = url
+                            manager.updateProfile(safeName, status, safeStatusText, url, bannerUrl) {
+                                uploadingAvatar = false
+                            }
+                        } else {
+                            uploadingAvatar = false
+                        }
+                    }
+                } else {
+                    val prevBanner = bannerUrl
+                    uploadingBanner = true
+                    manager.uploadImage(
+                        bytes = croppedBytes,
+                        fileName = "banner.jpg",
+                        mimeType = "image/jpeg",
+                        fileType = "BANNER",
+                        silentToast = true
+                    ) { url ->
+                        if (url != null) {
+                            prevBanner?.let { RemoteImageCache.evict(it) }
+                            bannerUrl = url
+                            manager.updateProfile(safeName, status, safeStatusText, avatarUrl, url) {
+                                uploadingBanner = false
+                            }
+                        } else {
+                            uploadingBanner = false
+                        }
+                    }
                 }
             }
-        }
+        )
     }
 
     OverlayBottomSheet(show = show, backgroundColor = sem.sheetBackground, onDismissRequest = onDismiss) {
@@ -3080,42 +3229,64 @@ private fun QeroProfileSheet(
             Text("Můj Qero profil", fontSize = 18.sp, fontWeight = FontWeight.Black)
 
             // Banner + avatar editor card
-            Box(modifier = Modifier.fillMaxWidth().height(126.dp)) {
+            Box(modifier = Modifier.fillMaxWidth().height(132.dp)) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(94.dp)
+                        .height(96.dp)
                         .clip(RoundedCornerShape(16.dp))
                         .background(Brush.linearGradient(listOf(Color(0xFF2563EB), Color(0xFF8B5CF6))))
-                        .clickable(enabled = !bannerUrl.isNullOrBlank()) { bannerUrl?.let { onPreviewImage(it, "Banner") } }
+                        .clickable(enabled = !bannerUrl.isNullOrBlank() && !uploadingBanner) {
+                            bannerUrl?.let { onPreviewImage(it, "Banner") }
+                        }
                 ) {
                     RemoteImage(url = bannerUrl, contentDescription = "Banner", modifier = Modifier.fillMaxSize())
+                    if (uploadingBanner) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.45f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.5.dp,
+                                color = Color.White
+                            )
+                        }
+                    }
                     Row(
                         modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.Black.copy(alpha = 0.72f))
                                 .clickable(enabled = !uploadingBanner) { bannerPicker.launch("image/*") }
                                 .padding(horizontal = 9.dp, vertical = 5.dp)
                         ) { Text(if (uploadingBanner) "…" else "Banner", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White) }
                         if (!bannerUrl.isNullOrBlank()) {
                             Box(
                                 modifier = Modifier
-                                    .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
-                                    .clickable { bannerUrl = null; manager.deleteBanner() }
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color.Black.copy(alpha = 0.72f))
+                                    .clickable(enabled = !uploadingBanner) {
+                                        bannerUrl?.let { RemoteImageCache.evict(it) }
+                                        bannerUrl = null
+                                        manager.deleteBanner()
+                                    }
                                     .padding(horizontal = 8.dp, vertical = 5.dp)
                             ) { Text("×", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFCA5A5)) }
                         }
                     }
                 }
                 Row(
-                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp),
+                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp),
                     verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(modifier = Modifier.border(4.dp, sem.sheetBackground, RoundedCornerShape(18.dp))) {
+                    Box(contentAlignment = Alignment.Center) {
                         QeroAvatar(
                             name = displayName,
                             avatarUrl = avatarUrl,
@@ -3123,8 +3294,25 @@ private fun QeroProfileSheet(
                             status = status,
                             cornerRadius = 15.dp,
                             ringColor = sem.sheetBackground,
+                            outerBorderWidth = 3.5.dp,
+                            outerBorderColor = sem.sheetBackground,
                             onClick = { avatarUrl?.let { onPreviewImage(it, displayName) } }
                         )
+                        if (uploadingAvatar) {
+                            Box(
+                                modifier = Modifier
+                                    .size(62.dp)
+                                    .clip(RoundedCornerShape(15.dp))
+                                    .background(Color.Black.copy(alpha = 0.45f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.5.dp,
+                                    color = Color.White
+                                )
+                            }
+                        }
                     }
                     Surface(
                         modifier = Modifier.clickable(enabled = !uploadingAvatar) { avatarPicker.launch("image/*") },
@@ -3138,7 +3326,11 @@ private fun QeroProfileSheet(
                     }
                     if (!avatarUrl.isNullOrBlank()) {
                         Surface(
-                            modifier = Modifier.clickable { avatarUrl = null; manager.deleteAvatar() },
+                            modifier = Modifier.clickable(enabled = !uploadingAvatar) {
+                                avatarUrl?.let { RemoteImageCache.evict(it) }
+                                avatarUrl = null
+                                manager.deleteAvatar()
+                            },
                             shape = RoundedCornerShape(8.dp),
                             color = sem.danger.copy(alpha = 0.16f)
                         ) { Text("Smazat", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = sem.danger, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) }

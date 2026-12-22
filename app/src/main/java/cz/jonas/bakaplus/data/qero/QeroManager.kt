@@ -1002,11 +1002,18 @@ class QeroManager(
         fileName: String,
         mimeType: String,
         fileType: String,
+        silentToast: Boolean = false,
         onDone: (String?) -> Unit
     ) {
         val tok = currentToken
         if (tok.isBlank()) {
             onToast("Nejsi přihlášen k Qero.", true)
+            onDone(null)
+            return
+        }
+        val maxBytes = 8 * 1024 * 1024
+        if (bytes.size > maxBytes) {
+            onToast("Obrázek je příliš velký (max 8 MB).", true)
             onDone(null)
             return
         }
@@ -1035,7 +1042,12 @@ class QeroManager(
                         qeroHttpClient.newCall(req).execute().use { resp ->
                             val raw = resp.body?.string().orEmpty()
                             if (!resp.isSuccessful) {
-                                throw QeroApiError(resp.code, "Nahrání obrázku selhalo (${resp.code}).")
+                                val serverMsg = runCatching {
+                                    val obj = JSONObject(raw)
+                                    obj.optString("error").ifBlank { obj.optString("message") }
+                                }.getOrNull().orEmpty().trim()
+                                val msg = serverMsg.ifBlank { "Nahrání obrázku selhalo (${resp.code})." }
+                                throw QeroApiError(resp.code, msg)
                             }
                             JSONObject(raw).optString("url", "").takeIf { it.isNotBlank() }
                         }
@@ -1044,7 +1056,9 @@ class QeroManager(
                     }
                 }
                 if (url != null) {
-                    onToast("Obrázek nahrán — ulož profil pro potvrzení.", false)
+                    if (!silentToast) {
+                        onToast("Obrázek nahrán — ulož profil pro potvrzení.", false)
+                    }
                     onDone(url)
                 } else {
                     onToast("Server nevrátil URL obrázku.", true)
