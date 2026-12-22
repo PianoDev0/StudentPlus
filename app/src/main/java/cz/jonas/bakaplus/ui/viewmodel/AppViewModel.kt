@@ -345,6 +345,8 @@ class AppViewModel(
     private var refreshJob: Job? = null
     private var timetableJob: Job? = null
     private var historyJob: Job? = null
+    private var transitSearchMainJob: Job? = null
+    private var transitSearchPageJob: Job? = null
     private var bootedOffline: Boolean = false
 
     private var rawDashboard: DashboardDataResponse? = null
@@ -2222,6 +2224,8 @@ class AppViewModel(
                         transitLoading = if (!prepend && !append) false else it.transitLoading,
                         transitLoadingEarlier = if (prepend) false else it.transitLoadingEarlier,
                         transitLoadingLater = if (append) false else it.transitLoadingLater,
+                        transitCanLoadEarlier = if (prepend) false else it.transitCanLoadEarlier,
+                        transitCanLoadLater = if (append) false else it.transitCanLoadLater,
                         transitError = err.message ?: "Nepodařilo se načíst spoje."
                     )
                 }
@@ -2441,7 +2445,13 @@ class AppViewModel(
             return
         }
         val snapshot = _uiState.value.transitSearch
-        viewModelScope.launch {
+        if (!prepend && !append) {
+            transitSearchMainJob?.cancel()
+            transitSearchPageJob?.cancel()
+        } else {
+            transitSearchPageJob?.cancel()
+        }
+        val launchedJob = viewModelScope.launch {
             _uiState.update { st ->
                 val cur = st.transitSearch
                 st.copy(
@@ -2520,6 +2530,7 @@ class AppViewModel(
                 }
                 if (showFeedback) notifyToast("Spoje vyhledány")
             }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
                 _uiState.update { st ->
                     val cur = st.transitSearch
                     st.copy(
@@ -2527,12 +2538,19 @@ class AppViewModel(
                             loading = if (!prepend && !append) false else cur.loading,
                             loadingEarlier = if (prepend) false else cur.loadingEarlier,
                             loadingLater = if (append) false else cur.loadingLater,
+                            canLoadEarlier = if (prepend) false else cur.canLoadEarlier,
+                            canLoadLater = if (append) false else cur.canLoadLater,
                             error = err.message ?: "Nepodařilo se načíst spoje."
                         )
                     )
                 }
                 if (showFeedback) notifyToast(err.message ?: "Nepodařilo se načíst spoje", true)
             }
+        }
+        if (!prepend && !append) {
+            transitSearchMainJob = launchedJob
+        } else {
+            transitSearchPageJob = launchedJob
         }
     }
 

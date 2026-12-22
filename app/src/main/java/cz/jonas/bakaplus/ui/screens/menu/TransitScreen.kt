@@ -44,6 +44,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
@@ -51,6 +53,7 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Train
 import androidx.compose.material.icons.rounded.Tram
@@ -64,6 +67,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -312,6 +316,8 @@ private fun TransitIdosPlannerTab(
     var editingTo by remember { mutableStateOf(false) }
     var resolvingStops by remember { mutableStateOf(false) }
     var showFilters by remember { mutableStateOf(false) }
+    var searchCollapsed by remember { mutableStateOf(false) }
+    val latestSearch by rememberUpdatedState(search)
 
     // Keep text fields synchronized when stops change externally (presets, recent routes, swap, initial prefill)
     LaunchedEffect(search.fromStop?.id, search.fromStop?.name) {
@@ -421,7 +427,7 @@ private fun TransitIdosPlannerTab(
     var prevFirstConnKey by remember(search.queryNonce) { mutableStateOf(firstConnKey) }
     var prevConnCount by remember(search.queryNonce) { mutableIntStateOf(search.connections.size) }
 
-    // Header item count before resultRows
+    // Header item count inside bottom LazyColumn before resultRows
     val headerItemsCount = remember(
         activePinned != null,
         search.hasSearched,
@@ -430,10 +436,9 @@ private fun TransitIdosPlannerTab(
         hasScrolledEarlier,
         search.canLoadEarlier
     ) {
-        var count = 1 // search card
+        var count = 0
         if (activePinned != null) count += 1
         if (search.hasSearched) {
-            if (search.fromStop != null && search.toStop != null) count += 1 // route strip
             if (search.loadingEarlier || (search.connections.isNotEmpty() && !hasScrolledEarlier && search.canLoadEarlier)) {
                 count += 1
             }
@@ -459,14 +464,8 @@ private fun TransitIdosPlannerTab(
         prevFirstConnKey = firstConnKey
     }
 
-    // Automatic infinite scroll DOWN (later connections)
-    LaunchedEffect(
-        listState,
-        search.connections.size,
-        search.loading,
-        search.loadingLater,
-        search.canLoadLater
-    ) {
+    // Automatic infinite scroll DOWN (later connections) — keyed only on listState & queryNonce so toggling loadingLater never restarts snapshotFlow
+    LaunchedEffect(listState, search.queryNonce) {
         snapshotFlow {
             val info = listState.layoutInfo
             val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
@@ -474,12 +473,14 @@ private fun TransitIdosPlannerTab(
         }
             .distinctUntilChanged()
             .collect { (last, total) ->
+                val s = latestSearch
                 if (total > 0 &&
                     last >= total - 2 &&
-                    search.connections.isNotEmpty() &&
-                    !search.loading &&
-                    !search.loadingLater &&
-                    search.canLoadLater
+                    (listState.firstVisibleItemIndex > 0 || listState.canScrollBackward || s.connections.size >= 4) &&
+                    s.connections.isNotEmpty() &&
+                    !s.loading &&
+                    !s.loadingLater &&
+                    s.canLoadLater
                 ) {
                     viewModel.loadLaterSearchTransit()
                 }
@@ -487,52 +488,39 @@ private fun TransitIdosPlannerTab(
     }
 
     // Automatic continuous prefetch UP once user starts browsing earlier connections
-    LaunchedEffect(
-        listState,
-        hasScrolledEarlier,
-        search.connections.size,
-        search.loading,
-        search.loadingEarlier,
-        search.canLoadEarlier
-    ) {
+    LaunchedEffect(listState, hasScrolledEarlier, search.queryNonce) {
         if (!hasScrolledEarlier) return@LaunchedEffect
         snapshotFlow { listState.firstVisibleItemIndex }
             .distinctUntilChanged()
             .collect { firstIdx ->
+                val s = latestSearch
                 if (firstIdx <= headerItemsCount + 1 &&
-                    search.connections.isNotEmpty() &&
-                    !search.loading &&
-                    !search.loadingEarlier &&
-                    search.canLoadEarlier
+                    s.connections.isNotEmpty() &&
+                    !s.loading &&
+                    !s.loadingEarlier &&
+                    s.canLoadEarlier
                 ) {
                     viewModel.loadEarlierSearchTransit()
                 }
             }
     }
 
-    val infiniteScrollConnection = remember(
-        topTriggerPx,
-        search.loading,
-        search.loadingEarlier,
-        search.loadingLater,
-        search.canLoadEarlier,
-        search.canLoadLater,
-        search.connections.isNotEmpty()
-    ) {
+    val infiniteScrollConnection = remember(topTriggerPx, listState) {
         object : NestedScrollConnection {
             override fun onPostScroll(
                 consumed: Offset,
                 available: Offset,
                 source: NestedScrollSource
             ): Offset {
-                if (source == NestedScrollSource.UserInput && search.connections.isNotEmpty()) {
+                val s = latestSearch
+                if (source == NestedScrollSource.UserInput && s.connections.isNotEmpty()) {
                     if (available.y > 0f) {
                         bottomPullAccumPx = 0f
                         topPullAccumPx += available.y
                         if (topPullAccumPx >= topTriggerPx &&
-                            !search.loading &&
-                            !search.loadingEarlier &&
-                            search.canLoadEarlier
+                            !s.loading &&
+                            !s.loadingEarlier &&
+                            s.canLoadEarlier
                         ) {
                             topPullAccumPx = 0f
                             hasScrolledEarlier = true
@@ -542,9 +530,9 @@ private fun TransitIdosPlannerTab(
                         topPullAccumPx = 0f
                         bottomPullAccumPx += -available.y
                         if (bottomPullAccumPx >= topTriggerPx &&
-                            !search.loading &&
-                            !search.loadingLater &&
-                            search.canLoadLater
+                            !s.loading &&
+                            !s.loadingLater &&
+                            s.canLoadLater
                         ) {
                             bottomPullAccumPx = 0f
                             viewModel.loadLaterSearchTransit()
@@ -581,29 +569,96 @@ private fun TransitIdosPlannerTab(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
     ) {
-        LazyColumn(
-            state = listState,
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
-                .overScrollVertical()
-                .nestedScroll(infiniteScrollConnection),
-            overscrollEffect = null,
-            contentPadding = PaddingValues(
-                start = 12.dp,
-                end = 12.dp,
-                top = 8.dp,
-                bottom = bottomPadding.calculateBottomPadding() + 86.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Item 1: IDOS Search Form Card
-            item(key = "idos_search_card") {
-                FastCard(Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(13.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+            // Fixed top IDOS search panel (does NOT scroll with connections)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 6.dp)
+            ) {
+                if (searchCollapsed && search.hasSearched && !editingFrom && !editingTo) {
+                    FastCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { searchCollapsed = false }
                     ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = compactStopLabel(search.fromStop?.name ?: fromQuery).ifBlank { "Odkud" },
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    Icon(Icons.Rounded.SwapHoriz, contentDescription = null, tint = Color(0xFF06B6D4), modifier = Modifier.size(14.dp))
+                                    Text(
+                                        text = compactStopLabel(search.toStop?.name ?: toQuery).ifBlank { "Kam" },
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                }
+                                val timeSummary = if (search.useNow) "Odjezd teď"
+                                else "${if (search.arriveBy) "Příjezd" else "Odjezd"} · ${formatDateChipLabel(search.dateIso)} ${search.timeHm}"
+                                val fullMeta = if (activeFilterSummary.isNotEmpty()) "$timeSummary · $activeFilterSummary" else timeSummary
+                                Text(
+                                    text = fullMeta,
+                                    fontSize = 11.sp,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(MiuixTheme.colorScheme.surfaceContainerHigh)
+                                    .clickable(enabled = !search.loading) {
+                                        haptic("tick")
+                                        viewModel.searchCustomTransit(showFeedback = true)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = "Obnovit", modifier = Modifier.size(16.dp))
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(sem.accentBlue.copy(alpha = 0.14f))
+                                    .clickable { searchCollapsed = false }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text("Upravit", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = sem.accentBlue)
+                                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Rozbalit", tint = sem.accentBlue, modifier = Modifier.size(14.dp))
+                            }
+                        }
+                    }
+                } else {
+                    FastCard(Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(11.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                         // Odkud / Kam inputs with vertical connector & swap button
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1064,7 +1119,7 @@ private fun TransitIdosPlannerTab(
                             }
                         }
 
-                        // Primary Search Button + external IDOS link
+                        // Primary Search Button + external IDOS link + collapse toggle
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1073,8 +1128,8 @@ private fun TransitIdosPlannerTab(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(42.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .height(40.dp)
+                                    .clip(RoundedCornerShape(11.dp))
                                     .background(sem.accentBlue)
                                     .clickable(enabled = !search.loading && !resolvingStops) {
                                         haptic("confirm")
@@ -1092,7 +1147,7 @@ private fun TransitIdosPlannerTab(
                                             text = if (resolvingStops) "Hledám zastávky…" else "Hledám spoje…",
                                             color = Color.White,
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 13.5.sp
+                                            fontSize = 13.sp
                                         )
                                     }
                                 } else {
@@ -1100,8 +1155,8 @@ private fun TransitIdosPlannerTab(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(Icons.Rounded.Search, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
-                                        Text("Vyhledat spojení", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                        Icon(Icons.Rounded.Search, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                        Text("Vyhledat spojení", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                     }
                                 }
                             }
@@ -1109,10 +1164,10 @@ private fun TransitIdosPlannerTab(
                             if (search.idosUrl.isNotBlank()) {
                                 Box(
                                     modifier = Modifier
-                                        .size(42.dp)
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(11.dp))
                                         .background(sem.accentBlue.copy(alpha = 0.16f))
-                                        .border(1.dp, sem.accentBlue.copy(alpha = 0.30f), RoundedCornerShape(12.dp))
+                                        .border(1.dp, sem.accentBlue.copy(alpha = 0.30f), RoundedCornerShape(11.dp))
                                         .clickable {
                                             runCatching {
                                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(search.idosUrl)))
@@ -1128,10 +1183,55 @@ private fun TransitIdosPlannerTab(
                                     )
                                 }
                             }
+
+                            if (search.hasSearched) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background(MiuixTheme.colorScheme.surfaceContainerHigh)
+                                        .clickable {
+                                            haptic("tick")
+                                            focusManager.clearFocus()
+                                            editingFrom = false
+                                            editingTo = false
+                                            fromResults = emptyList()
+                                            toResults = emptyList()
+                                            searchCollapsed = true
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                                        contentDescription = "Sbalit vyhledávání",
+                                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
+                }
             }
+
+            // Independently scrollable bottom connections list
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .overScrollVertical()
+                    .nestedScroll(infiniteScrollConnection),
+                overscrollEffect = null,
+                contentPadding = PaddingValues(
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = 2.dp,
+                    bottom = bottomPadding.calculateBottomPadding() + 86.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
 
             // Optional active pinned-bus banner
             if (activePinned != null) {
@@ -1219,42 +1319,6 @@ private fun TransitIdosPlannerTab(
                     }
                 }
             } else {
-                // Route strip header
-                if (search.fromStop != null && search.toStop != null) {
-                    item(key = "route_header_strip") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "${compactStopLabel(search.fromStop.name)} → ${compactStopLabel(search.toStop.name)}",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f).padding(end = 8.dp)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(MiuixTheme.colorScheme.surfaceContainerHigh)
-                                    .clickable(enabled = !search.loading) {
-                                        haptic("tick")
-                                        viewModel.searchCustomTransit(showFeedback = true)
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = "Obnovit", modifier = Modifier.size(16.dp))
-                            }
-                        }
-                    }
-                }
-
                 // Earlier loader / hint chip
                 if (search.loadingEarlier) {
                     item(key = "earlier_loader") {
@@ -1389,6 +1453,7 @@ private fun TransitIdosPlannerTab(
                         }
                     }
                 }
+            }
             }
         }
     }
