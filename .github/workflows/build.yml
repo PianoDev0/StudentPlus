@@ -7,6 +7,10 @@ on:
       - 'master'
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -44,7 +48,22 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
-          cache: 'gradle'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-cleanup: on-success
+
+      - name: Cache Android SDK 37 & Build Cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.ANDROID_HOME }}/platforms/android-37*
+            ${{ env.ANDROID_HOME }}/build-tools/37*
+            ~/.android/build-cache
+          key: android-sdk-37-${{ runner.os }}-${{ hashFiles('app/build.gradle.kts', 'gradle/libs.versions.toml') }}
+          restore-keys: |
+            android-sdk-37-${{ runner.os }}-
 
       - name: Restore google-services.json
         env:
@@ -61,7 +80,7 @@ jobs:
         env:
           HAS_RELEASE_KEYSTORE: ${{ steps.version.outputs.has_signing }}
         run: |
-          ./gradlew :app:assembleRelease --stacktrace
+          ./gradlew :app:assembleRelease --build-cache --stacktrace
 
       - name: Sign App
         if: steps.version.outputs.has_signing == 'true'
