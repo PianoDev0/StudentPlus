@@ -1,5 +1,6 @@
 package cz.jonas.bakaplus.ui.screens.menu
 
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AttachFile
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.MarkEmailRead
@@ -58,9 +61,11 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -131,6 +136,7 @@ fun KomensScreen(
     val haptic = LocalHaptic.current
     val windowLayout = LocalWindowLayout.current
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     var contextMenuState by remember { mutableStateOf<ContextMenuState?>(null) }
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
     val subPagerCtrl = rememberSyncedPagerController(pagerState)
@@ -476,23 +482,61 @@ fun KomensScreen(
             }
 
             if (m.raw.attachments.isNotEmpty()) {
+                val activeDownloadId = uiState.downloadingAttachmentId
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(m.raw.attachments, key = { it.id.ifBlank { it.name } }) { att ->
+                        val isDownloading = activeDownloadId == att.id && att.id.isNotBlank()
+                        val otherDownloading = activeDownloadId != null && !isDownloading
                         Row(
                             modifier = Modifier
-                                .background(cardBg, RoundedCornerShape(8.dp))
-                                .border(1.dp, borderCol, RoundedCornerShape(8.dp))
-                                .padding(horizontal = 9.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(cardBg)
+                                .border(
+                                    1.dp,
+                                    if (isDownloading) sem.accentBlue.copy(alpha = 0.55f) else borderCol,
+                                    RoundedCornerShape(10.dp)
+                                )
+                                .clickable(enabled = !otherDownloading && !isDownloading) {
+                                    haptic("tick")
+                                    viewModel.downloadKomensAttachment(att) { uri, mime ->
+                                        runCatching {
+                                            val openIntent = Intent(Intent.ACTION_VIEW).apply {
+                                                setDataAndType(uri, mime)
+                                                flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK
+                                            }
+                                            context.startActivity(openIntent)
+                                        }
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.AttachFile, contentDescription = null, tint = sem.accentBlue, modifier = Modifier.size(14.dp))
+                            if (isDownloading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = sem.accentBlue
+                                )
+                            } else {
+                                Icon(Icons.Rounded.AttachFile, contentDescription = null, tint = sem.accentBlue, modifier = Modifier.size(14.dp))
+                            }
                             Text(
                                 text = att.name.ifBlank { "Příloha" },
-                                fontSize = 11.5.sp,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (otherDownloading) MiuixTheme.colorScheme.onSurfaceVariantSummary else MiuixTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            if (!isDownloading) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = "Stáhnout přílohu",
+                                    tint = sem.accentBlue,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
                         }
                     }
                 }

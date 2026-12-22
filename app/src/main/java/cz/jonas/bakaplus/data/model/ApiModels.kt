@@ -167,7 +167,8 @@ data class HomeworkItem(
 @Serializable
 data class MessageAttachment(
     val id: String = "",
-    val name: String = ""
+    val name: String = "",
+    val type: String = ""
 )
 
 @Immutable

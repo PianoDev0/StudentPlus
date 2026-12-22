@@ -1,5 +1,7 @@
 package cz.jonas.bakaplus.data.repository
 
+import android.content.Context
+import android.net.Uri
 import cz.jonas.bakaplus.data.model.AbsenceDetailsResponse
 import cz.jonas.bakaplus.data.model.CentralProfileResponse
 import cz.jonas.bakaplus.data.model.DashboardDataResponse
@@ -18,6 +20,12 @@ import cz.jonas.bakaplus.data.model.TimetableDay
 import cz.jonas.bakaplus.data.model.TransitConnectionsResponse
 import cz.jonas.bakaplus.data.model.TransitStop
 import kotlinx.coroutines.flow.Flow
+
+data class DownloadedAttachment(
+    val uri: Uri,
+    val fileName: String,
+    val mimeType: String
+)
 
 interface StudentRepository {
     suspend fun getSchools(): Result<List<SchoolInfo>>
@@ -88,6 +96,14 @@ interface StudentRepository {
         recipientType: String,
         recipients: List<String>
     ): Result<Unit>
+    suspend fun downloadKomensAttachment(
+        context: Context,
+        token: String,
+        accountId: String,
+        attachmentId: String,
+        suggestedName: String,
+        suggestedMime: String = ""
+    ): Result<DownloadedAttachment>
     suspend fun fetchAbsenceDetails(token: String, accountId: String): Result<AbsenceDetailsResponse>
     suspend fun searchTransitStops(token: String?, query: String): Result<List<TransitStop>>
     suspend fun fetchTransitConnections(

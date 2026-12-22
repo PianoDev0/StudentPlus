@@ -1,6 +1,11 @@
 package cz.jonas.bakaplus.data.repository
 
+import android.content.ContentValues
 import android.content.Context
+import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
+import android.webkit.MimeTypeMap
 import cz.jonas.bakaplus.data.cache.FileRegistryCache
 import cz.jonas.bakaplus.data.model.AbsenceDetailsResponse
 import cz.jonas.bakaplus.data.model.CentralProfileResponse
@@ -33,6 +38,7 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLDecoder
 import java.net.URLEncoder
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -381,6 +387,88 @@ class StudentRepositoryImpl(
             .toString()
         api.postJson("/api/komens/send", body, kotlinx.serialization.json.JsonObject.serializer(), token = token, accountId = accountId)
         Unit
+    }
+
+    override suspend fun downloadKomensAttachment(
+        context: Context,
+        token: String,
+        accountId: String,
+        attachmentId: String,
+        suggestedName: String,
+        suggestedMime: String
+    ): Result<DownloadedAttachment> = runCatching {
+        val encoded = Uri.encode(attachmentId)
+        api.downloadStream(
+            path = "/api/komens/attachment/$encoded",
+            token = token,
+            accountId = accountId
+        ) { contentType, contentDisposition, stream ->
+            val rawName = suggestedName.trim().ifBlank {
+                parseContentDispositionFilename(contentDisposition) ?: "priloha"
+            }
+            val safeBaseName = rawName.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifBlank { "priloha" }
+
+            val serverMime = contentType
+                ?.substringBefore(';')
+                ?.trim()
+                ?.lowercase()
+                ?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+            val hintMime = suggestedMime
+                .substringBefore(';')
+                .trim()
+                .lowercase()
+                .takeIf { it.isNotBlank() && it != "application/octet-stream" }
+            val extFromName = safeBaseName.substringAfterLast('.', "").lowercase()
+                .takeIf { safeBaseName.contains('.') && it.length in 1..10 }
+            val extMime = extFromName?.let { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
+            val resolvedMime = serverMime ?: hintMime ?: extMime ?: "application/octet-stream"
+
+            val finalFileName = if (extFromName == null) {
+                val guessedExt = MimeTypeMap.getSingleton().getExtensionFromMimeType(resolvedMime)
+                if (!guessedExt.isNullOrBlank()) "$safeBaseName.$guessedExt" else safeBaseName
+            } else {
+                safeBaseName
+            }
+
+            val resolver = context.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, finalFileName)
+                put(MediaStore.Downloads.MIME_TYPE, resolvedMime)
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/StudentPlus")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("Nepodařilo se vytvořit soubor v úložišti")
+            try {
+                val out = resolver.openOutputStream(uri)
+                    ?: throw IllegalStateException("Nepodařilo se otevřít soubor pro zápis")
+                out.use { output ->
+                    stream.copyTo(output, bufferSize = 16 * 1024)
+                }
+                val finishValues = ContentValues().apply {
+                    put(MediaStore.Downloads.IS_PENDING, 0)
+                }
+                resolver.update(uri, finishValues, null, null)
+                DownloadedAttachment(uri = uri, fileName = finalFileName, mimeType = resolvedMime)
+            } catch (e: Throwable) {
+                runCatching { resolver.delete(uri, null, null) }
+                throw e
+            }
+        }
+    }
+
+    private fun parseContentDispositionFilename(header: String?): String? {
+        if (header.isNullOrBlank()) return null
+        val utf8Match = Regex("filename\\*\\s*=\\s*(?:UTF-8''|utf-8'')([^;]+)").find(header)
+        if (utf8Match != null) {
+            val raw = utf8Match.groupValues[1].trim().trim('"')
+            return runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw).takeIf { it.isNotBlank() }
+        }
+        val plainMatch = Regex("filename\\s*=\\s*\"([^\"]+)\"|filename\\s*=\\s*([^;]+)", RegexOption.IGNORE_CASE).find(header)
+        if (plainMatch != null) {
+            return (plainMatch.groupValues[1].ifBlank { plainMatch.groupValues[2] }).trim().trim('"').takeIf { it.isNotBlank() }
+        }
+        return null
     }
 
     override suspend fun fetchAbsenceDetails(token: String, accountId: String): Result<AbsenceDetailsResponse> = runCatching {

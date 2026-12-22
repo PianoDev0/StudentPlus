@@ -23,6 +23,7 @@ import cz.jonas.bakaplus.data.model.LinkChoice
 import cz.jonas.bakaplus.data.model.LinkedSchoolAccount
 import cz.jonas.bakaplus.data.model.MarkItem
 import cz.jonas.bakaplus.data.model.MarkSubject
+import cz.jonas.bakaplus.data.model.MessageAttachment
 import cz.jonas.bakaplus.data.model.PedagogicalMeasure
 import cz.jonas.bakaplus.data.model.SavedCentralAccount
 import cz.jonas.bakaplus.data.model.SchoolInfo
@@ -255,6 +256,7 @@ data class AppUiState(
     val noticeboardError: String? = null,
     val komensMessageTypes: List<KomensMessageTypeRaw> = emptyList(),
     val komensSending: Boolean = false,
+    val downloadingAttachmentId: String? = null,
     val canExcuse: Boolean = false,
 
     val certificates: List<CertificateTerm> = emptyList(),
@@ -536,6 +538,7 @@ class AppViewModel(
                 isNoticeboardLoading = false,
                 noticeboardError = null,
                 komensMessageTypes = emptyList(),
+                downloadingAttachmentId = null,
                 canExcuse = false,
                 certificates = emptyList(),
                 absence = null,
@@ -1623,6 +1626,54 @@ class AppViewModel(
                     )
                 }
                 if (updated != null) publishComputedData(updated, _uiState.value.timetableDays)
+            }
+        }
+    }
+
+    fun downloadKomensAttachment(
+        attachment: MessageAttachment,
+        onOpened: (android.net.Uri, String) -> Unit
+    ) {
+        val attId = attachment.id.trim()
+        if (attId.isBlank()) {
+            notifyToast("Neplatná příloha", true)
+            return
+        }
+        val token = settings.sessionToken
+        val accountId = _uiState.value.activeAccountId
+        if (token.isBlank() || accountId.isBlank()) {
+            notifyToast("Nejste přihlášeni ke školnímu účtu", true)
+            return
+        }
+        if (!studentApp.networkMonitor.checkOnlineNow()) {
+            notifyToast("Jsi offline — přílohu nelze stáhnout", true)
+            return
+        }
+        if (_uiState.value.downloadingAttachmentId != null) return
+
+        val label = attachment.name.ifBlank { "přílohu" }
+        _uiState.update { it.copy(downloadingAttachmentId = attId) }
+        notifyToast("Stahuji $label…")
+
+        viewModelScope.launch {
+            repo.downloadKomensAttachment(
+                context = studentApp,
+                token = token,
+                accountId = accountId,
+                attachmentId = attId,
+                suggestedName = attachment.name,
+                suggestedMime = attachment.type
+            ).onSuccess { res ->
+                _uiState.update { it.copy(downloadingAttachmentId = null) }
+                notifyToast("Uloženo do Stažené/StudentPlus: ${res.fileName}")
+                onOpened(res.uri, res.mimeType)
+            }.onFailure { err ->
+                _uiState.update { it.copy(downloadingAttachmentId = null) }
+                if (err is ApiException && (err.isSessionExpired || err.isProviderAuthExpired)) {
+                    notifyToast(err.message, true)
+                } else {
+                    notifyToast(err.message ?: "Přílohu se nepodařilo stáhnout", true)
+                }
             }
         }
     }

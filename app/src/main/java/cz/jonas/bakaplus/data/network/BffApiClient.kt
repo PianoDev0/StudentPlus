@@ -169,6 +169,59 @@ class BffApiClient(
         }
     }
 
+    suspend fun <T> downloadStream(
+        path: String,
+        token: String? = null,
+        accountId: String? = null,
+        callTimeoutSeconds: Long = 90L,
+        consumer: (contentType: String?, contentDisposition: String?, stream: java.io.InputStream) -> T
+    ): T = withContext(Dispatchers.IO) {
+        if (networkMonitor != null && !networkMonitor.checkOnlineNow()) {
+            throw NetworkException(
+                isTimeout = false,
+                isOffline = true,
+                message = "Jsi offline — zkontroluj připojení k internetu."
+            )
+        }
+        val builder = Request.Builder()
+            .url(buildUrl(path))
+            .get()
+            .header("Accept", "*/*")
+        if (!token.isNullOrBlank()) {
+            builder.header("Authorization", "Bearer $token")
+            builder.header("x-session-token", token)
+        }
+        if (!accountId.isNullOrBlank()) {
+            builder.header("x-account-id", accountId)
+        }
+        val client = httpClient.newBuilder()
+            .connectTimeout(minOf(10L, callTimeoutSeconds), TimeUnit.SECONDS)
+            .readTimeout(callTimeoutSeconds, TimeUnit.SECONDS)
+            .writeTimeout(callTimeoutSeconds, TimeUnit.SECONDS)
+            .callTimeout(callTimeoutSeconds, TimeUnit.SECONDS)
+            .build()
+        try {
+            client.newCall(builder.build()).execute().use { response ->
+                if (!response.isSuccessful) {
+                    val rawBody = runCatching { response.body.string() }.getOrDefault("")
+                    val parsed = runCatching { JSONObject(rawBody) }.getOrNull()
+                    val errCode = parsed?.optString("code")?.takeIf { it.isNotBlank() }
+                    val errMsg = parsed?.optString("error")?.takeIf { it.isNotBlank() }
+                        ?: parsed?.optString("message")?.takeIf { it.isNotBlank() }
+                        ?: "Chyba serveru (${response.code})"
+                    throw ApiException(response.code, errCode, errMsg)
+                }
+                val contentType = response.header("Content-Type")
+                val contentDisposition = response.header("Content-Disposition")
+                consumer(contentType, contentDisposition, response.body.byteStream())
+            }
+        } catch (e: ApiException) {
+            throw e
+        } catch (e: IOException) {
+            throw NetworkMonitor.mapNetworkException(e, networkMonitor?.checkOnlineNow() ?: true)
+        }
+    }
+
     private suspend fun requestWithBody(
         method: String,
         path: String,
