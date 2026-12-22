@@ -253,6 +253,10 @@ data class AppUiState(
     val transitConnections: List<TransitConnection> = emptyList(),
     val transitIdosUrl: String = "",
     val transitLoading: Boolean = false,
+    val transitLoadingEarlier: Boolean = false,
+    val transitLoadingLater: Boolean = false,
+    val transitCanLoadEarlier: Boolean = true,
+    val transitCanLoadLater: Boolean = true,
     val transitError: String? = null,
     val transitHasManualAnchor: Boolean = false,
     val transitPrevCursor: String = "",
@@ -495,6 +499,10 @@ class AppViewModel(
                 historyLoading = false,
                 transitConnections = emptyList(),
                 transitError = null,
+                transitLoadingEarlier = false,
+                transitLoadingLater = false,
+                transitCanLoadEarlier = true,
+                transitCanLoadLater = true,
                 transitContextLabel = "",
                 transitModeManual = false,
                 transitPrevCursor = "",
@@ -1690,6 +1698,8 @@ class AppViewModel(
                 transitModeManual = false,
                 transitPrevCursor = if (stopsChanged) "" else it.transitPrevCursor,
                 transitNextCursor = if (stopsChanged) "" else it.transitNextCursor,
+                transitCanLoadEarlier = if (stopsChanged) true else it.transitCanLoadEarlier,
+                transitCanLoadLater = if (stopsChanged) true else it.transitCanLoadLater,
                 recommendedTransit = if (stopsChanged) null else it.recommendedTransit,
                 pinnedTransit = if (stopsChanged) null else it.pinnedTransit
             )
@@ -1713,7 +1723,11 @@ class AppViewModel(
                 transitModeManual = true,
                 transitConnections = emptyList(),
                 transitPrevCursor = "",
-                transitNextCursor = ""
+                transitNextCursor = "",
+                transitLoadingEarlier = false,
+                transitLoadingLater = false,
+                transitCanLoadEarlier = true,
+                transitCanLoadLater = true
             )
         }
         loadTransitConnections()
@@ -1912,7 +1926,7 @@ class AppViewModel(
 
     fun loadEarlierTransitConnections() {
         val state = _uiState.value
-        if (state.transitLoading || state.transitConnections.isEmpty()) return
+        if (state.transitLoading || state.transitLoadingEarlier || !state.transitCanLoadEarlier || state.transitConnections.isEmpty()) return
         val firstIso = state.transitConnections.first().let { it.firstBoardTime.ifBlank { it.startTime } }
         val firstTs = runCatching { Instant.parse(firstIso) }.getOrNull()
         val cursor = state.transitPrevCursor.ifBlank {
@@ -1930,7 +1944,7 @@ class AppViewModel(
 
     fun loadLaterTransitConnections() {
         val state = _uiState.value
-        if (state.transitLoading || state.transitConnections.isEmpty()) return
+        if (state.transitLoading || state.transitLoadingLater || !state.transitCanLoadLater || state.transitConnections.isEmpty()) return
         val lastIso = state.transitConnections.last().let { it.firstBoardTime.ifBlank { it.startTime } }
         val lastTs = runCatching { Instant.parse(lastIso) }.getOrNull()
         val cursor = state.transitNextCursor.ifBlank {
@@ -1992,12 +2006,20 @@ class AppViewModel(
         val limit = (numItineraries ?: cfg.maxResults).coerceIn(2, 12)
         viewModelScope.launch {
             _uiState.update {
-                it.copy(
-                    transitLoading = true,
-                    transitError = null,
-                    transitHasManualAnchor = false,
-                    transitContextLabel = if (timeIso == null) target.label else it.transitContextLabel
-                )
+                when {
+                    prepend -> it.copy(transitLoadingEarlier = true, transitError = null)
+                    append -> it.copy(transitLoadingLater = true, transitError = null)
+                    else -> it.copy(
+                        transitLoading = true,
+                        transitLoadingEarlier = false,
+                        transitLoadingLater = false,
+                        transitCanLoadEarlier = true,
+                        transitCanLoadLater = true,
+                        transitError = null,
+                        transitHasManualAnchor = false,
+                        transitContextLabel = if (timeIso == null) target.label else it.transitContextLabel
+                    )
+                }
             }
             repo.fetchTransitConnections(
                 token = settings.sessionToken.takeIf { it.isNotBlank() },
@@ -2069,10 +2091,17 @@ class AppViewModel(
                             } else curPinned
                         }
                     }
+                    val addedCount = merged.size - state.transitConnections.size
+                    val nextCanEarlier = if (prepend && addedCount == 0) false else if (!prepend && !append) true else state.transitCanLoadEarlier
+                    val nextCanLater = if (append && addedCount == 0) false else if (!prepend && !append) true else state.transitCanLoadLater
                     state.copy(
                         transitConnections = merged,
                         transitIdosUrl = res.idosUrl,
-                        transitLoading = false,
+                        transitLoading = if (!prepend && !append) false else state.transitLoading,
+                        transitLoadingEarlier = if (prepend) false else state.transitLoadingEarlier,
+                        transitLoadingLater = if (append) false else state.transitLoadingLater,
+                        transitCanLoadEarlier = nextCanEarlier,
+                        transitCanLoadLater = nextCanLater,
                         transitError = null,
                         transitHasManualAnchor = false,
                         transitPrevCursor = nextPrevCursor,
@@ -2085,7 +2114,9 @@ class AppViewModel(
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
-                        transitLoading = false,
+                        transitLoading = if (!prepend && !append) false else it.transitLoading,
+                        transitLoadingEarlier = if (prepend) false else it.transitLoadingEarlier,
+                        transitLoadingLater = if (append) false else it.transitLoadingLater,
                         transitError = err.message ?: "Nepodařilo se načíst spoje."
                     )
                 }

@@ -24,11 +24,15 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -56,10 +60,13 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -1831,65 +1838,116 @@ private fun TransitBottomSheet(
                 )
             }
 
-            // Scrollable connections list with elastic pull-down (earlier) & pull-up (later) gestures
-            val sheetScrollState = rememberScrollState()
+            // IDOS-style bidirectional infinite scroll LazyColumn
+            val listState = rememberLazyListState()
             val density = androidx.compose.ui.platform.LocalDensity.current
-            val pullTriggerPx = remember(density) { with(density) { 54.dp.toPx() } }
-            val maxPullPx = remember(density) { with(density) { 82.dp.toPx() } }
-            var pullOffsetPx by remember { mutableFloatStateOf(0f) }
+            val topTriggerPx = remember(density) { with(density) { 24.dp.toPx() } }
+            var topPullAccumPx by remember { mutableFloatStateOf(0f) }
+            var hasScrolledEarlier by remember(uiState.transitMode) { mutableStateOf(false) }
 
-            val triggerLoadEarlier: () -> Unit = {
-                if (!uiState.transitLoading && uiState.transitConnections.isNotEmpty()) {
-                    haptic("tick")
-                    viewModel.loadEarlierTransitConnections()
+            val firstConnKey = uiState.transitConnections.firstOrNull()?.connectionKey()
+            var prevFirstConnKey by remember(uiState.transitMode) { mutableStateOf(firstConnKey) }
+            var prevConnCount by remember(uiState.transitMode) { mutableIntStateOf(uiState.transitConnections.size) }
+
+            // Anchor scroll position when earlier connections are prepended so viewport doesn't jump
+            LaunchedEffect(uiState.transitConnections.size, firstConnKey) {
+                val curSize = uiState.transitConnections.size
+                if (curSize > prevConnCount && prevConnCount > 0 && firstConnKey != prevFirstConnKey) {
+                    val added = curSize - prevConnCount
+                    val curIdx = listState.firstVisibleItemIndex
+                    val curOff = listState.firstVisibleItemScrollOffset
+                    listState.scrollToItem((curIdx + added).coerceAtLeast(0), curOff)
                 }
-            }
-            val triggerLoadLater: () -> Unit = {
-                if (!uiState.transitLoading && uiState.transitConnections.isNotEmpty()) {
-                    haptic("tick")
-                    viewModel.loadLaterTransitConnections()
-                }
+                prevConnCount = curSize
+                prevFirstConnKey = firstConnKey
             }
 
-            val pullConnection = remember(pullTriggerPx, maxPullPx, uiState.transitLoading, uiState.transitConnections) {
-                object : NestedScrollConnection {
-                    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                        if (source == NestedScrollSource.UserInput && pullOffsetPx != 0f) {
-                            val next = if (pullOffsetPx > 0f && available.y < 0f) {
-                                (pullOffsetPx + available.y * 0.45f).coerceAtLeast(0f)
-                            } else if (pullOffsetPx < 0f && available.y > 0f) {
-                                (pullOffsetPx + available.y * 0.45f).coerceAtMost(0f)
-                            } else return Offset.Zero
-                            pullOffsetPx = next
-                            return Offset(0f, available.y)
+            // Automatic infinite scroll DOWN (later connections)
+            LaunchedEffect(
+                listState,
+                uiState.transitConnections.size,
+                uiState.transitLoading,
+                uiState.transitLoadingLater,
+                uiState.transitCanLoadLater
+            ) {
+                snapshotFlow {
+                    val info = listState.layoutInfo
+                    val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+                    last to info.totalItemsCount
+                }
+                    .distinctUntilChanged()
+                    .collect { (last, total) ->
+                        if (total > 0 &&
+                            last >= total - 2 &&
+                            uiState.transitConnections.isNotEmpty() &&
+                            !uiState.transitLoading &&
+                            !uiState.transitLoadingLater &&
+                            uiState.transitCanLoadLater
+                        ) {
+                            viewModel.loadLaterTransitConnections()
                         }
-                        return Offset.Zero
                     }
+            }
 
+            // Automatic continuous prefetch UP once user starts browsing earlier connections
+            LaunchedEffect(
+                listState,
+                hasScrolledEarlier,
+                uiState.transitConnections.size,
+                uiState.transitLoading,
+                uiState.transitLoadingEarlier,
+                uiState.transitCanLoadEarlier
+            ) {
+                if (!hasScrolledEarlier) return@LaunchedEffect
+                snapshotFlow { listState.firstVisibleItemIndex }
+                    .distinctUntilChanged()
+                    .collect { firstIdx ->
+                        if (firstIdx <= 1 &&
+                            uiState.transitConnections.isNotEmpty() &&
+                            !uiState.transitLoading &&
+                            !uiState.transitLoadingEarlier &&
+                            uiState.transitCanLoadEarlier
+                        ) {
+                            viewModel.loadEarlierTransitConnections()
+                        }
+                    }
+            }
+
+            // Consume downward drag at the top edge so bottom sheet doesn't dismiss, and trigger earlier load smoothly
+            val topInfiniteScrollConnection = remember(
+                topTriggerPx,
+                uiState.transitLoading,
+                uiState.transitLoadingEarlier,
+                uiState.transitCanLoadEarlier,
+                uiState.transitConnections.isNotEmpty()
+            ) {
+                object : NestedScrollConnection {
                     override fun onPostScroll(
                         consumed: Offset,
                         available: Offset,
                         source: NestedScrollSource
                     ): Offset {
-                        if (source == NestedScrollSource.UserInput && available.y != 0f) {
-                            val next = (pullOffsetPx + available.y * 0.45f).coerceIn(-maxPullPx, maxPullPx)
-                            pullOffsetPx = next
-                            // Consume vertical overscroll so parent bottom sheet never dismisses while pulling earlier/later
+                        if (source == NestedScrollSource.UserInput && available.y > 0f && uiState.transitConnections.isNotEmpty()) {
+                            topPullAccumPx += available.y
+                            if (topPullAccumPx >= topTriggerPx &&
+                                !uiState.transitLoading &&
+                                !uiState.transitLoadingEarlier &&
+                                uiState.transitCanLoadEarlier
+                            ) {
+                                topPullAccumPx = 0f
+                                hasScrolledEarlier = true
+                                viewModel.loadEarlierTransitConnections()
+                            }
                             return Offset(0f, available.y)
+                        }
+                        if (available.y < 0f) {
+                            topPullAccumPx = 0f
                         }
                         return Offset.Zero
                     }
 
                     override suspend fun onPreFling(available: Velocity): Velocity {
-                        val currentPull = pullOffsetPx
-                        pullOffsetPx = 0f
-                        if (currentPull >= pullTriggerPx) {
-                            triggerLoadEarlier()
-                            return available
-                        } else if (currentPull <= -pullTriggerPx) {
-                            triggerLoadLater()
-                            return available
-                        }
+                        topPullAccumPx = 0f
                         return Velocity.Zero
                     }
                 }
@@ -1899,46 +1957,68 @@ private fun TransitBottomSheet(
                 modifier = Modifier
                     .weight(1f, fill = false)
                     .fillMaxWidth()
-                    .nestedScroll(pullConnection)
+                    .nestedScroll(topInfiniteScrollConnection)
             ) {
-                Column(
+                LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .graphicsLayer { translationY = pullOffsetPx }
-                        .verticalScroll(sheetScrollState, overscrollEffect = null),
+                        .heightIn(max = 390.dp),
+                    overscrollEffect = null,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (uiState.transitLoading && uiState.transitConnections.isEmpty()) {
-                        TransitSkeleton(count = 3)
+                        item(key = "sheet_skel") { TransitSkeleton(count = 3) }
                     } else if (!uiState.transitError.isNullOrBlank() && uiState.transitConnections.isEmpty()) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            color = MiuixTheme.colorScheme.surfaceContainer
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(18.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                        item(key = "sheet_err") {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                                color = MiuixTheme.colorScheme.surfaceContainer
                             ) {
-                                Text(uiState.transitError, fontSize = 12.5.sp, color = sem.danger)
-                                Button(onClick = { viewModel.loadTransitConnections() }, colors = ButtonDefaults.buttonColorsPrimary()) {
-                                    Text("Zkusit znovu", color = Color.White, fontWeight = FontWeight.Bold)
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(18.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(uiState.transitError, fontSize = 12.5.sp, color = sem.danger)
+                                    Button(onClick = { viewModel.loadTransitConnections() }, colors = ButtonDefaults.buttonColorsPrimary()) {
+                                        Text("Zkusit znovu", color = Color.White, fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
                         }
                     } else if (uiState.transitConnections.isEmpty()) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            color = MiuixTheme.colorScheme.surfaceContainer
-                        ) {
-                            Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
-                                Text("V zvoleném čase nebyly nalezeny žádné spoje.", fontSize = 12.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        item(key = "sheet_empty") {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                                color = MiuixTheme.colorScheme.surfaceContainer
+                            ) {
+                                Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
+                                    Text("V zvoleném čase nebyly nalezeny žádné spoje.", fontSize = 12.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                }
                             }
                         }
                     } else {
-                        uiState.transitConnections.forEach { conn ->
+                        if (uiState.transitLoadingEarlier) {
+                            item(key = "earlier_loader") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = sem.accentBlue)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Načítám dřívější spoje…", fontSize = 11.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                }
+                            }
+                        }
+
+                        items(
+                            items = uiState.transitConnections,
+                            key = { it.connectionKey() }
+                        ) { conn ->
                             val key = conn.connectionKey()
                             val expanded = expandedKey == key
                             val isPinned = activePinned?.key == key
@@ -1954,47 +2034,19 @@ private fun TransitBottomSheet(
                             )
                         }
 
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable(enabled = !uiState.transitLoading) { triggerLoadLater() },
-                            shape = RoundedCornerShape(10.dp),
-                            color = MiuixTheme.colorScheme.surfaceContainer
-                        ) {
-                            Box(Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = if (uiState.transitLoading) "Načítám…" else "↓ Další spoje",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                )
+                        if (uiState.transitLoadingLater) {
+                            item(key = "later_loader") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = sem.accentBlue)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Načítám další spoje…", fontSize = 11.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                }
                             }
                         }
-                    }
-                }
-
-                if (kotlin.math.abs(pullOffsetPx) > 12f) {
-                    val isTop = pullOffsetPx > 0f
-                    val ready = kotlin.math.abs(pullOffsetPx) >= pullTriggerPx
-                    Box(
-                        modifier = Modifier
-                            .align(if (isTop) Alignment.TopCenter else Alignment.BottomCenter)
-                            .padding(vertical = 6.dp)
-                            .background(sem.accentBlue, RoundedCornerShape(999.dp))
-                            .padding(horizontal = 12.dp, vertical = 5.dp)
-                    ) {
-                        Text(
-                            text = when {
-                                isTop && ready -> "↑ Uvolni pro dřívější"
-                                isTop -> "↓ Táhni pro dřívější"
-                                ready -> "↓ Uvolni pro další spoje"
-                                else -> "↑ Táhni pro další spoje"
-                            },
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
                     }
                 }
             }
@@ -2011,6 +2063,7 @@ private fun TransitBottomSheet(
                         .clickable(enabled = !uiState.transitLoading) {
                             haptic("tick")
                             expandedKey = null
+                            hasScrolledEarlier = false
                             viewModel.clearTransitManualAnchor()
                             viewModel.loadTransitConnections(showFeedback = true)
                         },
