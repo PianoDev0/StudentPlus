@@ -1,9 +1,7 @@
 package cz.jonas.bakaplus.ui.screens.menu
 
 import android.content.Intent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,6 +34,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AttachFile
@@ -926,60 +926,57 @@ private fun KomensComposeSheet(
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                 )
 
-                // Dropdown trigger
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(cardBg)
-                        .border(
-                            width = 1.dp,
-                            color = if (recipientsDropdownOpen) sem.accentBlue.copy(alpha = 0.65f) else borderCol,
-                            shape = RoundedCornerShape(10.dp)
-                        )
-                        .clickable { recipientsDropdownOpen = !recipientsDropdownOpen }
-                        .padding(horizontal = 12.dp, vertical = 11.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = triggerLabel,
-                        fontSize = 13.sp,
-                        fontWeight = if (selectedNames.isEmpty()) FontWeight.Normal else FontWeight.SemiBold,
-                        color = if (selectedNames.isEmpty()) MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.7f) else MiuixTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f).padding(end = 8.dp)
-                    )
-                    Icon(
-                        imageVector = if (recipientsDropdownOpen) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = if (recipientsDropdownOpen) "Zavřít seznam příjemců" else "Vybrat příjemce",
-                        tint = if (recipientsDropdownOpen) sem.accentBlue else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-
-                // Expandable dropdown panel
-                AnimatedVisibility(
-                    visible = recipientsDropdownOpen,
-                    enter = expandVertically(),
-                    exit = shrinkVertically()
-                ) {
-                    Column(
+                // Native Android DropdownMenu anchored to trigger
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .background(cardBg)
-                            .border(1.dp, borderCol, RoundedCornerShape(12.dp))
-                            .padding(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .border(
+                                width = 1.dp,
+                                color = if (recipientsDropdownOpen) sem.accentBlue.copy(alpha = 0.65f) else borderCol,
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .clickable { recipientsDropdownOpen = true }
+                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = triggerLabel,
+                            fontSize = 13.sp,
+                            fontWeight = if (selectedNames.isEmpty()) FontWeight.Normal else FontWeight.SemiBold,
+                            color = if (selectedNames.isEmpty()) MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.7f) else MiuixTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        )
+                        Icon(
+                            imageVector = if (recipientsDropdownOpen) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Vybrat příjemce",
+                            tint = if (recipientsDropdownOpen) sem.accentBlue else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = recipientsDropdownOpen,
+                        onDismissRequest = { recipientsDropdownOpen = false },
+                        shape = RoundedCornerShape(16.dp),
+                        containerColor = if (sem.isDark) Color(0xFF1C1C22) else Color.White,
+                        border = BorderStroke(1.dp, borderCol),
+                        modifier = Modifier
+                            .widthIn(min = 240.dp, max = 340.dp)
+                            .heightIn(max = 320.dp)
                     ) {
                         if (allRecipientPairs.size > 5) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
                                     .background(
-                                        if (sem.isDark) Color.White.copy(alpha = 0.05f) else Color.White,
+                                        if (sem.isDark) Color.White.copy(alpha = 0.06f) else Color(0xFFF1F5F9),
                                         RoundedCornerShape(9.dp)
                                     )
                                     .border(1.dp, borderCol, RoundedCornerShape(9.dp))
@@ -1003,49 +1000,36 @@ private fun KomensComposeSheet(
                             }
                         }
 
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 220.dp)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            if (filteredRecipientPairs.isEmpty()) {
-                                Text(
-                                    text = "Žádný příjemce neodpovídá hledání",
-                                    fontSize = 12.sp,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
-                                )
-                            } else {
-                                filteredRecipientPairs.forEach { (_, rec) ->
-                                    val rid = rec.code.ifBlank { rec.id }
-                                    val sel = rid in selectedRecipientIds
-                                    val displayName = rec.displayName.ifBlank { rec.name.ifBlank { rec.abbrev } }
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(9.dp))
-                                            .background(
-                                                if (sel) sem.accentBlue.copy(alpha = 0.16f) else Color.Transparent
-                                            )
-                                            .clickable {
-                                                selectedRecipientIds = if (sel) selectedRecipientIds - rid else selectedRecipientIds + rid
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 9.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
+                        if (filteredRecipientPairs.isEmpty()) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Žádný příjemce neodpovídá hledání",
+                                        fontSize = 12.sp,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
+                                },
+                                onClick = {},
+                                enabled = false
+                            )
+                        } else {
+                            filteredRecipientPairs.forEach { (_, rec) ->
+                                val rid = rec.code.ifBlank { rec.id }
+                                val sel = rid in selectedRecipientIds
+                                val displayName = rec.displayName.ifBlank { rec.name.ifBlank { rec.abbrev } }
+                                DropdownMenuItem(
+                                    text = {
                                         Text(
                                             text = displayName,
                                             fontSize = 13.sp,
                                             fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
                                             color = if (sel) sem.accentBlue else MiuixTheme.colorScheme.onSurface,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                            overflow = TextOverflow.Ellipsis
                                         )
-                                        if (sel) {
+                                    },
+                                    trailingIcon = if (sel) {
+                                        {
                                             Icon(
                                                 imageVector = Icons.Rounded.Check,
                                                 contentDescription = null,
@@ -1053,23 +1037,11 @@ private fun KomensComposeSheet(
                                                 modifier = Modifier.size(16.dp)
                                             )
                                         }
+                                    } else null,
+                                    onClick = {
+                                        selectedRecipientIds = if (sel) selectedRecipientIds - rid else selectedRecipientIds + rid
                                     }
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(sem.accentBlue.copy(alpha = 0.16f))
-                                    .clickable { recipientsDropdownOpen = false }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                            ) {
-                                Text("Hotovo", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = sem.accentBlue)
+                                )
                             }
                         }
                     }

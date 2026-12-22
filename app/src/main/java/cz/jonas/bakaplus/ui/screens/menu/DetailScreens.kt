@@ -155,11 +155,15 @@ import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
+import top.yukonga.miuix.kmp.basic.DropdownImpl
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.ListPopupColumn
+import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.window.WindowListPopup
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.snapshotFlow
@@ -1673,14 +1677,6 @@ private fun settingRowShape(pos: SettingCardPos): RoundedCornerShape = when (pos
     SettingCardPos.BOTTOM -> settingShapeBottom
 }
 
-@Immutable
-private data class SettingsDropdownState(
-    val title: String,
-    val options: List<String>,
-    val selectedIndex: Int,
-    val onSelect: (Int) -> Unit
-)
-
 @Composable
 private fun FastSettingContainer(
     pos: SettingCardPos,
@@ -1781,56 +1777,84 @@ private fun FastDropdownRow(
     icon: ImageVector,
     title: String,
     summary: String? = null,
-    valueLabel: String,
+    options: List<String>,
+    selectedIndex: Int,
     iconTint: Color? = null,
-    onClick: () -> Unit
+    onSelect: (Int) -> Unit
 ) {
     val haptic = LocalHaptic.current
-    FastSettingContainer(
-        pos = pos,
-        onClick = {
-            haptic("tick")
-            onClick()
-        }
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
+    var expanded by remember { mutableStateOf(false) }
+    val valueLabel = options.getOrElse(selectedIndex) { "" }
+
+    Box {
+        FastSettingContainer(
+            pos = pos,
+            onClick = {
+                haptic("tick")
+                expanded = true
+            }
         ) {
-            SettingSquircleIcon(icon = icon, tint = iconTint)
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (!summary.isNullOrBlank()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SettingSquircleIcon(icon = icon, tint = iconTint)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!summary.isNullOrBlank()) {
+                        Text(
+                            text = summary,
+                            fontSize = 12.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     Text(
-                        text = summary,
-                        fontSize = 12.sp,
+                        text = valueLabel,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    Icon(
+                        imageVector = Icons.Rounded.UnfoldMore,
+                        contentDescription = null,
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.size(16.dp)
+                    )
                 }
             }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = valueLabel,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Icon(
-                    imageVector = Icons.Rounded.UnfoldMore,
-                    contentDescription = null,
-                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.size(16.dp)
-                )
+        }
+
+        WindowListPopup(
+            show = expanded,
+            alignment = PopupPositionProvider.Align.End,
+            onDismissRequest = { expanded = false }
+        ) {
+            ListPopupColumn {
+                options.forEachIndexed { idx, label ->
+                    DropdownImpl(
+                        text = label,
+                        optionSize = options.size,
+                        isSelected = idx == selectedIndex,
+                        index = idx,
+                        onSelectedIndexChange = { picked ->
+                            haptic("tick")
+                            expanded = false
+                            onSelect(picked)
+                        }
+                    )
+                }
             }
         }
     }
@@ -1984,7 +2008,6 @@ fun SettingsScreen(
     val chatLabels = remember { listOf("V dolní liště", "V menu", "Skrytý") }
     val chatKeys = remember { listOf("navbar", "menu", "hidden") }
     val marksViewLabels = remember { listOf("Předměty", "Nejnovější") }
-    var activeDropdown by remember { mutableStateOf<SettingsDropdownState?>(null) }
     val notif = uiState.notifConfig
     val biometricAvailable = remember { DeviceSupport.isBiometricAvailable(context) }
     val shaderSupported = remember { isRuntimeShaderSupported() }
@@ -2447,15 +2470,9 @@ fun SettingsScreen(
                     icon = Icons.Rounded.DarkMode,
                     title = "Motiv vzhledu",
                     summary = "Vzhled a barevný režim aplikace",
-                    valueLabel = themeLabels.getOrElse(selIdx) { "" },
-                    onClick = {
-                        activeDropdown = SettingsDropdownState(
-                            title = "Motiv vzhledu",
-                            options = themeLabels,
-                            selectedIndex = selIdx,
-                            onSelect = { idx -> viewModel.updateTheme(themeModes[idx]) }
-                        )
-                    }
+                    options = themeLabels,
+                    selectedIndex = selIdx,
+                    onSelect = { idx -> viewModel.updateTheme(themeModes[idx]) }
                 )
             }
             if (!uiState.isGuest) {
@@ -2467,15 +2484,9 @@ fun SettingsScreen(
                         iconTint = Color(0xFF8B5CF6),
                         title = "Qero Chat",
                         summary = "Kde zobrazit chat v aplikaci",
-                        valueLabel = chatLabels.getOrElse(selIdx) { "" },
-                        onClick = {
-                            activeDropdown = SettingsDropdownState(
-                                title = "Qero Chat",
-                                options = chatLabels,
-                                selectedIndex = selIdx,
-                                onSelect = { idx -> viewModel.setChatPlacement(chatKeys[idx]) }
-                            )
-                        }
+                        options = chatLabels,
+                        selectedIndex = selIdx,
+                        onSelect = { idx -> viewModel.setChatPlacement(chatKeys[idx]) }
                     )
                 }
             }
@@ -2486,15 +2497,9 @@ fun SettingsScreen(
                     icon = Icons.Rounded.Home,
                     title = "Výchozí obrazovka",
                     summary = "Co se otevře po spuštění",
-                    valueLabel = tabLabels.getOrElse(selIdx) { "" },
-                    onClick = {
-                        activeDropdown = SettingsDropdownState(
-                            title = "Výchozí obrazovka",
-                            options = tabLabels,
-                            selectedIndex = selIdx,
-                            onSelect = { idx -> viewModel.updateDefaultTab(tabs[idx]) }
-                        )
-                    }
+                    options = tabLabels,
+                    selectedIndex = selIdx,
+                    onSelect = { idx -> viewModel.updateDefaultTab(tabs[idx]) }
                 )
             }
             item(key = "row_default_marks", contentType = "dropdown") {
@@ -2504,15 +2509,9 @@ fun SettingsScreen(
                     icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
                     title = "Výchozí rozložení známek",
                     summary = "První zobrazení po otevření známek",
-                    valueLabel = marksViewLabels[selIdx],
-                    onClick = {
-                        activeDropdown = SettingsDropdownState(
-                            title = "Výchozí rozložení známek",
-                            options = marksViewLabels,
-                            selectedIndex = selIdx,
-                            onSelect = { idx -> viewModel.updateDefaultMarksView(if (idx == 1) "recent" else "subjects") }
-                        )
-                    }
+                    options = marksViewLabels,
+                    selectedIndex = selIdx,
+                    onSelect = { idx -> viewModel.updateDefaultMarksView(if (idx == 1) "recent" else "subjects") }
                 )
             }
             item(key = "row_blur", contentType = "switch") {
@@ -3232,69 +3231,7 @@ fun SettingsScreen(
         }
     }
 
-    // Sdílený spodní dropdown picker (0 eager overlayů během scrollu!)
     val sheetBg = if (sem.isDark) Color.Black else Color.White
-    OverlayBottomSheet(
-        show = activeDropdown != null,
-        title = activeDropdown?.title ?: "",
-        backgroundColor = sheetBg,
-        onDismissRequest = { activeDropdown = null }
-    ) {
-        val dd = activeDropdown
-        if (dd != null) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                dd.options.forEachIndexed { idx, label ->
-                    val selected = idx == dd.selectedIndex
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(
-                                if (selected) sem.accentBlue.copy(alpha = 0.16f)
-                                else if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer
-                                else Color(0xFFF8FAFC)
-                            )
-                            .border(
-                                width = 0.8.dp,
-                                color = if (selected) sem.accentBlue.copy(alpha = 0.45f)
-                                else if (sem.isDark) Color.White.copy(alpha = 0.08f)
-                                else Color.Black.copy(alpha = 0.06f),
-                                shape = RoundedCornerShape(14.dp)
-                            )
-                            .clickable {
-                                haptic("tick")
-                                activeDropdown = null
-                                dd.onSelect(idx)
-                            }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = label,
-                            fontSize = 14.5.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) sem.accentBlue else MiuixTheme.colorScheme.onSurface
-                        )
-                        if (selected) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                tint = sem.accentBlue,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
 
     OverlayBottomSheet(
         show = showCustomNameSheet,
