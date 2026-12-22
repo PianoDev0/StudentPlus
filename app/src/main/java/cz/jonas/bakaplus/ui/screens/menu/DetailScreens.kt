@@ -134,6 +134,7 @@ import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.SubjectIconBadge
 import cz.jonas.bakaplus.ui.components.matchesSearch
+import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.DirectionsBus
@@ -780,7 +781,7 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
                     ) {
                         LazyRow(
                             state = pickerState,
-                            modifier = Modifier.fillMaxWidth().overScrollHorizontal(),
+                            modifier = Modifier.fillMaxWidth().blockPagerHorizontalDrag().overScrollHorizontal(),
                             overscrollEffect = null,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -1466,7 +1467,7 @@ fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding:
                                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Text("Neomluvené dny (klepnutím vyber)", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                                         LazyRow(
-                                            modifier = Modifier.fillMaxWidth().overScrollHorizontal(),
+                                            modifier = Modifier.fillMaxWidth().blockPagerHorizontalDrag().overScrollHorizontal(),
                                             overscrollEffect = null,
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {

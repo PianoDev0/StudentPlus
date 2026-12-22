@@ -96,6 +96,7 @@ import cz.jonas.bakaplus.ui.components.MarksSubjectsSkeleton
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
+import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
 import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
 import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
 import cz.jonas.bakaplus.ui.navigation.rememberStagedBeyondPageCount
@@ -813,6 +814,7 @@ private fun SubjectMarksCard(
                                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                                 )
                                 LazyRow(
+                                    modifier = Modifier.fillMaxWidth().blockPagerHorizontalDrag(),
                                     overscrollEffect = null,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {

@@ -133,6 +133,7 @@ import cz.jonas.bakaplus.data.qero.QeroStatus
 import cz.jonas.bakaplus.data.qero.QeroUiState
 import cz.jonas.bakaplus.data.qero.QeroWsState
 import cz.jonas.bakaplus.system.LocalHaptic
+import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
 import cz.jonas.bakaplus.ui.components.ContextMenuAction
 import cz.jonas.bakaplus.ui.components.ContextMenuState
 import cz.jonas.bakaplus.ui.components.FastCard
@@ -1756,6 +1757,7 @@ private fun QeroHubView(
                 .padding(horizontal = 8.dp, vertical = 6.dp)
         ) {
             LazyRow(
+                modifier = Modifier.fillMaxWidth().blockPagerHorizontalDrag(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -2267,7 +2269,7 @@ private fun QeroThreadView(
                 // Rozbalovací lišta kanálů uvnitř konverzace (jako QeroChatThread.svelte)
                 if (showChannelBar && contactChats.isNotEmpty()) {
                     LazyRow(
-                        modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
+                        modifier = Modifier.fillMaxWidth().blockPagerHorizontalDrag().padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         items(contactChats, key = { it.id }) { ch ->

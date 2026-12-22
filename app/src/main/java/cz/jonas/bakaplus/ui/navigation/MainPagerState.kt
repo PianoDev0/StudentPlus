@@ -200,7 +200,7 @@ private val HorizontalPagerDragBlocker = object : NestedScrollConnection {
  * (at 1.0f touchSlop) always start scrolling first before the blocker consumes horizontal
  * drags at [slopMultiplier] (still well before an outer pager at 2.0f touchSlop).
  */
-fun Modifier.blockPagerHorizontalDrag(slopMultiplier: Float = 1.25f): Modifier = this
+fun Modifier.blockPagerHorizontalDrag(slopMultiplier: Float = 1.05f): Modifier = this
     .nestedScroll(HorizontalPagerDragBlocker)
     .pointerInput(slopMultiplier) {
         val threshold = viewConfiguration.touchSlop * slopMultiplier
