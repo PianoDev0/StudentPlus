@@ -126,10 +126,10 @@ jobs:
           echo "short_sha=${SHORT_SHA}" >> $GITHUB_OUTPUT
 
       - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: StudentPlus-Native-${{ steps.version.outputs.tag }}-${{ steps.rename_apk.outputs.short_sha }}
           path: ${{ steps.rename_apk.outputs.apk_path }}
+          archive: false
           if-no-files-found: error
 
       - name: Create Release
