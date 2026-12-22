@@ -70,6 +70,9 @@ interface SettingsRepository {
     fun getPinnedTransitJson(userId: String): String
     fun setPinnedTransitJson(userId: String, json: String)
 
+    fun getRecentTransitRoutesJson(userId: String): String
+    fun setRecentTransitRoutesJson(userId: String, json: String)
+
     fun getCustomWeightsJson(accountId: String): String
     fun setCustomWeightsJson(accountId: String, json: String)
 

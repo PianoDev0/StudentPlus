@@ -138,6 +138,16 @@ class SettingsRepositoryImpl(context: Context) : SettingsRepository {
         prefs.edit { putString(key, json) }
     }
 
+    override fun getRecentTransitRoutesJson(userId: String): String {
+        val key = "recentTransitRoutes_${userId.ifBlank { "default" }}"
+        return prefs.getString(key, "") ?: ""
+    }
+
+    override fun setRecentTransitRoutesJson(userId: String, json: String) {
+        val key = "recentTransitRoutes_${userId.ifBlank { "default" }}"
+        prefs.edit { putString(key, json) }
+    }
+
     override fun getCustomWeightsJson(accountId: String): String {
         val key = "customWeights_${accountId.ifBlank { "default" }}"
         return prefs.getString(key, "") ?: ""

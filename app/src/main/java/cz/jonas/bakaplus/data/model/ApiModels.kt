@@ -449,6 +449,13 @@ data class PinnedTransitConnection(
     val connection: TransitConnection = TransitConnection()
 )
 
+@Immutable
+@Serializable
+data class TransitRecentRoute(
+    val from: TransitStop,
+    val to: TransitStop
+)
+
 @Serializable
 data class TransitConnectionsResponse(
     val connections: List<TransitConnection> = emptyList(),

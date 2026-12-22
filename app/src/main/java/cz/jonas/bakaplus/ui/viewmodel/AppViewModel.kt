@@ -36,6 +36,7 @@ import cz.jonas.bakaplus.data.model.PinnedTransitConnection
 import cz.jonas.bakaplus.data.model.TimetableDay
 import cz.jonas.bakaplus.data.model.TransitConfig
 import cz.jonas.bakaplus.data.model.TransitConnection
+import cz.jonas.bakaplus.data.model.TransitRecentRoute
 import cz.jonas.bakaplus.data.model.TransitStop
 import cz.jonas.bakaplus.data.model.connectionKey
 import cz.jonas.bakaplus.data.migration.LegacyWebViewMigration
@@ -184,6 +185,31 @@ data class NotificationDeepLink(
 )
 
 @Immutable
+data class TransitSearchState(
+    val fromStop: TransitStop? = null,
+    val toStop: TransitStop? = null,
+    val dateIso: String = "",
+    val timeHm: String = "",
+    val useNow: Boolean = true,
+    val arriveBy: Boolean = false,
+    val transportModes: String = "all",
+    val maxTransfers: Int = -1,
+    val connections: List<TransitConnection> = emptyList(),
+    val idosUrl: String = "",
+    val loading: Boolean = false,
+    val loadingEarlier: Boolean = false,
+    val loadingLater: Boolean = false,
+    val canLoadEarlier: Boolean = true,
+    val canLoadLater: Boolean = true,
+    val prevCursor: String = "",
+    val nextCursor: String = "",
+    val error: String? = null,
+    val hasSearched: Boolean = false,
+    val queryNonce: Int = 0,
+    val recentRoutes: List<TransitRecentRoute> = emptyList()
+)
+
+@Immutable
 data class AppUiState(
     val isBootstrapped: Boolean = false,
     val isAuthenticated: Boolean = false,
@@ -263,6 +289,7 @@ data class AppUiState(
     val transitNextCursor: String = "",
     val recommendedTransit: TransitConnection? = null,
     val pinnedTransit: PinnedTransitConnection? = null,
+    val transitSearch: TransitSearchState = TransitSearchState(),
 
     val themeMode: AppThemeMode = AppThemeMode.DARK,
     val defaultTab: MainTab = MainTab.TIMETABLE,
@@ -380,6 +407,28 @@ class AppViewModel(
         if (raw.isBlank()) TransitConfig()
         else jsonCodec.decodeFromString(TransitConfig.serializer(), raw)
     }.getOrDefault(TransitConfig())
+
+    private fun loadRecentTransitRoutes(userId: String): List<TransitRecentRoute> = runCatching {
+        val raw = settings.getRecentTransitRoutesJson(userId)
+        if (raw.isBlank()) emptyList()
+        else jsonCodec.decodeFromString(ListSerializer(TransitRecentRoute.serializer()), raw)
+    }.getOrDefault(emptyList())
+
+    private fun saveRecentTransitRoute(from: TransitStop, to: TransitStop) {
+        if (from.id.isBlank() || to.id.isBlank()) return
+        val userId = _uiState.value.centralUser?.id ?: settings.activeUserId
+        val cur = _uiState.value.transitSearch.recentRoutes
+        val updated = (listOf(TransitRecentRoute(from = from, to = to)) + cur.filterNot {
+            it.from.id == from.id && it.to.id == to.id
+        }).take(5)
+        runCatching {
+            settings.setRecentTransitRoutesJson(
+                userId,
+                jsonCodec.encodeToString(ListSerializer(TransitRecentRoute.serializer()), updated)
+            )
+        }
+        _uiState.update { it.copy(transitSearch = it.transitSearch.copy(recentRoutes = updated)) }
+    }
 
     fun isPinnedTransitValid(pinned: PinnedTransitConnection?): Boolean {
         if (pinned == null || pinned.key.isBlank()) return false
@@ -508,7 +557,8 @@ class AppViewModel(
                 transitPrevCursor = "",
                 transitNextCursor = "",
                 recommendedTransit = null,
-                pinnedTransit = null
+                pinnedTransit = null,
+                transitSearch = TransitSearchState()
             )
         }
     }
@@ -534,6 +584,7 @@ class AppViewModel(
             transitConfig = initialTransitCfg,
             transitMode = resolveAutoTransitMode(initialTransitCfg, emptyList()),
             pinnedTransit = loadPinnedTransit(userId),
+            transitSearch = TransitSearchState(recentRoutes = loadRecentTransitRoutes(userId)),
             themeMode = settings.themeMode,
             defaultTab = settings.defaultTab,
             defaultMarksView = settings.defaultMarksView,
@@ -950,6 +1001,7 @@ class AppViewModel(
                 it.copy(
                     transitConfig = loadTransitConfig(target.userId),
                     pinnedTransit = loadPinnedTransit(target.userId),
+                    transitSearch = TransitSearchState(recentRoutes = loadRecentTransitRoutes(target.userId)),
                     activeAccountId = ""
                 )
             }
@@ -1049,7 +1101,8 @@ class AppViewModel(
                 showAccountSwitcher = false,
                 activeMenuSection = MenuSection.MAIN,
                 transitConfig = loadTransitConfig(res.user?.id.orEmpty()),
-                pinnedTransit = loadPinnedTransit(res.user?.id.orEmpty())
+                pinnedTransit = loadPinnedTransit(res.user?.id.orEmpty()),
+                transitSearch = TransitSearchState(recentRoutes = loadRecentTransitRoutes(res.user?.id.orEmpty()))
             )
         }
         if (accId.isNotBlank()) {
@@ -1130,7 +1183,8 @@ class AppViewModel(
                             isAddingAccount = false,
                             customWeights = customWeightsMap.toMap(),
                             transitConfig = loadTransitConfig(target.userId),
-                            pinnedTransit = loadPinnedTransit(target.userId)
+                            pinnedTransit = loadPinnedTransit(target.userId),
+                            transitSearch = TransitSearchState(recentRoutes = loadRecentTransitRoutes(target.userId))
                         )
                     }
                     if (accId.isNotBlank()) {
@@ -2118,6 +2172,312 @@ class AppViewModel(
                         transitLoadingEarlier = if (prepend) false else it.transitLoadingEarlier,
                         transitLoadingLater = if (append) false else it.transitLoadingLater,
                         transitError = err.message ?: "Nepodařilo se načíst spoje."
+                    )
+                }
+                if (showFeedback) notifyToast(err.message ?: "Nepodařilo se načíst spoje", true)
+            }
+        }
+    }
+
+    // ---- IDOS-style arbitrary connection planner (completely separate from dashboard widget) ----
+
+    fun initTransitPlannerIfNeeded() {
+        val state = _uiState.value
+        val s = state.transitSearch
+        if (s.fromStop != null || s.toStop != null || s.hasSearched) return
+        val cfg = state.transitConfig
+        if (cfg.fromStop == null || cfg.toStop == null) return
+        val autoMode = resolveAutoTransitMode(cfg)
+        val isMorning = autoMode == "morning"
+        val prefillFrom = if (isMorning) cfg.toStop else cfg.fromStop
+        val prefillTo = if (isMorning) cfg.fromStop else cfg.toStop
+        _uiState.update {
+            it.copy(
+                transitSearch = it.transitSearch.copy(
+                    fromStop = prefillFrom,
+                    toStop = prefillTo,
+                    transportModes = cfg.transportModes,
+                    maxTransfers = cfg.maxTransfers,
+                    useNow = true,
+                    arriveBy = false
+                )
+            )
+        }
+        searchCustomTransit(fromOverride = prefillFrom, toOverride = prefillTo, showFeedback = false)
+    }
+
+    fun updateTransitSearch(transform: (TransitSearchState) -> TransitSearchState) {
+        _uiState.update { it.copy(transitSearch = transform(it.transitSearch)) }
+    }
+
+    fun swapTransitSearchStops() {
+        _uiState.update {
+            val s = it.transitSearch
+            it.copy(transitSearch = s.copy(fromStop = s.toStop, toStop = s.fromStop))
+        }
+    }
+
+    fun applyTransitSearchPreset(mode: String) {
+        val cfg = _uiState.value.transitConfig
+        val isMorning = mode == "morning"
+        val from = if (isMorning) cfg.toStop else cfg.fromStop
+        val to = if (isMorning) cfg.fromStop else cfg.toStop
+        if (from == null || to == null) {
+            notifyToast("Nejdřív nastav zastávky v záložce Widget", true)
+            return
+        }
+        val target = computeTransitDepartureTarget(mode)
+        val zone = ZoneId.systemDefault()
+        val dt = runCatching { Instant.parse(target.iso).atZone(zone) }.getOrNull() ?: Instant.now().atZone(zone)
+        val dateIso = dt.toLocalDate().toString()
+        val timeHm = "${dt.hour.toString().padStart(2, '0')}:${dt.minute.toString().padStart(2, '0')}"
+        _uiState.update {
+            it.copy(
+                transitSearch = it.transitSearch.copy(
+                    fromStop = from,
+                    toStop = to,
+                    dateIso = dateIso,
+                    timeHm = timeHm,
+                    useNow = false,
+                    arriveBy = target.arriveBy
+                )
+            )
+        }
+        searchCustomTransit(fromOverride = from, toOverride = to, showFeedback = false)
+    }
+
+    fun applyRecentTransitRoute(route: TransitRecentRoute) {
+        _uiState.update {
+            it.copy(
+                transitSearch = it.transitSearch.copy(
+                    fromStop = route.from,
+                    toStop = route.to,
+                    useNow = true,
+                    arriveBy = false
+                )
+            )
+        }
+        searchCustomTransit(fromOverride = route.from, toOverride = route.to, showFeedback = false)
+    }
+
+    fun removeRecentTransitRoute(route: TransitRecentRoute) {
+        val userId = _uiState.value.centralUser?.id ?: settings.activeUserId
+        val updated = _uiState.value.transitSearch.recentRoutes.filterNot {
+            it.from.id == route.from.id && it.to.id == route.to.id
+        }
+        runCatching {
+            settings.setRecentTransitRoutesJson(
+                userId,
+                jsonCodec.encodeToString(ListSerializer(TransitRecentRoute.serializer()), updated)
+            )
+        }
+        _uiState.update { it.copy(transitSearch = it.transitSearch.copy(recentRoutes = updated)) }
+    }
+
+    private fun computeSearchEffectiveIso(s: TransitSearchState): String {
+        if (s.useNow) return Instant.now().toString()
+        val zone = ZoneId.systemDefault()
+        val date = s.dateIso.takeIf { it.isNotBlank() }?.let {
+            runCatching { LocalDate.parse(it) }.getOrNull()
+        } ?: LocalDate.now(zone)
+        val time = s.timeHm.takeIf { it.isNotBlank() }?.let {
+            parseHourClock(it)
+        } ?: LocalTime.now(zone)
+        return date.atTime(time).atZone(zone).toInstant().toString()
+    }
+
+    fun searchCustomTransit(
+        fromOverride: TransitStop? = null,
+        toOverride: TransitStop? = null,
+        showFeedback: Boolean = false
+    ) {
+        val s = _uiState.value.transitSearch
+        val from = fromOverride ?: s.fromStop
+        val to = toOverride ?: s.toStop
+        if (from == null || to == null || from.id.isBlank() || to.id.isBlank()) {
+            notifyToast("Vyber počáteční i cílovou zastávku", true)
+            return
+        }
+        if (fromOverride != null || toOverride != null) {
+            _uiState.update {
+                it.copy(transitSearch = it.transitSearch.copy(fromStop = from, toStop = to))
+            }
+        }
+        val effectiveIso = computeSearchEffectiveIso(_uiState.value.transitSearch)
+        val effectiveArriveBy = if (_uiState.value.transitSearch.useNow) false else _uiState.value.transitSearch.arriveBy
+        executeTransitSearchFetch(
+            from = from,
+            to = to,
+            timeIso = effectiveIso,
+            arriveBy = effectiveArriveBy,
+            pageCursor = "",
+            allowPast = !_uiState.value.transitSearch.useNow,
+            prepend = false,
+            append = false,
+            showFeedback = showFeedback
+        )
+    }
+
+    fun loadEarlierSearchTransit() {
+        val s = _uiState.value.transitSearch
+        val from = s.fromStop ?: return
+        val to = s.toStop ?: return
+        if (s.loading || s.loadingEarlier || !s.canLoadEarlier || s.connections.isEmpty()) return
+        val firstIso = s.connections.first().let { it.firstBoardTime.ifBlank { it.startTime } }
+        val firstTs = runCatching { Instant.parse(firstIso) }.getOrNull()
+        val cursor = s.prevCursor.ifBlank {
+            if (firstTs != null) "EARLIER|${firstTs.epochSecond - 60}" else ""
+        }
+        executeTransitSearchFetch(
+            from = from,
+            to = to,
+            timeIso = firstIso,
+            arriveBy = false,
+            pageCursor = cursor,
+            allowPast = true,
+            prepend = true,
+            append = false,
+            showFeedback = false
+        )
+    }
+
+    fun loadLaterSearchTransit() {
+        val s = _uiState.value.transitSearch
+        val from = s.fromStop ?: return
+        val to = s.toStop ?: return
+        if (s.loading || s.loadingLater || !s.canLoadLater || s.connections.isEmpty()) return
+        val lastIso = s.connections.last().let { it.firstBoardTime.ifBlank { it.startTime } }
+        val lastTs = runCatching { Instant.parse(lastIso) }.getOrNull()
+        val cursor = s.nextCursor.ifBlank {
+            if (lastTs != null) "LATER|${lastTs.epochSecond + 60}" else ""
+        }
+        executeTransitSearchFetch(
+            from = from,
+            to = to,
+            timeIso = lastIso,
+            arriveBy = false,
+            pageCursor = cursor,
+            allowPast = !s.useNow,
+            prepend = false,
+            append = true,
+            showFeedback = false
+        )
+    }
+
+    private fun executeTransitSearchFetch(
+        from: TransitStop,
+        to: TransitStop,
+        timeIso: String,
+        arriveBy: Boolean,
+        pageCursor: String,
+        allowPast: Boolean,
+        prepend: Boolean,
+        append: Boolean,
+        showFeedback: Boolean
+    ) {
+        if (!studentApp.networkMonitor.checkOnlineNow()) {
+            _uiState.update {
+                it.copy(
+                    transitSearch = it.transitSearch.copy(
+                        loading = false,
+                        loadingEarlier = false,
+                        loadingLater = false,
+                        error = "Jsi offline"
+                    )
+                )
+            }
+            if (showFeedback) notifyToast("Jsi offline", true)
+            return
+        }
+        val snapshot = _uiState.value.transitSearch
+        viewModelScope.launch {
+            _uiState.update { st ->
+                val cur = st.transitSearch
+                st.copy(
+                    transitSearch = when {
+                        prepend -> cur.copy(loadingEarlier = true, error = null)
+                        append -> cur.copy(loadingLater = true, error = null)
+                        else -> cur.copy(
+                            loading = true,
+                            loadingEarlier = false,
+                            loadingLater = false,
+                            canLoadEarlier = true,
+                            canLoadLater = true,
+                            error = null,
+                            hasSearched = true
+                        )
+                    }
+                )
+            }
+            repo.fetchTransitConnections(
+                token = settings.sessionToken.takeIf { it.isNotBlank() },
+                fromId = from.id,
+                toId = to.id,
+                fromName = from.name,
+                toName = to.name,
+                timeIso = timeIso,
+                arriveBy = arriveBy,
+                numItineraries = 6,
+                maxTransfers = snapshot.maxTransfers,
+                transportModes = snapshot.transportModes,
+                pageCursor = pageCursor,
+                allowPast = allowPast
+            ).onSuccess { res ->
+                if (!prepend && !append) {
+                    saveRecentTransitRoute(from, to)
+                }
+                _uiState.update { st ->
+                    val cur = st.transitSearch
+                    val merged = when {
+                        prepend || append -> {
+                            val map = LinkedHashMap<String, TransitConnection>()
+                            val src = if (prepend) res.connections + cur.connections else cur.connections + res.connections
+                            src.forEach { c -> map[c.connectionKey()] = c }
+                            map.values.sortedBy { it.firstBoardTime.ifBlank { it.startTime } }
+                        }
+                        else -> res.connections
+                    }
+                    val nextPrevCursor = when {
+                        prepend -> res.previousPageCursor.ifBlank { cur.prevCursor }
+                        append -> cur.prevCursor
+                        else -> res.previousPageCursor
+                    }
+                    val nextNextCursor = when {
+                        append -> res.nextPageCursor.ifBlank { cur.nextCursor }
+                        prepend -> cur.nextCursor
+                        else -> res.nextPageCursor
+                    }
+                    val addedCount = merged.size - cur.connections.size
+                    val nextCanEarlier = if (prepend && addedCount == 0) false else if (!prepend && !append) true else cur.canLoadEarlier
+                    val nextCanLater = if (append && addedCount == 0) false else if (!prepend && !append) true else cur.canLoadLater
+                    st.copy(
+                        transitSearch = cur.copy(
+                            connections = merged,
+                            idosUrl = res.idosUrl,
+                            loading = if (!prepend && !append) false else cur.loading,
+                            loadingEarlier = if (prepend) false else cur.loadingEarlier,
+                            loadingLater = if (append) false else cur.loadingLater,
+                            canLoadEarlier = nextCanEarlier,
+                            canLoadLater = nextCanLater,
+                            prevCursor = nextPrevCursor,
+                            nextCursor = nextNextCursor,
+                            error = null,
+                            hasSearched = true,
+                            queryNonce = if (!prepend && !append) cur.queryNonce + 1 else cur.queryNonce
+                        )
+                    )
+                }
+                if (showFeedback) notifyToast("Spoje vyhledány")
+            }.onFailure { err ->
+                _uiState.update { st ->
+                    val cur = st.transitSearch
+                    st.copy(
+                        transitSearch = cur.copy(
+                            loading = if (!prepend && !append) false else cur.loading,
+                            loadingEarlier = if (prepend) false else cur.loadingEarlier,
+                            loadingLater = if (append) false else cur.loadingLater,
+                            error = err.message ?: "Nepodařilo se načíst spoje."
+                        )
                     )
                 }
                 if (showFeedback) notifyToast(err.message ?: "Nepodařilo se načíst spoje", true)
