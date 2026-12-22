@@ -255,6 +255,7 @@ data class AppUiState(
     val isNoticeboardLoading: Boolean = false,
     val noticeboardError: String? = null,
     val komensMessageTypes: List<KomensMessageTypeRaw> = emptyList(),
+    val komensMessageTypesLoading: Boolean = false,
     val komensSending: Boolean = false,
     val downloadingAttachmentId: String? = null,
     val canExcuse: Boolean = false,
@@ -1735,12 +1736,21 @@ class AppViewModel(
         val token = settings.sessionToken
         val accountId = _uiState.value.activeAccountId
         if (token.isBlank() || accountId.isBlank()) return
+        if (_uiState.value.komensMessageTypesLoading) return
         viewModelScope.launch {
-            repo.fetchKomensMessageTypes(token, accountId).onSuccess { types ->
-                if (types.isNotEmpty()) {
-                    _uiState.update { it.copy(komensMessageTypes = types) }
+            _uiState.update { it.copy(komensMessageTypesLoading = true) }
+            repo.fetchKomensMessageTypes(token, accountId)
+                .onSuccess { types ->
+                    _uiState.update {
+                        it.copy(
+                            komensMessageTypes = if (types.isNotEmpty()) types else it.komensMessageTypes,
+                            komensMessageTypesLoading = false
+                        )
+                    }
                 }
-            }
+                .onFailure {
+                    _uiState.update { it.copy(komensMessageTypesLoading = false) }
+                }
         }
     }
 

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -29,6 +30,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material.icons.Icons
@@ -438,11 +440,13 @@ fun KomensScreen(
                 verticalAlignment = Alignment.Top
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text(
-                        text = m.raw.subject.ifBlank { "Zpráva" },
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Black
-                    )
+                    SelectionContainer {
+                        Text(
+                            text = m.raw.subject.ifBlank { "Zpráva" },
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
                     val party = if (m.raw.sender.isNotBlank()) "Od: ${m.raw.sender}"
                     else if (m.raw.receiver.isNotBlank()) "Komu: ${m.raw.receiver}"
                     else "Komens"
@@ -569,12 +573,14 @@ fun KomensScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(14.dp)
             ) {
-                Text(
-                    text = m.plainFull.ifBlank { "(Bez textu)" },
-                    fontSize = 13.5.sp,
-                    lineHeight = 20.sp,
-                    color = MiuixTheme.colorScheme.onSurface
-                )
+                SelectionContainer {
+                    Text(
+                        text = m.plainFull.ifBlank { "(Bez textu)" },
+                        fontSize = 13.5.sp,
+                        lineHeight = 20.sp,
+                        color = MiuixTheme.colorScheme.onSurface
+                    )
+                }
             }
         }
     }
@@ -799,12 +805,26 @@ private fun KomensComposeSheet(
     val sem = LocalStudentColors.current
     var selectedTypeIdx by remember { mutableIntStateOf(0) }
     var selectedRecipientIds by remember { mutableStateOf(setOf<String>()) }
+    var recipientFilter by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
 
     val types = uiState.komensMessageTypes
-    val activeType = types.getOrNull(selectedTypeIdx)
-    val recipients = activeType?.recipients.orEmpty()
+    val safeTypeIdx = selectedTypeIdx.coerceIn(0, (types.size - 1).coerceAtLeast(0))
+    val activeType = types.getOrNull(safeTypeIdx)
+    val allRecipientPairs = remember(activeType) { activeType?.allRecipients().orEmpty() }
+    val filteredRecipientPairs = remember(allRecipientPairs, recipientFilter) {
+        if (recipientFilter.isBlank()) allRecipientPairs
+        else allRecipientPairs.filter { (_, rec) ->
+            matchesSearch(recipientFilter, rec.displayName, rec.name, rec.abbrev)
+        }
+    }
+
+    LaunchedEffect(show) {
+        if (show && (types.isEmpty() || types.all { it.allRecipients().isEmpty() })) {
+            viewModel.loadKomensMessageTypes()
+        }
+    }
 
     OverlayBottomSheet(
         show = show,
@@ -846,17 +866,18 @@ private fun KomensComposeSheet(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(types.size) { idx ->
                         val t = types[idx]
-                        val sel = idx == selectedTypeIdx
+                        val sel = idx == safeTypeIdx
                         Surface(
                             modifier = Modifier.clickable {
                                 selectedTypeIdx = idx
                                 selectedRecipientIds = emptySet()
+                                recipientFilter = ""
                             },
                             shape = RoundedCornerShape(9.dp),
                             color = if (sel) sem.accentBlue else cardBg
                         ) {
                             Text(
-                                text = t.name.ifBlank { t.abbrev.ifBlank { "Zpráva" } },
+                                text = t.name.ifBlank { t.effectiveCode().ifBlank { "Zpráva" } },
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (sel) Color.White else MiuixTheme.colorScheme.onSurface,
@@ -867,15 +888,49 @@ private fun KomensComposeSheet(
                 }
             }
 
-            if (recipients.isNotEmpty()) {
+            if (uiState.komensMessageTypesLoading && allRecipientPairs.isEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = sem.accentBlue)
+                    Text("Načítám příjemce…", fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                }
+            } else if (allRecipientPairs.isNotEmpty()) {
                 Text(
                     text = "Příjemci (${selectedRecipientIds.size})",
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                 )
+                if (allRecipientPairs.size > 6) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(cardBg, RoundedCornerShape(9.dp))
+                            .border(1.dp, borderCol, RoundedCornerShape(9.dp))
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                    ) {
+                        if (recipientFilter.isEmpty()) {
+                            Text(
+                                text = "Hledat příjemce…",
+                                fontSize = 12.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f)
+                            )
+                        }
+                        BasicTextField(
+                            value = recipientFilter,
+                            onValueChange = { recipientFilter = it },
+                            singleLine = true,
+                            textStyle = TextStyle(color = MiuixTheme.colorScheme.onSurface, fontSize = 12.sp),
+                            cursorBrush = SolidColor(sem.accentBlue),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(recipients, key = { it.code.ifBlank { it.id.ifBlank { it.displayName } } }) { rec ->
+                    items(filteredRecipientPairs, key = { (_, rec) -> rec.code.ifBlank { rec.id.ifBlank { rec.displayName.ifBlank { rec.name } } } }) { (_, rec) ->
                         val rid = rec.code.ifBlank { rec.id }
                         val sel = rid in selectedRecipientIds
                         Surface(
@@ -942,16 +997,22 @@ private fun KomensComposeSheet(
             Spacer(Modifier.height(2.dp))
             Button(
                 onClick = {
-                    val mType = activeType?.abbrev?.ifBlank { activeType.id }.orEmpty().ifBlank { "OBECNA" }
+                    val mType = activeType?.effectiveCode().orEmpty().ifBlank { "OBECNA" }
+                    val resolvedRecType = allRecipientPairs
+                        .firstOrNull { (_, rec) -> rec.code.ifBlank { rec.id } in selectedRecipientIds }
+                        ?.first
+                        ?.ifBlank { "U" }
+                        ?: "U"
                     viewModel.sendKomensMessage(
                         messageType = mType,
                         title = title,
                         text = body,
-                        recipientType = "U",
+                        recipientType = resolvedRecType,
                         recipients = selectedRecipientIds.toList()
                     ) {
                         title = ""
                         body = ""
+                        recipientFilter = ""
                         selectedRecipientIds = emptySet()
                         onDismiss()
                     }

@@ -359,10 +359,39 @@ class StudentRepositoryImpl(
                 json.decodeFromString(ListSerializer(KomensMessageTypeRaw.serializer()), raw)
             } else {
                 val obj = JSONObject(raw)
-                val arr = obj.optJSONArray("MessageTypes")
+                val typesArr = obj.optJSONArray("MessageTypes")
                     ?: obj.optJSONArray("messageTypes")
                     ?: JSONArray()
-                json.decodeFromString(ListSerializer(KomensMessageTypeRaw.serializer()), arr.toString())
+                val recArr = obj.optJSONArray("Recipients")
+                    ?: obj.optJSONArray("recipients")
+                    ?: JSONArray()
+                val parsedTypes = json.decodeFromString(ListSerializer(KomensMessageTypeRaw.serializer()), typesArr.toString())
+                val topRecipients = if (recArr.length() > 0) {
+                    json.decodeFromString(
+                        ListSerializer(cz.jonas.bakaplus.data.model.KomensRecipientRaw.serializer()),
+                        recArr.toString()
+                    )
+                } else {
+                    emptyList()
+                }
+                when {
+                    parsedTypes.isEmpty() && topRecipients.isNotEmpty() -> {
+                        listOf(
+                            KomensMessageTypeRaw(
+                                abbreviation = "OBECNA",
+                                code = "OBECNA",
+                                name = "Obecná zpráva",
+                                recipients = topRecipients
+                            )
+                        )
+                    }
+                    topRecipients.isNotEmpty() -> {
+                        parsedTypes.map { t ->
+                            if (t.allRecipients().isEmpty()) t.copy(recipients = topRecipients) else t
+                        }
+                    }
+                    else -> parsedTypes
+                }
             }
         }
     }

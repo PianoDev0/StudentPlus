@@ -230,21 +230,55 @@ data class AbsenceDay(
     @SerialName("School") val school: Int = 0
 )
 
+@Immutable
 @Serializable
-data class KomensMessageTypeRaw(
-    @SerialName("Abbrev") val abbrev: String = "",
+data class KomensRecipientTypeRaw(
+    @SerialName("Code") val code: String = "",
     @SerialName("Name") val name: String = "",
-    @SerialName("Id") val id: String = "",
-    val recipients: List<KomensRecipientRaw> = emptyList()
+    @SerialName("Recipients") val recipients: List<KomensRecipientRaw> = emptyList()
 )
 
+@Immutable
+@Serializable
+data class KomensMessageTypeRaw(
+    @SerialName("Abbreviation") val abbreviation: String = "",
+    @SerialName("Abbrev") val abbrev: String = "",
+    @SerialName("Code") val code: String = "",
+    @SerialName("Name") val name: String = "",
+    @SerialName("Id") val id: String = "",
+    @SerialName("RecipientsTypes") val recipientsTypes: List<KomensRecipientTypeRaw> = emptyList(),
+    @SerialName("Recipients") val recipientsUpper: List<KomensRecipientRaw> = emptyList(),
+    val recipients: List<KomensRecipientRaw> = emptyList()
+) {
+    fun effectiveCode(): String = abbreviation.ifBlank { abbrev.ifBlank { code.ifBlank { id } } }
+
+    fun allRecipients(): List<Pair<String, KomensRecipientRaw>> {
+        val out = LinkedHashMap<String, Pair<String, KomensRecipientRaw>>()
+        fun addAll(groupCode: String, list: List<KomensRecipientRaw>) {
+            val fallbackType = groupCode.ifBlank { "U" }
+            list.forEach { rec ->
+                val key = rec.code.ifBlank { rec.id.ifBlank { rec.displayName.ifBlank { rec.name } } }
+                if (key.isNotBlank() && !out.containsKey(key)) {
+                    out[key] = rec.type.ifBlank { fallbackType } to rec
+                }
+            }
+        }
+        recipientsTypes.forEach { rt -> addAll(rt.code, rt.recipients) }
+        addAll("U", recipientsUpper)
+        addAll("U", recipients)
+        return out.values.toList()
+    }
+}
+
+@Immutable
 @Serializable
 data class KomensRecipientRaw(
     @SerialName("Code") val code: String = "",
     @SerialName("Abbrev") val abbrev: String = "",
     @SerialName("DisplayName") val displayName: String = "",
     @SerialName("Name") val name: String = "",
-    @SerialName("Id") val id: String = ""
+    @SerialName("Id") val id: String = "",
+    @SerialName("Type") val type: String = ""
 )
 
 @Immutable
