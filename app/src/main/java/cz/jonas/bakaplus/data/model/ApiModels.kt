@@ -1,5 +1,6 @@
 package cz.jonas.bakaplus.data.model
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -91,6 +92,7 @@ data class StudentUserSummary(
     @SerialName("UserType") val userType: String? = null
 )
 
+@Immutable
 @Serializable
 data class TimetableChange(
     @SerialName("Type") val type: String? = null,
@@ -98,6 +100,7 @@ data class TimetableChange(
     @SerialName("Description") val description: String? = null
 )
 
+@Immutable
 @Serializable
 data class TimetableHour(
     val hour: Int = 0,
@@ -117,6 +120,7 @@ data class TimetableHour(
     val recorded: Boolean = false
 )
 
+@Immutable
 @Serializable
 data class TimetableDay(
     val date: String? = null,
@@ -126,6 +130,7 @@ data class TimetableDay(
     val hours: List<TimetableHour> = emptyList()
 )
 
+@Immutable
 @Serializable
 data class MarkItem(
     val grade: String = "",
@@ -138,6 +143,7 @@ data class MarkItem(
     val maxPoints: Double = 0.0
 )
 
+@Immutable
 @Serializable
 data class MarkSubject(
     val subjectName: String = "",
@@ -147,6 +153,7 @@ data class MarkSubject(
     val marks: List<MarkItem> = emptyList()
 )
 
+@Immutable
 @Serializable
 data class HomeworkItem(
     val id: String = "",
@@ -156,12 +163,14 @@ data class HomeworkItem(
     val bakalariDone: Boolean = false
 )
 
+@Immutable
 @Serializable
 data class MessageAttachment(
     val id: String = "",
     val name: String = ""
 )
 
+@Immutable
 @Serializable
 data class KomensMessage(
     val id: String = "",
@@ -177,6 +186,7 @@ data class KomensMessage(
     val attachments: List<MessageAttachment> = emptyList()
 )
 
+@Immutable
 @Serializable
 data class CertificateMark(
     val subjectAbbrev: String = "",
@@ -184,6 +194,7 @@ data class CertificateMark(
     val grade: String = ""
 )
 
+@Immutable
 @Serializable
 data class CertificateTerm(
     val schoolYear: String = "",
@@ -195,6 +206,7 @@ data class CertificateTerm(
     val marks: List<CertificateMark> = emptyList()
 )
 
+@Immutable
 @Serializable
 data class AbsenceSubject(
     @SerialName("SubjectName") val subjectName: String = "",
@@ -205,6 +217,7 @@ data class AbsenceSubject(
     @SerialName("School") val school: Int = 0
 )
 
+@Immutable
 @Serializable
 data class AbsenceDay(
     @SerialName("Date") val date: String? = null,
@@ -233,6 +246,7 @@ data class KomensRecipientRaw(
     @SerialName("Id") val id: String = ""
 )
 
+@Immutable
 @Serializable
 data class AbsenceLessonDetail(
     val date: String = "",
@@ -259,6 +273,7 @@ data class AbsenceLessonDetail(
     val minutes: Int = 0
 )
 
+@Immutable
 @Serializable
 data class AbsenceDaySummary(
     val unsolved: Int = 0,
@@ -270,6 +285,7 @@ data class AbsenceDaySummary(
     val distance: Int = 0
 )
 
+@Immutable
 @Serializable
 data class AbsenceDailyDetail(
     val date: String = "",
@@ -286,6 +302,7 @@ data class AbsenceDetailsResponse(
     val absencesPerSubject: List<AbsenceSubject> = emptyList()
 )
 
+@Immutable
 @Serializable
 data class AbsenceData(
     val percentageThreshold: Double = 0.25,
@@ -295,6 +312,7 @@ data class AbsenceData(
     val unresolvedHours: List<AbsenceLessonDetail> = emptyList()
 )
 
+@Immutable
 @Serializable
 data class PedagogicalMeasure(
     @SerialName("Title") val title: String = "",
@@ -331,6 +349,7 @@ data class SavedCentralAccount(
     val notificationsEnabled: Boolean = true
 )
 
+@Immutable
 @Serializable
 data class TransitStop(
     val id: String = "",
@@ -344,6 +363,7 @@ data class TransitStopsResponse(
     val stops: List<TransitStop> = emptyList()
 )
 
+@Immutable
 @Serializable
 data class TransitConfig(
     val enabled: Boolean = false,
@@ -371,6 +391,7 @@ data class TransitConfig(
     val transportModes: String = "all"
 )
 
+@Immutable
 @Serializable
 data class TransitIntermediateStop(
     val name: String = "",
@@ -380,6 +401,7 @@ data class TransitIntermediateStop(
     val track: String = ""
 )
 
+@Immutable
 @Serializable
 data class TransitLeg(
     val mode: String = "BUS",
@@ -399,6 +421,7 @@ data class TransitLeg(
     val intermediateStops: List<TransitIntermediateStop> = emptyList()
 )
 
+@Immutable
 @Serializable
 data class TransitConnection(
     val startTime: String = "",
@@ -417,6 +440,7 @@ data class TransitConnection(
 fun TransitConnection.connectionKey(): String =
     "${firstBoardTime.ifBlank { startTime }}|${endTime}|${summaryLines.joinToString(",")}"
 
+@Immutable
 @Serializable
 data class PinnedTransitConnection(
     val dateIso: String = "",
@@ -450,6 +474,7 @@ data class StravaStageUpdate(
     val nelzeZm: String?
 )
 
+@Immutable
 data class StravaMealItem(
     val veta: String,
     val datum: String,
@@ -467,12 +492,14 @@ data class StravaMealItem(
     val isEdupage: Boolean = false
 )
 
+@Immutable
 data class StravaDayGroup(
     val datum: String,
     val displayTitle: String,
     val meals: List<StravaMealItem>
 )
 
+@Immutable
 data class StravaParsedData(
     val source: String, // "strava" | "edupage"
     val linked: Boolean,
@@ -485,11 +512,13 @@ data class StravaParsedData(
     val days: List<StravaDayGroup>
 )
 
+@Immutable
 data class HistoryLessonEntry(
     val date: String,
     val theme: String
 )
 
+@Immutable
 data class HistorySubjectGroup(
     val subject: String,
     val entries: List<HistoryLessonEntry>

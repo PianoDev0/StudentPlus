@@ -159,6 +159,8 @@ internal fun isCertificateHonors(cert: CertificateTerm): Boolean {
     return avg != null && avg <= 1.5
 }
 
+private val nonDigitRegex = Regex("\\D")
+
 private fun gradeRank(raw: String): Int {
     val clean = raw.lowercase().trim().removeSuffix(".")
     val words = listOf(
@@ -171,7 +173,7 @@ private fun gradeRank(raw: String): Int {
     if (wi != -1) return wi + 1
     val ri = roman.indexOf(clean)
     if (ri != -1) return ri + 1
-    return clean.replace(Regex("\\D"), "").toIntOrNull() ?: 0
+    return clean.replace(nonDigitRegex, "").toIntOrNull() ?: 0
 }
 
 @Composable
@@ -1052,7 +1054,7 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.certificatesGroupedI
             }
         }
 
-        val sortedTerms = terms.sortedBy { it.semester.replace(Regex("\\D"), "").toIntOrNull() ?: 9 }
+        val sortedTerms = terms.sortedBy { it.semester.replace(nonDigitRegex, "").toIntOrNull() ?: 9 }
         items(sortedTerms, key = { "cert_${it.grade}_${it.schoolYear}_${it.semester}" }) { cert ->
             CertificateTermRowCard(
                 cert = cert,

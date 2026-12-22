@@ -1045,10 +1045,17 @@ fun TimetablePage(
 
     val upcomingConnections = remember(uiState.transitConnections) { viewModel.getUpcomingTransitConnections() }
     val nextBus = upcomingConnections.firstOrNull()
+    val recommendedBus = remember(uiState.recommendedTransit, nextBus) {
+        val rec = uiState.recommendedTransit
+        val recIso = rec?.let { it.firstBoardTime.ifBlank { it.startTime } }
+        val recTs = recIso?.let { runCatching { Instant.parse(it) }.getOrNull() }
+        if (rec != null && (recTs == null || !recTs.isBefore(Instant.now().minusSeconds(60)))) rec
+        else nextBus
+    }
     val activePinned = remember(uiState.pinnedTransit) {
         uiState.pinnedTransit?.takeIf { viewModel.isPinnedTransitValid(it) }
     }
-    val displayedBus = activePinned?.connection ?: nextBus
+    val displayedBus = activePinned?.connection ?: recommendedBus
     val statCount = (if (showAverage) 1 else 0) + (if (showHomeworks) 1 else 0) + (if (showTransitBanner) 1 else 0)
     val compactStats = statCount >= 3
 
@@ -1628,7 +1635,18 @@ private fun busCountdown(iso: String): Pair<String, Boolean> = runCatching {
     }
 }.getOrDefault("" to false)
 
-private fun shortStopLabel(name: String): String = name.substringBefore(",").trim().ifBlank { name }
+private val stopDistrictSuffixRegex = Regex(",\\s*(okr\\.|okres)\\s+.*$", RegexOption.IGNORE_CASE)
+private val stopCommaSpaceRegex = Regex("\\s*,\\s*")
+
+private fun shortStopLabel(name: String): String {
+    val clean = name.trim()
+    if (clean.isEmpty()) return ""
+    return clean
+        .replace(stopDistrictSuffixRegex, "")
+        .replace(stopCommaSpaceRegex, ", ")
+        .trim()
+        .ifBlank { clean }
+}
 
 @Composable
 private fun TransitBottomSheet(
@@ -1692,7 +1710,7 @@ private fun TransitBottomSheet(
                                 text = "${shortStopLabel(from.name)} → ${shortStopLabel(to.name)}",
                                 fontSize = 12.sp,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -2193,7 +2211,7 @@ private fun TransitSheetConnectionCard(
                         text = "${shortStopLabel(leg.from)} → ${shortStopLabel(leg.to)}",
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )

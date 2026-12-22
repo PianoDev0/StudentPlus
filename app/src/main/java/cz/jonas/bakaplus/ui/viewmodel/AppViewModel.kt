@@ -255,6 +255,7 @@ data class AppUiState(
     val transitLoading: Boolean = false,
     val transitError: String? = null,
     val transitHasManualAnchor: Boolean = false,
+    val recommendedTransit: TransitConnection? = null,
     val pinnedTransit: PinnedTransitConnection? = null,
 
     val themeMode: AppThemeMode = AppThemeMode.DARK,
@@ -494,6 +495,7 @@ class AppViewModel(
                 transitError = null,
                 transitContextLabel = "",
                 transitModeManual = false,
+                recommendedTransit = null,
                 pinnedTransit = null
             )
         }
@@ -1680,6 +1682,7 @@ class AppViewModel(
             it.copy(
                 transitConfig = next,
                 transitModeManual = false,
+                recommendedTransit = if (stopsChanged) null else it.recommendedTransit,
                 pinnedTransit = if (stopsChanged) null else it.pinnedTransit
             )
         }
@@ -1896,7 +1899,15 @@ class AppViewModel(
         val from = if (isMorning) cfg.toStop else cfg.fromStop
         val to = if (isMorning) cfg.fromStop else cfg.toStop
         if (from == null || to == null || from.id.isBlank() || to.id.isBlank()) {
-            _uiState.update { it.copy(transitConnections = emptyList(), transitError = null, transitLoading = false, transitContextLabel = "") }
+            _uiState.update {
+                it.copy(
+                    transitConnections = emptyList(),
+                    transitError = null,
+                    transitLoading = false,
+                    transitContextLabel = "",
+                    recommendedTransit = null
+                )
+            }
             return
         }
 
@@ -1906,31 +1917,17 @@ class AppViewModel(
             return
         }
 
-        // Preserve pinned earlier connection when refreshing without an explicit timeIso
-        val activeAnchor = if (timeIso == null && manualTransitAnchorMode == activeMode) {
-            val a = manualTransitAnchorIso
-            val ts = a?.let { runCatching { Instant.parse(it) }.getOrNull() }
-            if (a != null && ts != null && ts.isAfter(Instant.now().minusSeconds(120))) a
-            else {
-                manualTransitAnchorIso = null
-                manualTransitAnchorMode = null
-                null
-            }
-        } else null
-
         val target = computeTransitDepartureTarget(activeMode)
-        val effectiveTime = timeIso ?: activeAnchor ?: target.iso
-        val effectiveArriveBy = arriveBy ?: if (timeIso == null && activeAnchor == null) target.arriveBy else false
+        val effectiveTime = timeIso ?: target.iso
+        val effectiveArriveBy = arriveBy ?: if (timeIso == null) target.arriveBy else false
         val limit = (numItineraries ?: cfg.maxResults).coerceIn(2, 12)
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     transitLoading = true,
                     transitError = null,
-                    transitHasManualAnchor = activeAnchor != null || prepend,
-                    transitContextLabel = if (timeIso == null) {
-                        if (activeAnchor != null) "Dřívější spoje (${target.label})" else target.label
-                    } else it.transitContextLabel
+                    transitHasManualAnchor = false,
+                    transitContextLabel = if (timeIso == null) target.label else it.transitContextLabel
                 )
             }
             repo.fetchTransitConnections(
@@ -1958,13 +1955,19 @@ class AppViewModel(
                         }
                         else -> res.connections
                     }
-                    if (prepend && merged.isNotEmpty()) {
-                        val earliest = merged.first().let { it.firstBoardTime.ifBlank { it.startTime } }
-                        val eTs = runCatching { Instant.parse(earliest) }.getOrNull()
-                        if (earliest.isNotBlank() && (eTs == null || eTs.isAfter(Instant.now().minusSeconds(120)))) {
-                            manualTransitAnchorIso = earliest
-                            manualTransitAnchorMode = activeMode
-                        }
+                    val cutoff = Instant.now().minusSeconds(60)
+                    fun isStillUpcoming(c: TransitConnection?): Boolean {
+                        if (c == null) return false
+                        val iso = c.firstBoardTime.ifBlank { c.startTime }
+                        val ts = runCatching { Instant.parse(iso) }.getOrNull() ?: return true
+                        return !ts.isBefore(cutoff)
+                    }
+                    val nextRecommended = if (!prepend && !append && timeIso == null) {
+                        merged.firstOrNull { isStillUpcoming(it) } ?: merged.firstOrNull()
+                    } else if (isStillUpcoming(state.recommendedTransit)) {
+                        state.recommendedTransit
+                    } else {
+                        merged.firstOrNull { isStillUpcoming(it) } ?: merged.firstOrNull()
                     }
                     val userId = _uiState.value.centralUser?.id ?: settings.activeUserId
                     val curPinned = state.pinnedTransit
@@ -1990,7 +1993,8 @@ class AppViewModel(
                         transitIdosUrl = res.idosUrl,
                         transitLoading = false,
                         transitError = null,
-                        transitHasManualAnchor = manualTransitAnchorIso != null && manualTransitAnchorMode == activeMode,
+                        transitHasManualAnchor = false,
+                        recommendedTransit = nextRecommended,
                         pinnedTransit = updatedPinned
                     )
                 }

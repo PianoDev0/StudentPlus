@@ -579,14 +579,18 @@ private fun TransitConnectionCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.weight(1f)) {
-                    items(conn.summaryLines) { line ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    conn.summaryLines.take(5).forEach { line ->
                         Box(
                             modifier = Modifier
                                 .background(sem.accentBlue.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
                                 .padding(horizontal = 7.dp, vertical = 2.dp)
                         ) {
-                            Text(line, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = sem.accentBlue)
+                            Text(line, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = sem.accentBlue, maxLines = 1)
                         }
                     }
                 }
@@ -785,6 +789,22 @@ private fun TransitSettingsTab(
                         }
                     }
 
+                    Text("Zastávka doma", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    StopSearchField(
+                        value = toQuery,
+                        onValueChange = { toQuery = it },
+                        placeholder = "Např. Praha, Hlavní nádraží nebo Košice…"
+                    )
+                    if (searchingTo) Text("Hledám…", fontSize = 11.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    toResults.take(5).forEach { stop ->
+                        TransitStopResultRow(stop = stop) {
+                            toQuery = stop.name
+                            toResults = emptyList()
+                            viewModel.updateTransitConfig { it.copy(toStop = stop, enabled = true) }
+                        }
+                    }
+
+                    Spacer(Modifier.height(4.dp))
                     Text("Zastávka u školy", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     StopSearchField(
                         value = fromQuery,
@@ -797,22 +817,6 @@ private fun TransitSettingsTab(
                             fromQuery = stop.name
                             fromResults = emptyList()
                             viewModel.updateTransitConfig { it.copy(fromStop = stop, enabled = true) }
-                        }
-                    }
-
-                    Spacer(Modifier.height(4.dp))
-                    Text("Cílová zastávka (domů)", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                    StopSearchField(
-                        value = toQuery,
-                        onValueChange = { toQuery = it },
-                        placeholder = "Např. Praha, Hlavní nádraží nebo Košice…"
-                    )
-                    if (searchingTo) Text("Hledám…", fontSize = 11.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                    toResults.take(5).forEach { stop ->
-                        TransitStopResultRow(stop = stop) {
-                            toQuery = stop.name
-                            toResults = emptyList()
-                            viewModel.updateTransitConfig { it.copy(toStop = stop, enabled = true) }
                         }
                     }
                 }
