@@ -113,7 +113,7 @@ import cz.jonas.bakaplus.ui.components.TimetableGridSkeleton
 import cz.jonas.bakaplus.ui.components.TransitRouteDetails
 import cz.jonas.bakaplus.ui.components.TransitSkeleton
 import cz.jonas.bakaplus.ui.components.rememberCurrentMinute
-import cz.jonas.bakaplus.ui.navigation.blockAllHorizontalPagerDrag
+import cz.jonas.bakaplus.ui.navigation.protectGridFromPager
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
 import cz.jonas.bakaplus.ui.viewmodel.AppViewModel
@@ -193,6 +193,7 @@ fun TimetablePage(
     viewModel: AppViewModel,
     bottomPadding: PaddingValues,
     onLoadWeek: (weekOffset: Int, permanent: Boolean) -> Unit,
+    onTimetableTouchChanged: (Boolean) -> Unit = {},
     onOpenMarksTab: () -> Unit,
     onOpenSubjectMarks: (String) -> Unit = { onOpenMarksTab() },
     onOpenHomeworksTab: () -> Unit,
@@ -211,6 +212,10 @@ fun TimetablePage(
     val haptic = LocalHaptic.current
     val clipboard = LocalClipboardManager.current
     val windowLayout = LocalWindowLayout.current
+
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { onTimetableTouchChanged(false) }
+    }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -639,7 +644,7 @@ fun TimetablePage(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .blockAllHorizontalPagerDrag()
+                    .protectGridFromPager(onTimetableTouchChanged)
                     .nestedScroll(blockPagerHorizontalSwipe)
                     .background(cardBg, RoundedCornerShape(14.dp))
                     .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
@@ -723,19 +728,35 @@ fun TimetablePage(
                                 }
 
                                 holidayRows.forEach { row ->
+                                    val todayBarCol = if (sem.isDark) Color.White else Color(0xFF111827)
                                     val dayBg = when {
-                                        row.isToday -> sem.accentBlue
+                                        row.isToday && sem.isDark -> Color.White.copy(alpha = 0.12f)
+                                        row.isToday -> Color(0xFF111827).copy(alpha = 0.08f)
                                         sem.isDark -> Color(0xFF0A0A0D)
                                         else -> Color(0xFFF1F5F9)
                                     }
-                                    val dayBorder = if (row.isToday) sem.accentBlue else cardBorder.copy(alpha = 0.8f)
+                                    val dayBorder = when {
+                                        row.isToday && sem.isDark -> Color.White.copy(alpha = 0.65f)
+                                        row.isToday -> Color(0xFF111827).copy(alpha = 0.55f)
+                                        else -> cardBorder.copy(alpha = 0.8f)
+                                    }
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(holidayCellSizeDp)
                                             .background(dayBg, RoundedCornerShape(12.dp))
-                                            .border(if (row.isToday) 1.5.dp else 1.dp, dayBorder, RoundedCornerShape(12.dp))
+                                            .border(if (row.isToday) 1.25.dp else 1.dp, dayBorder, RoundedCornerShape(12.dp))
                                     ) {
+                                        if (row.isToday) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.CenterStart)
+                                                    .padding(start = 3.dp, top = 10.dp, bottom = 10.dp)
+                                                    .width(3.dp)
+                                                    .fillMaxHeight()
+                                                    .background(todayBarCol, RoundedCornerShape(99.dp))
+                                            )
+                                        }
                                         Column(
                                             modifier = Modifier.fillMaxSize(),
                                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -744,15 +765,15 @@ fun TimetablePage(
                                             Text(
                                                 text = row.dayShort,
                                                 fontSize = 13.sp,
-                                                fontWeight = FontWeight.Black,
-                                                color = if (row.isToday) Color.White else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                                fontWeight = if (row.isToday) FontWeight.Black else FontWeight.Bold,
+                                                color = if (row.isToday) todayBarCol else MiuixTheme.colorScheme.onSurfaceVariantSummary
                                             )
                                             if (row.dayNumLabel.isNotEmpty()) {
                                                 Text(
                                                     text = row.dayNumLabel,
                                                     fontSize = 10.5.sp,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = if (row.isToday) Color.White.copy(alpha = 0.88f) else MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f)
+                                                    color = if (row.isToday) todayBarCol.copy(alpha = 0.82f) else MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f)
                                                 )
                                             }
                                         }
@@ -791,15 +812,18 @@ fun TimetablePage(
                                 }
 
                                 holidayRows.forEach { row ->
+                                    val todayFg = if (sem.isDark) Color.White else Color(0xFF111827)
                                     val freeBg = when {
                                         row.isReditelske -> Color(0xFF22C55E).copy(alpha = 0.14f)
-                                        row.isToday -> sem.accentBlue.copy(alpha = if (sem.isDark) 0.14f else 0.08f)
+                                        row.isToday && sem.isDark -> Color.White.copy(alpha = 0.06f)
+                                        row.isToday -> Color(0xFF111827).copy(alpha = 0.05f)
                                         sem.isDark -> Color(0xFF0A0A0D)
                                         else -> Color(0xFFF8FAFC)
                                     }
                                     val freeBorder = when {
                                         row.isReditelske -> Color(0xFF22C55E).copy(alpha = 0.4f)
-                                        row.isToday -> sem.accentBlue.copy(alpha = 0.45f)
+                                        row.isToday && sem.isDark -> Color.White.copy(alpha = 0.30f)
+                                        row.isToday -> Color(0xFF111827).copy(alpha = 0.28f)
                                         else -> cardBorder
                                     }
                                     Box(
@@ -807,7 +831,7 @@ fun TimetablePage(
                                             .fillMaxWidth()
                                             .height(holidayCellSizeDp)
                                             .background(freeBg, RoundedCornerShape(12.dp))
-                                            .border(if (row.isToday) 1.5.dp else 1.dp, freeBorder, RoundedCornerShape(12.dp)),
+                                            .border(if (row.isToday) 1.25.dp else 1.dp, freeBorder, RoundedCornerShape(12.dp)),
                                         contentAlignment = Alignment.CenterStart
                                     ) {
                                         Text(
@@ -816,7 +840,7 @@ fun TimetablePage(
                                             fontWeight = FontWeight.Bold,
                                             color = when {
                                                 row.isReditelske -> Color(0xFF34D399)
-                                                row.isToday -> sem.accentBlue
+                                                row.isToday -> todayFg
                                                 else -> MiuixTheme.colorScheme.onSurfaceVariantSummary
                                             },
                                             maxLines = 1,
@@ -865,19 +889,35 @@ fun TimetablePage(
                             }
 
                             precomputedRows.forEach { row ->
+                                val todayBarCol = if (sem.isDark) Color.White else Color(0xFF111827)
                                 val dayBg = when {
-                                    row.isToday -> sem.accentBlue
+                                    row.isToday && sem.isDark -> Color.White.copy(alpha = 0.12f)
+                                    row.isToday -> Color(0xFF111827).copy(alpha = 0.08f)
                                     sem.isDark -> Color(0xFF0A0A0D)
                                     else -> Color(0xFFF1F5F9)
                                 }
-                                val dayBorder = if (row.isToday) sem.accentBlue else cardBorder.copy(alpha = 0.8f)
+                                val dayBorder = when {
+                                    row.isToday && sem.isDark -> Color.White.copy(alpha = 0.65f)
+                                    row.isToday -> Color(0xFF111827).copy(alpha = 0.55f)
+                                    else -> cardBorder.copy(alpha = 0.8f)
+                                }
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(cellSizeDp)
                                         .background(dayBg, RoundedCornerShape(12.dp))
-                                        .border(if (row.isToday) 1.5.dp else 1.dp, dayBorder, RoundedCornerShape(12.dp))
+                                        .border(if (row.isToday) 1.25.dp else 1.dp, dayBorder, RoundedCornerShape(12.dp))
                                 ) {
+                                    if (row.isToday) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.CenterStart)
+                                                .padding(start = 3.dp, top = 10.dp, bottom = 10.dp)
+                                                .width(3.dp)
+                                                .fillMaxHeight()
+                                                .background(todayBarCol, RoundedCornerShape(99.dp))
+                                        )
+                                    }
                                     Column(
                                         modifier = Modifier.fillMaxSize(),
                                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -886,15 +926,15 @@ fun TimetablePage(
                                         Text(
                                             text = row.dayShort,
                                             fontSize = 13.sp,
-                                            fontWeight = FontWeight.Black,
-                                            color = if (row.isToday) Color.White else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                            fontWeight = if (row.isToday) FontWeight.Black else FontWeight.Bold,
+                                            color = if (row.isToday) todayBarCol else MiuixTheme.colorScheme.onSurfaceVariantSummary
                                         )
                                         if (row.dayNumLabel.isNotEmpty()) {
                                             Text(
                                                 text = row.dayNumLabel,
                                                 fontSize = 10.5.sp,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = if (row.isToday) Color.White.copy(alpha = 0.88f) else MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f)
+                                                color = if (row.isToday) todayBarCol.copy(alpha = 0.82f) else MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f)
                                             )
                                         }
                                     }
@@ -975,15 +1015,18 @@ fun TimetablePage(
                                 // Řádky dní (včetně prázdninových/ředitelských uvnitř horizontalScroll)
                                 precomputedRows.forEach { row ->
                                     if (row.isFreeDay) {
+                                        val todayFg = if (sem.isDark) Color.White else Color(0xFF111827)
                                         val freeBg = when {
                                             row.isReditelske -> Color(0xFF22C55E).copy(alpha = 0.14f)
-                                            row.isToday -> sem.accentBlue.copy(alpha = if (sem.isDark) 0.14f else 0.08f)
+                                            row.isToday && sem.isDark -> Color.White.copy(alpha = 0.06f)
+                                            row.isToday -> Color(0xFF111827).copy(alpha = 0.05f)
                                             sem.isDark -> Color(0xFF0A0A0D)
                                             else -> Color(0xFFF8FAFC)
                                         }
                                         val freeBorder = when {
                                             row.isReditelske -> Color(0xFF22C55E).copy(alpha = 0.4f)
-                                            row.isToday -> sem.accentBlue.copy(alpha = 0.45f)
+                                            row.isToday && sem.isDark -> Color.White.copy(alpha = 0.30f)
+                                            row.isToday -> Color(0xFF111827).copy(alpha = 0.28f)
                                             else -> cardBorder
                                         }
                                         Box(
@@ -991,7 +1034,7 @@ fun TimetablePage(
                                                 .width(totalGridWidth)
                                                 .height(cellSizeDp)
                                                 .background(freeBg, RoundedCornerShape(12.dp))
-                                                .border(if (row.isToday) 1.5.dp else 1.dp, freeBorder, RoundedCornerShape(12.dp)),
+                                                .border(if (row.isToday) 1.25.dp else 1.dp, freeBorder, RoundedCornerShape(12.dp)),
                                             contentAlignment = Alignment.CenterStart
                                         ) {
                                             Text(
@@ -1000,7 +1043,7 @@ fun TimetablePage(
                                                 fontWeight = FontWeight.Bold,
                                                 color = when {
                                                     row.isReditelske -> Color(0xFF34D399)
-                                                    row.isToday -> sem.accentBlue
+                                                    row.isToday -> todayFg
                                                     else -> MiuixTheme.colorScheme.onSurfaceVariantSummary
                                                 },
                                                 maxLines = 1,
@@ -1009,8 +1052,12 @@ fun TimetablePage(
                                             )
                                         }
                                     } else {
-                                        val todayRowBg = if (row.isToday) sem.accentBlue.copy(alpha = if (sem.isDark) 0.10f else 0.07f) else Color.Transparent
-                                        val rowEmptyBorder = if (row.isToday) sem.accentBlue.copy(alpha = 0.30f) else emptyTileBorder
+                                        val todayRowBg = if (row.isToday) {
+                                            if (sem.isDark) Color.White.copy(alpha = 0.045f) else Color.Black.copy(alpha = 0.03f)
+                                        } else Color.Transparent
+                                        val rowEmptyBorder = if (row.isToday) {
+                                            if (sem.isDark) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.16f)
+                                        } else emptyTileBorder
                                         Row(
                                             modifier = Modifier
                                                 .width(totalGridWidth)

@@ -178,6 +178,7 @@ fun MainScreen(
         )
         val mainPagerState = rememberMainPagerState(pagerState = pagerState)
         var activeTouchCount by remember { mutableIntStateOf(0) }
+        var isTouchingTimetable by remember { mutableStateOf(false) }
         val scope = rememberCoroutineScope()
         var programmaticMenuTarget by remember { mutableStateOf(false) }
 
@@ -236,15 +237,15 @@ fun MainScreen(
         }
 
         val defaultViewConfig = LocalViewConfiguration.current
-        val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.5f)
+        val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.35f)
 
         val density = LocalDensity.current
         val baseFling = PagerDefaults.flingBehavior(
             state = pagerState,
             pagerSnapDistance = PagerSnapDistance.atMost(1),
-            snapPositionalThreshold = 0.35f
+            snapPositionalThreshold = 0.26f
         )
-        val minDeliberateVelocityPx = remember(density) { with(density) { 520.dp.toPx() } }
+        val minDeliberateVelocityPx = remember(density) { with(density) { 260.dp.toPx() } }
         val deliberateFling = remember(baseFling, pagerState, minDeliberateVelocityPx) {
             object : TargetedFlingBehavior {
                 override suspend fun ScrollScope.performFling(
@@ -322,10 +323,17 @@ fun MainScreen(
                                 label = "refresh_angle"
                             ).value
                         } else 0f
+                        val topBarName = if (uiState.isGuest) {
+                            uiState.studentDisplayName
+                        } else {
+                            uiState.centralUser?.displayName?.trim()?.takeIf { it.isNotEmpty() }
+                                ?: uiState.centralUser?.username?.trim()?.takeIf { it.isNotEmpty() }
+                                ?: uiState.studentDisplayName
+                        }
                         MainTopBar(
                             title = barTitle,
                             isInMenuSubview = isInMenuSubview,
-                            studentDisplayName = uiState.studentDisplayName,
+                            studentDisplayName = topBarName,
                             blurName = uiState.blurName,
                             customDisplayName = uiState.customDisplayName,
                             isGuest = uiState.isGuest,
@@ -406,7 +414,7 @@ fun MainScreen(
                         CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
                             HorizontalPager(
                                 state = pagerState,
-                                userScrollEnabled = !isInMenuSubview && !isFullscreenChatThread,
+                                userScrollEnabled = !isInMenuSubview && !isFullscreenChatThread && (!isTouchingTimetable || pagerState.isScrollInProgress),
                                 flingBehavior = deliberateFling,
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -420,6 +428,7 @@ fun MainScreen(
                                             viewModel = viewModel,
                                             bottomPadding = contentBottomPad,
                                             onLoadWeek = { offset, permanent -> viewModel.loadTimetableWeek(offset, permanent) },
+                                            onTimetableTouchChanged = { touching -> isTouchingTimetable = touching },
                                             onOpenMarksTab = {
                                                 val idx = visibleSlots.indexOf(NavSlot.MARKS)
                                                 if (idx >= 0) mainPagerState.animateToPage(idx)
@@ -733,7 +742,12 @@ private fun MainTopBar(
                 .height(56.dp)
                 .padding(horizontal = 10.dp)
         ) {
-            val maxPillWidth = ((maxWidth / 2f) - 36.dp).coerceIn(148.dp, 224.dp)
+            val showCenteredTitle = isInMenuSubview || maxWidth >= 520.dp
+            val maxPillWidth = if (showCenteredTitle) {
+                ((maxWidth / 2f) - 52.dp).coerceIn(148.dp, 260.dp)
+            } else {
+                (maxWidth - 56.dp).coerceAtLeast(180.dp)
+            }
             // Left: borderless Android-style Back button or flat Account Switcher directly on bar background
             Box(modifier = Modifier.align(Alignment.CenterStart)) {
                 if (isInMenuSubview) {
@@ -806,20 +820,22 @@ private fun MainTopBar(
                 }
             }
 
-            // Center: Geometrically centered page title
-            Text(
-                text = title,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold,
-                color = MiuixTheme.colorScheme.onSurface,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .widthIn(max = 164.dp)
-            )
+            // Center: Geometrically centered page title (hidden on compact root tabs so full account name fits)
+            if (showCenteredTitle) {
+                Text(
+                    text = title,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MiuixTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .widthIn(max = 180.dp)
+                )
+            }
 
             // Right: Refresh action button
             IconButton(

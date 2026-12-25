@@ -618,13 +618,7 @@ private fun TransitIdosPlannerTab(
     }
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = dismissStopInputs
-            ),
+        modifier = Modifier.fillMaxSize(),
         contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
     ) {
         Column(
@@ -632,10 +626,15 @@ private fun TransitIdosPlannerTab(
                 .fillMaxSize()
                 .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
         ) {
-            // Fixed top IDOS search panel (does NOT scroll with connections)
+            // Fixed top IDOS search panel (tap empty panel area to dismiss keyboard/dropdown without wrapping connections list)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = dismissStopInputs
+                    )
                     .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 6.dp)
             ) {
                 if (searchCollapsed && search.hasSearched && !editingFrom && !editingTo) {
@@ -2324,25 +2323,25 @@ private fun TransitSettingsTab(
 
     val windowLayout = LocalWindowLayout.current
     val focusManager = LocalFocusManager.current
+    val settingsListState = rememberLazyListState()
     BackHandler(enabled = fromResults.isNotEmpty() || toResults.isNotEmpty()) {
         fromResults = emptyList()
         toResults = emptyList()
         focusManager.clearFocus()
     }
+    LaunchedEffect(settingsListState.isScrollInProgress) {
+        if (settingsListState.isScrollInProgress && (fromResults.isNotEmpty() || toResults.isNotEmpty())) {
+            fromResults = emptyList()
+            toResults = emptyList()
+            focusManager.clearFocus()
+        }
+    }
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {
-                fromResults = emptyList()
-                toResults = emptyList()
-                focusManager.clearFocus()
-            },
+        modifier = Modifier.fillMaxSize(),
         contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
     ) {
     LazyColumn(
+        state = settingsListState,
         modifier = Modifier
             .fillMaxSize()
             .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)

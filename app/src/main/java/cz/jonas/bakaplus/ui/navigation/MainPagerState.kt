@@ -1,5 +1,7 @@
 package cz.jonas.bakaplus.ui.navigation
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.pager.PagerState
@@ -70,11 +72,18 @@ class MainPagerState(
                 if (animatePageChanges()) {
                     // For multi-page jumps, snap adjacent first so skipped heavy tabs aren't composed mid-animation
                     val cur = pagerState.currentPage
-                    if (abs(targetIndex - cur) > 1) {
+                    val isMultiPage = abs(targetIndex - cur) > 1
+                    if (isMultiPage) {
                         val stepFrom = if (targetIndex > cur) targetIndex - 1 else targetIndex + 1
                         pagerState.scrollToPage(stepFrom)
                     }
-                    pagerState.springAnimateToPage(targetIndex)
+                    pagerState.animateScrollToPage(
+                        page = targetIndex,
+                        animationSpec = tween(
+                            durationMillis = if (isMultiPage) 150 else 190,
+                            easing = FastOutSlowInEasing
+                        )
+                    )
                 } else {
                     pagerState.scrollToPage(targetIndex)
                 }
@@ -236,28 +245,25 @@ fun Modifier.blockPagerHorizontalDrag(slopMultiplier: Float = 1.05f): Modifier =
     }
 
 /**
- * Strictly blocks all horizontal/diagonal drags inside a container (such as the timetable grid)
- * from ever reaching an ancestor HorizontalPager, while still letting child horizontal/vertical
- * scrollables and clickable tiles handle events first on PointerEventPass.Main.
+ * Protects a 2D-scrollable container (such as the timetable grid) from leaking drags to an
+ * ancestor HorizontalPager WITHOUT ever consuming touch events before inner scrollables or
+ * clickable tiles receive them. Tracks active pointers on PointerEventPass.Initial so the
+ * host pager can disable userScrollEnabled cleanly, and absorbs leftover horizontal velocity
+ * via NestedScrollConnection.
  */
-fun Modifier.blockAllHorizontalPagerDrag(): Modifier = this
+fun Modifier.protectGridFromPager(onTouchChanged: (Boolean) -> Unit): Modifier = this
     .nestedScroll(HorizontalPagerDragBlocker)
     .pointerInput(Unit) {
-        val threshold = viewConfiguration.touchSlop * 0.45f
         awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
-            val startPos = down.position
-            do {
-                val event = awaitPointerEvent(pass = PointerEventPass.Main)
-                val change = event.changes.firstOrNull { it.id == down.id }
-                if (change != null && change.pressed && !change.isConsumed) {
-                    val absX = abs(change.position.x - startPos.x)
-                    val absY = abs(change.position.y - startPos.y)
-                    if (absX > threshold && absX >= absY * 0.65f) {
-                        change.consume()
-                    }
-                }
-            } while (event.changes.any { it.pressed })
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            onTouchChanged(true)
+            try {
+                do {
+                    val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                } while (event.changes.any { it.pressed })
+            } finally {
+                onTouchChanged(false)
+            }
         }
     }
 
