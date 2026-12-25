@@ -84,6 +84,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -172,6 +173,7 @@ private data class PrecomputedLessonTile(
     val canceled: Boolean,
     val bg: Color,
     val borderColor: Color,
+    val borderWidthDp: Float = 1f,
     val textColor: Color
 )
 
@@ -231,6 +233,7 @@ fun TimetablePage(
     }
 
     val onSurface = MiuixTheme.colorScheme.onSurface
+    val baseCardSurface = MiuixTheme.colorScheme.surfaceContainer
     val precomputedRows = remember(
         grid,
         uiState.activeHomeworks,
@@ -238,6 +241,7 @@ fun TimetablePage(
         uiState.isPermanentTimetable,
         sem.isDark,
         onSurface,
+        baseCardSurface,
         todayIso
     ) {
         val hwByDate = HashMap<String, MutableList<String>>()
@@ -277,26 +281,46 @@ fun TimetablePage(
                             }
                             val bg: Color
                             val borderColor: Color
+                            val borderWidthDp: Float
                             val textColor: Color
+                            // In dark mode the outer timetable card is pure AMOLED black, so
+                            // composite translucent status fills over the original #1A1A20 card
+                            // surface to preserve their exact original tint and brightness.
                             when {
                                 canceled -> {
-                                    bg = if (!sem.isDark) Color(0xFF10B981).copy(alpha = 0.12f) else Color(0xFF22C55E).copy(alpha = 0.20f)
+                                    bg = if (!sem.isDark) {
+                                        Color(0xFF10B981).copy(alpha = 0.12f)
+                                    } else {
+                                        Color(0xFF22C55E).copy(alpha = 0.20f).compositeOver(baseCardSurface)
+                                    }
                                     borderColor = if (!sem.isDark) Color(0xFF10B981).copy(alpha = 0.35f) else Color(0xFF22C55E).copy(alpha = 0.45f)
+                                    borderWidthDp = 1f
                                     textColor = if (!sem.isDark) Color(0xFF047857) else Color(0xFF4ADE80)
                                 }
                                 changed -> {
-                                    bg = if (!sem.isDark) Color(0xFFF43F5E).copy(alpha = 0.12f) else Color(0xFFEF4444).copy(alpha = 0.20f)
-                                    borderColor = if (recorded) Color(0xFF38BDF8).copy(alpha = 0.65f) else Color(0xFFEF4444).copy(alpha = 0.45f)
+                                    bg = if (!sem.isDark) {
+                                        Color(0xFFF43F5E).copy(alpha = 0.12f)
+                                    } else {
+                                        Color(0xFFEF4444).copy(alpha = 0.20f).compositeOver(baseCardSurface)
+                                    }
+                                    borderColor = if (recorded) Color(0xFF38BDF8).copy(alpha = 0.60f) else Color(0xFFEF4444).copy(alpha = 0.45f)
+                                    borderWidthDp = if (recorded) 2f else 1f
                                     textColor = if (!sem.isDark) Color(0xFFBE123C) else Color(0xFFF87171)
                                 }
                                 recorded -> {
-                                    bg = if (!sem.isDark) Color(0xFF0EA5E9).copy(alpha = 0.12f) else Color(0xFF38BDF8).copy(alpha = 0.14f)
-                                    borderColor = if (!sem.isDark) Color(0xFF0EA5E9).copy(alpha = 0.35f) else Color(0xFF38BDF8).copy(alpha = 0.38f)
-                                    textColor = if (!sem.isDark) Color(0xFF075985) else Color(0xFF7DD3FC)
+                                    bg = if (!sem.isDark) {
+                                        Color(0xFF0EA5E9).copy(alpha = 0.12f)
+                                    } else {
+                                        Color(0xFF38BDF8).copy(alpha = 0.18f).compositeOver(baseCardSurface)
+                                    }
+                                    borderColor = if (!sem.isDark) Color(0xFF0EA5E9).copy(alpha = 0.35f) else Color(0xFF7DD3FC).copy(alpha = 0.40f)
+                                    borderWidthDp = 1f
+                                    textColor = if (!sem.isDark) Color(0xFF075985) else Color(0xFFBAE6FD)
                                 }
                                 else -> {
                                     bg = if (!sem.isDark) Color(0xFFF1F5F9) else Color(0xFF24242C)
                                     borderColor = if (!sem.isDark) Color(0xFFE2E8F0) else Color.White.copy(alpha = 0.12f)
+                                    borderWidthDp = 1f
                                     textColor = onSurface
                                 }
                             }
@@ -311,6 +335,7 @@ fun TimetablePage(
                                 canceled = canceled,
                                 bg = bg,
                                 borderColor = borderColor,
+                                borderWidthDp = borderWidthDp,
                                 textColor = textColor
                             )
                         }
@@ -814,6 +839,7 @@ fun TimetablePage(
                                 holidayRows.forEach { row ->
                                     val todayFg = if (sem.isDark) Color.White else Color(0xFF111827)
                                     val freeBg = when {
+                                        row.isReditelske && sem.isDark -> Color(0xFF22C55E).copy(alpha = 0.14f).compositeOver(baseCardSurface)
                                         row.isReditelske -> Color(0xFF22C55E).copy(alpha = 0.14f)
                                         row.isToday && sem.isDark -> Color.White.copy(alpha = 0.06f)
                                         row.isToday -> Color(0xFF111827).copy(alpha = 0.05f)
@@ -1017,6 +1043,7 @@ fun TimetablePage(
                                     if (row.isFreeDay) {
                                         val todayFg = if (sem.isDark) Color.White else Color(0xFF111827)
                                         val freeBg = when {
+                                            row.isReditelske && sem.isDark -> Color(0xFF22C55E).copy(alpha = 0.14f).compositeOver(baseCardSurface)
                                             row.isReditelske -> Color(0xFF22C55E).copy(alpha = 0.14f)
                                             row.isToday && sem.isDark -> Color.White.copy(alpha = 0.06f)
                                             row.isToday -> Color(0xFF111827).copy(alpha = 0.05f)
@@ -2437,7 +2464,7 @@ private fun MatrixLessonTileFast(
             .drawBehind {
                 val cr = CornerRadius(12.dp.toPx())
                 drawRoundRect(color = tile.bg, cornerRadius = cr, size = Size(size.width, size.height))
-                drawRoundRect(color = tile.borderColor, cornerRadius = cr, style = Stroke(width = 1.dp.toPx()))
+                drawRoundRect(color = tile.borderColor, cornerRadius = cr, style = Stroke(width = tile.borderWidthDp.dp.toPx()))
             }
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
