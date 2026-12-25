@@ -154,6 +154,8 @@ import java.util.Locale
 private val timeFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("H:mm").withZone(ZoneId.systemDefault())
 private val czLocale: Locale = Locale.forLanguageTag("cs-CZ")
 private val districtSuffixRegex = Regex(",\\s*(okr\\.|okres)\\s+.*$", RegexOption.IGNORE_CASE)
+private val badgeDashEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f), 0f)
+private val lineDashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f), 0f)
 
 private fun compactStopLabel(name: String): String {
     val clean = name.trim()
@@ -1791,7 +1793,7 @@ private fun TransitConnectionCard(
                                             cornerRadius = CornerRadius(6.dp.toPx()),
                                             style = Stroke(
                                                 width = 1.dp.toPx(),
-                                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f), 0f)
+                                                pathEffect = badgeDashEffect
                                             )
                                         )
                                     }
@@ -2203,7 +2205,7 @@ private fun TransitConnectionCard(
                                             start = Offset(size.width / 2f, 0f),
                                             end = Offset(size.width / 2f, size.height),
                                             strokeWidth = 2.5.dp.toPx(),
-                                            pathEffect = if (isWalkGap) PathEffect.dashPathEffect(floatArrayOf(6f, 5f), 0f) else null
+                                            pathEffect = if (isWalkGap) lineDashEffect else null
                                         )
                                     }
                                 }

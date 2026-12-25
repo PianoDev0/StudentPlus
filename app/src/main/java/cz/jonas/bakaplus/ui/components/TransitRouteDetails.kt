@@ -73,6 +73,8 @@ private val detailsCommaRegex = Regex("\\s*,\\s*")
 private val WalkAccent = Color(0xFFF59E0B)
 private val RailAccent = Color(0xFF06B6D4)
 private val TramAccent = Color(0xFF8B5CF6)
+private val WalkCardDashEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+private val LegendDashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f), 0f)
 
 internal fun transitModeLabel(mode: String): String = when {
     mode.contains("RAIL", true) || mode.contains("TRAIN", true) -> "Vlak"
@@ -192,7 +194,7 @@ fun TransitRouteDetails(
                                 cornerRadius = CornerRadius(10.dp.toPx()),
                                 style = Stroke(
                                     width = 1.dp.toPx(),
-                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                                    pathEffect = WalkCardDashEffect
                                 )
                             )
                         }
@@ -575,7 +577,7 @@ private fun LegendChip(
                     start = Offset(0f, size.height / 2f),
                     end = Offset(size.width, size.height / 2f),
                     strokeWidth = 3.dp.toPx(),
-                    pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(6f, 5f), 0f) else null
+                    pathEffect = if (dashed) LegendDashEffect else null
                 )
             }
         }
