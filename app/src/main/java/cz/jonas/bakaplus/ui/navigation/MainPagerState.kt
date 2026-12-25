@@ -68,6 +68,12 @@ class MainPagerState(
             val myJob = coroutineContext.job
             try {
                 if (animatePageChanges()) {
+                    // For multi-page jumps, snap adjacent first so skipped heavy tabs aren't composed mid-animation
+                    val cur = pagerState.currentPage
+                    if (abs(targetIndex - cur) > 1) {
+                        val stepFrom = if (targetIndex > cur) targetIndex - 1 else targetIndex + 1
+                        pagerState.scrollToPage(stepFrom)
+                    }
                     pagerState.springAnimateToPage(targetIndex)
                 } else {
                     pagerState.scrollToPage(targetIndex)
@@ -147,8 +153,10 @@ fun Modifier.enforceHorizontalSwipeAngle(
                 } else if (absX > baseSlop * minHorizontalSlopMultiplier && absX >= absY * minAxisRatio) {
                     state = 1
                 }
+            } else if (state == -1 && absX > absY * 1.35f) {
+                state = 0
             }
-            if (state == -1 && !change.isConsumed) {
+            if (state == -1 && absY >= absX * 1.1f && !change.isConsumed) {
                 change.consume()
             }
         }
@@ -212,12 +220,40 @@ fun Modifier.blockPagerHorizontalDrag(slopMultiplier: Float = 1.05f): Modifier =
                 val event = awaitPointerEvent(pass = PointerEventPass.Main)
                 val change = event.changes.firstOrNull { it.id == down.id }
                 if (change != null && change.pressed) {
-                    val dx = change.position.x - startPos.x
-                    val dy = change.position.y - startPos.y
-                    if (!blockHorizontal && abs(dx) > threshold && abs(dx) > abs(dy)) {
+                    val absX = abs(change.position.x - startPos.x)
+                    val absY = abs(change.position.y - startPos.y)
+                    if (!blockHorizontal && absX > threshold && absX > absY * 1.25f) {
                         blockHorizontal = true
+                    } else if (blockHorizontal && absY > absX * 1.15f) {
+                        blockHorizontal = false
                     }
                     if (blockHorizontal && !change.isConsumed) {
+                        change.consume()
+                    }
+                }
+            } while (event.changes.any { it.pressed })
+        }
+    }
+
+/**
+ * Strictly blocks all horizontal/diagonal drags inside a container (such as the timetable grid)
+ * from ever reaching an ancestor HorizontalPager, while still letting child horizontal/vertical
+ * scrollables and clickable tiles handle events first on PointerEventPass.Main.
+ */
+fun Modifier.blockAllHorizontalPagerDrag(): Modifier = this
+    .nestedScroll(HorizontalPagerDragBlocker)
+    .pointerInput(Unit) {
+        val threshold = viewConfiguration.touchSlop * 0.45f
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
+            val startPos = down.position
+            do {
+                val event = awaitPointerEvent(pass = PointerEventPass.Main)
+                val change = event.changes.firstOrNull { it.id == down.id }
+                if (change != null && change.pressed && !change.isConsumed) {
+                    val absX = abs(change.position.x - startPos.x)
+                    val absY = abs(change.position.y - startPos.y)
+                    if (absX > threshold && absX >= absY * 0.65f) {
                         change.consume()
                     }
                 }

@@ -253,7 +253,7 @@ fun KomensScreen(
                 state = pagerState,
                 userScrollEnabled = true,
                 flingBehavior = PagerDefaults.flingBehavior(state = pagerState, snapPositionalThreshold = 0.30f),
-                beyondViewportPageCount = 2,
+                beyondViewportPageCount = 1,
                 modifier = Modifier.weight(1f).fillMaxWidth()
             ) { activeTab ->
                 CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {

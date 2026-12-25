@@ -39,6 +39,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -732,74 +733,46 @@ private fun MainTopBar(
                 .height(56.dp)
                 .padding(horizontal = 10.dp)
         ) {
-            val maxPillWidth = ((maxWidth / 2f) - 40.dp).coerceIn(148.dp, 220.dp)
-            // Left: Back button (when inside menu subview) or Account Switcher pill
+            val maxPillWidth = ((maxWidth / 2f) - 36.dp).coerceIn(148.dp, 224.dp)
+            // Left: borderless Android-style Back button or flat Account Switcher directly on bar background
             Box(modifier = Modifier.align(Alignment.CenterStart)) {
                 if (isInMenuSubview) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp))
-                            .border(
-                                width = 1.dp,
-                                color = MiuixTheme.colorScheme.onSurface.copy(alpha = if (sem.isDark) 0.10f else 0.08f),
-                                shape = RoundedCornerShape(12.dp)
-                            )
-                            .clickable(onClick = onBack)
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
+                    IconButton(onClick = onBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Zpět",
-                            tint = MiuixTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "Zpět",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MiuixTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            softWrap = false
+                            tint = MiuixTheme.colorScheme.onSurface
                         )
                     }
                 } else {
                     Row(
                         modifier = Modifier
                             .widthIn(max = maxPillWidth)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp))
-                            .border(
-                                width = 1.dp,
-                                color = MiuixTheme.colorScheme.onSurface.copy(alpha = if (sem.isDark) 0.10f else 0.08f),
-                                shape = RoundedCornerShape(12.dp)
-                            )
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable(onClick = onOpenAccountSwitcher)
-                            .padding(start = 4.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
+                            .padding(horizontal = 6.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(20.dp)
-                                .background(sem.accentBlue.copy(alpha = 0.16f), RoundedCornerShape(6.dp)),
+                                .size(24.dp)
+                                .background(sem.accentBlue.copy(alpha = 0.14f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Person,
                                 contentDescription = null,
                                 tint = sem.accentBlue,
-                                modifier = Modifier.size(12.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                         }
                         val headerName = if (blurName) customDisplayName.trim() else studentDisplayName.ifBlank { "Student" }
                         if (headerName.isNotBlank()) {
                             Text(
                                 text = headerName,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 color = MiuixTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 softWrap = false,
@@ -810,7 +783,7 @@ private fun MainTopBar(
                         if (isGuest) {
                             Box(
                                 modifier = Modifier
-                                    .background(sem.accentBlue.copy(alpha = 0.16f), RoundedCornerShape(5.dp))
+                                    .background(sem.accentBlue.copy(alpha = 0.14f), RoundedCornerShape(4.dp))
                                     .padding(horizontal = 4.dp, vertical = 1.dp)
                             ) {
                                 Text(
@@ -827,7 +800,7 @@ private fun MainTopBar(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
                             contentDescription = null,
                             tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.size(13.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
@@ -836,8 +809,8 @@ private fun MainTopBar(
             // Center: Geometrically centered page title
             Text(
                 text = title,
-                fontSize = 16.5.sp,
-                fontWeight = FontWeight.Black,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
                 color = MiuixTheme.colorScheme.onSurface,
                 maxLines = 1,
                 softWrap = false,
@@ -845,7 +818,7 @@ private fun MainTopBar(
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .widthIn(max = 160.dp)
+                    .widthIn(max = 164.dp)
             )
 
             // Right: Refresh action button

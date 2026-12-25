@@ -4,23 +4,29 @@ import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,11 +38,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -76,10 +84,14 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -108,6 +120,9 @@ import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.TransitRouteDetails
 import cz.jonas.bakaplus.ui.components.TransitSkeleton
 import cz.jonas.bakaplus.ui.components.rememberCurrentMinute
+import cz.jonas.bakaplus.ui.components.transitModeColor
+import cz.jonas.bakaplus.ui.components.transitModeIcon
+import cz.jonas.bakaplus.ui.components.transitModeLabel
 import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
 import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
 import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
@@ -573,8 +588,43 @@ private fun TransitIdosPlannerTab(
         }.joinToString(" · ")
     }
 
+    val dismissStopInputs: () -> Unit = {
+        if (fromQuery.isBlank() && savedFromQuery.isNotEmpty()) {
+            fromQuery = savedFromQuery
+            val restored = savedFromStop
+            if (restored != null) viewModel.updateTransitSearch { it.copy(fromStop = restored) }
+        }
+        if (toQuery.isBlank() && savedToQuery.isNotEmpty()) {
+            toQuery = savedToQuery
+            val restored = savedToStop
+            if (restored != null) viewModel.updateTransitSearch { it.copy(toStop = restored) }
+        }
+        editingFrom = false
+        editingTo = false
+        fromResults = emptyList()
+        toResults = emptyList()
+        focusManager.clearFocus()
+    }
+
+    BackHandler(enabled = fromFocused || toFocused || editingFrom || editingTo) {
+        dismissStopInputs()
+    }
+
+    // Dismiss keyboard & stop dropdown automatically when scrolling connections list
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress && (fromFocused || toFocused || editingFrom || editingTo)) {
+            dismissStopInputs()
+        }
+    }
+
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = dismissStopInputs
+            ),
         contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
     ) {
         Column(
@@ -821,9 +871,15 @@ private fun TransitIdosPlannerTab(
                             }
                         }
 
-                        // Inline autocomplete suggestions for Odkud
+                        // Inline autocomplete suggestions for Odkud (scrollable so it never traps scroll or overflows)
                         if (editingFrom && (searchingFrom || fromResults.isNotEmpty())) {
-                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 200.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
                                 Text(
                                     text = if (searchingFrom) "Hledám výchozí zastávku…" else "Vyber výchozí zastávku:",
                                     fontSize = 11.sp,
@@ -844,9 +900,15 @@ private fun TransitIdosPlannerTab(
                             }
                         }
 
-                        // Inline autocomplete suggestions for Kam
+                        // Inline autocomplete suggestions for Kam (scrollable so it never traps scroll or overflows)
                         if (editingTo && (searchingTo || toResults.isNotEmpty())) {
-                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 200.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
                                 Text(
                                     text = if (searchingTo) "Hledám cílovou zastávku…" else "Vyber cílovou zastávku:",
                                     fontSize = 11.sp,
@@ -1462,12 +1524,16 @@ private fun TransitIdosPlannerTab(
                                 val isPinned = activePinned?.key == key
                                 val connDate = transitLocalDate(conn.firstBoardTime.ifBlank { conn.startTime })
                                 val canPin = connDate == null || connDate == today
+                                val isSlovakConn = search.fromStop?.country.equals("SK", ignoreCase = true) ||
+                                    search.toStop?.country.equals("SK", ignoreCase = true) ||
+                                    search.idosUrl.contains("cp.sk", ignoreCase = true)
                                 TransitConnectionCard(
                                     conn = conn,
                                     nowMinute = nowMinute,
                                     expanded = expanded,
                                     isPinned = isPinned,
                                     canPin = canPin,
+                                    isSlovak = isSlovakConn,
                                     onTogglePin = {
                                         haptic("confirm")
                                         viewModel.pinTransitConnection(conn)
@@ -1640,6 +1706,7 @@ private fun IdosQuickChip(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TransitConnectionCard(
     conn: TransitConnection,
@@ -1647,10 +1714,12 @@ private fun TransitConnectionCard(
     expanded: Boolean,
     isPinned: Boolean = false,
     canPin: Boolean = true,
+    isSlovak: Boolean = false,
     onTogglePin: () -> Unit = {},
     onClick: () -> Unit
 ) {
     val sem = LocalStudentColors.current
+    val walkAccent = Color(0xFFF59E0B)
     val boardIso = conn.firstBoardTime.ifBlank { conn.startTime }
     val (countdown, departed) = countdownText(boardIso, nowMinute)
     val transfersText = when (conn.transfers) {
@@ -1659,6 +1728,7 @@ private fun TransitConnectionCard(
         else -> "${conn.transfers} přestupy"
     }
     val transitLegs = remember(conn.legs) { conn.legs.filter { !it.isWalk } }
+    val hasWalk = remember(conn.legs) { conn.legs.any { it.isWalk } }
     val firstTransit = transitLegs.firstOrNull() ?: conn.legs.firstOrNull()
     val lastTransit = transitLegs.lastOrNull() ?: conn.legs.lastOrNull()
     val originName = remember(conn.firstStopName, firstTransit?.from) {
@@ -1680,24 +1750,85 @@ private fun TransitConnectionCard(
         onClick = onClick
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            // Top row: line pills + countdown + optional pin
+            // Top row: visual journey strip (ride vs walk pills) + countdown + optional pin + chevron
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.weight(1f).padding(end = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
                 ) {
-                    conn.summaryLines.take(5).forEach { line ->
-                        Box(
-                            modifier = Modifier
-                                .background(sem.accentBlue.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
-                                .padding(horizontal = 7.dp, vertical = 2.dp)
-                        ) {
-                            Text(line, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = sem.accentBlue, maxLines = 1)
+                    val stripLegs = remember(conn.legs) {
+                        conn.legs.filter { !it.isWalk || legMinutes(it) >= 1 }.take(6)
+                    }
+                    stripLegs.forEachIndexed { idx, leg ->
+                        if (idx > 0) {
+                            Text(
+                                text = "›",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f)
+                            )
+                        }
+                        if (leg.isWalk) {
+                            Row(
+                                modifier = Modifier
+                                    .background(walkAccent.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
+                                    .drawBehind {
+                                        drawRoundRect(
+                                            color = walkAccent.copy(alpha = 0.45f),
+                                            cornerRadius = CornerRadius(6.dp.toPx()),
+                                            style = Stroke(
+                                                width = 1.dp.toPx(),
+                                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f), 0f)
+                                            )
+                                        )
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = transitModeIcon("WALK", true),
+                                    contentDescription = "Chůze pěšky",
+                                    tint = walkAccent,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = "${legMinutes(leg)}m",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = walkAccent,
+                                    maxLines = 1
+                                )
+                            }
+                        } else {
+                            val modeCol = transitModeColor(leg.mode, false, sem.accentBlue)
+                            Row(
+                                modifier = Modifier
+                                    .background(modeCol.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = transitModeIcon(leg.mode, false),
+                                    contentDescription = transitModeLabel(leg.mode),
+                                    tint = modeCol,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = leg.line.ifBlank { transitModeLabel(leg.mode) },
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = modeCol,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
@@ -2020,57 +2151,86 @@ private fun TransitConnectionCard(
                             )
                         }
 
-                        // Transfer gap row between leg i and leg i+1
+                        // Transfer / walk gap row between leg i and leg i+1
                         if (!isLast) {
                             val nextLeg = transitLegs[i + 1]
                             val waitMin = minutesBetweenIso(leg.endTime, nextLeg.startTime)?.coerceAtLeast(0)
                             val curRawIdx = transitIndices.getOrNull(i)
                             val nextRawIdx = transitIndices.getOrNull(i + 1)
-                            val walkMin = if (curRawIdx != null && nextRawIdx != null && nextRawIdx > curRawIdx + 1) {
-                                conn.legs.subList(curRawIdx + 1, nextRawIdx)
-                                    .filter { it.isWalk }
-                                    .sumOf { legMinutes(it) }
-                            } else {
-                                0
-                            }
+                            val walkLegs = if (curRawIdx != null && nextRawIdx != null && nextRawIdx > curRawIdx + 1) {
+                                conn.legs.subList(curRawIdx + 1, nextRawIdx).filter { it.isWalk }
+                            } else emptyList()
+                            val walkMin = walkLegs.sumOf { legMinutes(it) }
+                            val walkDist = walkLegs.mapNotNull { it.distanceM }.sum()
+                            val isWalkGap = walkMin > 0
+                            val tightTransfer = waitMin != null && waitMin <= 4
+                            val gapColor = if (isWalkGap || tightTransfer) walkAccent else MiuixTheme.colorScheme.onSurfaceVariantSummary
                             val transferText = when {
-                                walkMin > 0 && waitMin != null -> "Přestup $waitMin min (pěšky $walkMin min)"
-                                waitMin != null -> "Přestup $waitMin min"
+                                isWalkGap && walkDist > 0 && waitMin != null ->
+                                    "Přestup $waitMin min · pěšky $walkMin min ($walkDist m)"
+                                isWalkGap && waitMin != null ->
+                                    "Přestup $waitMin min · pěšky $walkMin min"
+                                isWalkGap ->
+                                    "Pěšky $walkMin min"
+                                waitMin != null && tightTransfer ->
+                                    "Přestup $waitMin min (těsný)"
+                                waitMin != null ->
+                                    "Přestup $waitMin min"
                                 else -> "Přestup"
                             }
-                            val tightTransfer = waitMin != null && waitMin <= 4
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Spacer(Modifier.width(48.dp))
                                 Box(
-                                    modifier = Modifier.width(8.dp).height(18.dp),
+                                    modifier = Modifier.width(8.dp).height(20.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(2.dp)
-                                            .height(18.dp)
-                                            .background(MiuixTheme.colorScheme.outline.copy(alpha = 0.25f))
+                                    Canvas(modifier = Modifier.width(3.dp).height(20.dp)) {
+                                        drawLine(
+                                            color = gapColor.copy(alpha = 0.7f),
+                                            start = Offset(size.width / 2f, 0f),
+                                            end = Offset(size.width / 2f, size.height),
+                                            strokeWidth = 2.5.dp.toPx(),
+                                            pathEffect = if (isWalkGap) PathEffect.dashPathEffect(floatArrayOf(6f, 5f), 0f) else null
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .background(gapColor.copy(alpha = if (isWalkGap || tightTransfer) 0.14f else 0.10f), RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = if (isWalkGap) transitModeIcon("WALK", true) else Icons.Rounded.SwapHoriz,
+                                        contentDescription = null,
+                                        tint = gapColor,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Text(
+                                        text = transferText,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = gapColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Text(
-                                    text = transferText,
-                                    fontSize = 11.sp,
-                                    fontWeight = if (tightTransfer) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (tightTransfer) Color(0xFFF59E0B) else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
                             }
                         }
                     }
 
                     Text(
-                        text = "Celkem ${formatDurationMin(conn.durationMin)} • $transfersText",
+                        text = buildString {
+                            append("Celkem ${formatDurationMin(conn.durationMin)} • $transfersText")
+                            if (hasWalk) append(" • zahrnuje chůzi")
+                        },
                         fontSize = 11.5.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.padding(top = 4.dp)
@@ -2084,7 +2244,11 @@ private fun TransitConnectionCard(
                 exit = shrinkVertically() + fadeOut()
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TransitRouteDetails(legs = conn.legs)
+                    TransitRouteDetails(
+                        legs = conn.legs,
+                        connection = conn,
+                        isSlovak = isSlovak
+                    )
                     if (canPin) {
                         Box(
                             modifier = Modifier
@@ -2159,8 +2323,23 @@ private fun TransitSettingsTab(
     }
 
     val windowLayout = LocalWindowLayout.current
+    val focusManager = LocalFocusManager.current
+    BackHandler(enabled = fromResults.isNotEmpty() || toResults.isNotEmpty()) {
+        fromResults = emptyList()
+        toResults = emptyList()
+        focusManager.clearFocus()
+    }
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {
+                fromResults = emptyList()
+                toResults = emptyList()
+                focusManager.clearFocus()
+            },
         contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
     ) {
     LazyColumn(
