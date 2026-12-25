@@ -38,6 +38,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -471,7 +472,7 @@ private fun TransitIdosPlannerTab(
     // Header item count inside bottom LazyColumn before resultRows (floating top loader never shifts indices)
     val headerItemsCount = if (activePinned != null) 1 else 0
 
-    // Jump-free scroll anchoring when earlier connections are prepended
+    // Jump-free scroll anchoring when earlier connections are prepended (never hijack an active finger drag)
     LaunchedEffect(search.connections.size, firstConnKey) {
         val curSize = search.connections.size
         if (curSize > prevConnCount && prevConnCount > 0 && firstConnKey != prevFirstConnKey && prevFirstConnKey != null) {
@@ -481,7 +482,7 @@ private fun TransitIdosPlannerTab(
             if (anchorRowIdx >= 0) {
                 val targetIndex = (headerItemsCount + anchorRowIdx).coerceAtLeast(0)
                 val wasAtVeryTop = listState.firstVisibleItemIndex <= headerItemsCount && listState.firstVisibleItemScrollOffset == 0
-                if (wasAtVeryTop) {
+                if (wasAtVeryTop && !listState.isScrollInProgress) {
                     listState.scrollToItem(targetIndex, 0)
                     if (targetIndex > headerItemsCount) {
                         listState.animateScrollToItem((targetIndex - 1).coerceAtLeast(0))
@@ -610,9 +611,15 @@ private fun TransitIdosPlannerTab(
         dismissStopInputs()
     }
 
-    // Dismiss keyboard & stop dropdown automatically when scrolling connections list
+    // Wait until a scroll gesture finishes before collapsing suggestions so layout height never shifts mid-drag
+    var scrolledWhileEditing by remember { mutableStateOf(false) }
     LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress && (fromFocused || toFocused || editingFrom || editingTo)) {
+        if (listState.isScrollInProgress) {
+            if (fromFocused || toFocused || editingFrom || editingTo) {
+                scrolledWhileEditing = true
+            }
+        } else if (scrolledWhileEditing) {
+            scrolledWhileEditing = false
             dismissStopInputs()
         }
     }
@@ -1350,13 +1357,13 @@ private fun TransitIdosPlannerTab(
                     .weight(1f)
                     .fillMaxWidth()
             ) {
+            val connectionsOverscroll = rememberOverscrollEffect()
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .overScrollVertical()
                     .nestedScroll(infiniteScrollConnection),
-                overscrollEffect = null,
+                overscrollEffect = connectionsOverscroll,
                 contentPadding = PaddingValues(
                     start = 12.dp,
                     end = 12.dp,
@@ -1640,6 +1647,7 @@ private fun IdosStopInputBox(
                 keyboardActions = KeyboardActions(onAny = { onImeAction() }),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .blockPagerHorizontalDrag()
                     .onFocusChanged { onFocusChanged(it.isFocused) }
             )
         }
@@ -2340,13 +2348,13 @@ private fun TransitSettingsTab(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
     ) {
+    val settingsOverscroll = rememberOverscrollEffect()
     LazyColumn(
         state = settingsListState,
         modifier = Modifier
             .fillMaxSize()
-            .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
-            .overScrollVertical(),
-        overscrollEffect = null,
+            .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier),
+        overscrollEffect = settingsOverscroll,
         contentPadding = PaddingValues(
             start = 12.dp,
             end = 12.dp,
