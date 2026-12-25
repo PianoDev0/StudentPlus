@@ -38,7 +38,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -125,7 +124,6 @@ import cz.jonas.bakaplus.ui.components.transitModeColor
 import cz.jonas.bakaplus.ui.components.transitModeIcon
 import cz.jonas.bakaplus.ui.components.transitModeLabel
 import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
-import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
 import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
@@ -154,13 +152,18 @@ import java.util.Locale
 private val timeFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("H:mm").withZone(ZoneId.systemDefault())
 private val czLocale: Locale = Locale.forLanguageTag("cs-CZ")
 private val districtSuffixRegex = Regex(",\\s*(okr\\.|okres)\\s+.*$", RegexOption.IGNORE_CASE)
+private val commaSpaceRegex = Regex("\\s*,\\s*")
 private val badgeDashEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f), 0f)
 private val lineDashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f), 0f)
 
 private fun compactStopLabel(name: String): String {
     val clean = name.trim()
     if (clean.isEmpty()) return ""
-    return clean.replace(districtSuffixRegex, "").trim().ifBlank { clean }
+    return clean
+        .replace(districtSuffixRegex, "")
+        .replace(commaSpaceRegex, ", ")
+        .trim()
+        .ifBlank { clean }
 }
 
 private fun formatTransitClock(iso: String): String = runCatching {
@@ -259,7 +262,7 @@ fun TransitScreen(
     }
 
     val defaultViewConfig = LocalViewConfiguration.current
-    val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.25f)
+    val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.65f)
 
     Box(modifier = Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
@@ -271,7 +274,7 @@ fun TransitScreen(
                 modifier = Modifier.fillMaxSize()
             ) { activeTab ->
                 CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
-                    Box(modifier = Modifier.fillMaxSize().enforceHorizontalSwipeAngle()) {
+                    Box(modifier = Modifier.fillMaxSize()) {
                         if (activeTab == 0) {
                             TransitIdosPlannerTab(
                                 uiState = uiState,
@@ -1359,13 +1362,12 @@ private fun TransitIdosPlannerTab(
                     .weight(1f)
                     .fillMaxWidth()
             ) {
-            val connectionsOverscroll = rememberOverscrollEffect()
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
                     .nestedScroll(infiniteScrollConnection),
-                overscrollEffect = connectionsOverscroll,
+                overscrollEffect = null,
                 contentPadding = PaddingValues(
                     start = 12.dp,
                     end = 12.dp,
@@ -2350,13 +2352,12 @@ private fun TransitSettingsTab(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
     ) {
-    val settingsOverscroll = rememberOverscrollEffect()
     LazyColumn(
         state = settingsListState,
         modifier = Modifier
             .fillMaxSize()
             .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier),
-        overscrollEffect = settingsOverscroll,
+        overscrollEffect = null,
         contentPadding = PaddingValues(
             start = 12.dp,
             end = 12.dp,
