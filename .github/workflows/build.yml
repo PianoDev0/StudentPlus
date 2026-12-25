@@ -17,6 +17,11 @@ jobs:
     permissions:
       contents: write
 
+    env:
+      REPO_NAME: Student+ Native
+      BRANCH: ${{ github.ref_name }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,25 +36,52 @@ jobs:
         run: |
           GRADLE_VER=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
           VERSION="v${GRADLE_VER:-1.0.0}"
-          echo "tag=$VERSION" >> $GITHUB_OUTPUT
+          SHORT_SHA=$(echo "${GITHUB_SHA}" | cut -c1-7)
+          COMMIT_MSG=$(git log -1 --pretty=%s)
+          RELEASE_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${VERSION}"
+
+          echo "tag=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "SHORT_SHA=$SHORT_SHA" >> "$GITHUB_ENV"
+          echo "RELEASE_URL=$RELEASE_URL" >> "$GITHUB_ENV"
+          echo "LAST_PCT=5" >> "$GITHUB_ENV"
+          echo "LAST_STAGE=Initializing CI pipeline" >> "$GITHUB_ENV"
+
+          {
+            echo "COMMIT_MSG<<__TG_EOF__"
+            echo "$COMMIT_MSG"
+            echo "__TG_EOF__"
+          } >> "$GITHUB_ENV"
 
           if git tag -l | grep -q "^${VERSION}$"; then
-            echo "is_new=false" >> $GITHUB_OUTPUT
+            echo "is_new=false" >> "$GITHUB_OUTPUT"
           else
-            echo "is_new=true" >> $GITHUB_OUTPUT
+            echo "is_new=true" >> "$GITHUB_OUTPUT"
           fi
 
           if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "has_signing=true" >> $GITHUB_OUTPUT
+            echo "has_signing=true" >> "$GITHUB_OUTPUT"
           else
-            echo "has_signing=false" >> $GITHUB_OUTPUT
+            echo "has_signing=false" >> "$GITHUB_OUTPUT"
           fi
 
           if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
-            echo "has_telegram=true" >> $GITHUB_OUTPUT
+            echo "has_telegram=true" >> "$GITHUB_OUTPUT"
           else
-            echo "has_telegram=false" >> $GITHUB_OUTPUT
+            echo "has_telegram=false" >> "$GITHUB_OUTPUT"
           fi
+
+          chmod +x .github/scripts/telegram_notify.sh
+
+      - name: Start Telegram Build Tracker
+        if: steps.version.outputs.is_new == 'false' && steps.version.outputs.has_telegram == 'true'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          .github/scripts/telegram_notify.sh start 5 "Setting up JDK & Gradle environment"
+          echo "LAST_PCT=5" >> "$GITHUB_ENV"
+          echo "LAST_STAGE=Setting up JDK & Gradle environment" >> "$GITHUB_ENV"
 
       - name: Setup JDK
         uses: actions/setup-java@v4
@@ -61,6 +93,16 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           cache-cleanup: on-success
+
+      - name: Update Telegram Progress (Cache)
+        if: steps.version.outputs.is_new == 'false' && steps.version.outputs.has_telegram == 'true'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          .github/scripts/telegram_notify.sh update 20 "Restoring Android SDK cache & configuration"
+          echo "LAST_PCT=20" >> "$GITHUB_ENV"
+          echo "LAST_STAGE=Restoring Android SDK cache & configuration" >> "$GITHUB_ENV"
 
       - name: Cache Android SDK 37 & Build Cache
         uses: actions/cache@v4
@@ -87,8 +129,63 @@ jobs:
       - name: Build App
         env:
           HAS_RELEASE_KEYSTORE: ${{ steps.version.outputs.has_signing }}
+          IS_NEW: ${{ steps.version.outputs.is_new }}
+          HAS_TELEGRAM: ${{ steps.version.outputs.has_telegram }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
-          ./gradlew :app:assembleRelease --build-cache --stacktrace
+          if [ "$IS_NEW" = "false" ] && [ "$HAS_TELEGRAM" = "true" ]; then
+            .github/scripts/telegram_notify.sh update 30 "Compiling release build"
+            echo "LAST_PCT=30" >> "$GITHUB_ENV"
+            echo "LAST_STAGE=Compiling release build" >> "$GITHUB_ENV"
+
+            LAST_SENT_TS=0
+            LAST_SENT_PCT=30
+
+            ./gradlew :app:assembleRelease --build-cache --console=plain --stacktrace 2>&1 | while IFS= read -r line; do
+              echo "$line"
+              NEXT_PCT=""
+              NEXT_STAGE=""
+              case "$line" in
+                *":app:processReleaseResources"*)
+                  NEXT_PCT=38; NEXT_STAGE="Processing Android resources" ;;
+                *":app:compileReleaseKotlin"*)
+                  NEXT_PCT=48; NEXT_STAGE="Compiling Kotlin sources" ;;
+                *":app:minifyReleaseWithR8"*)
+                  NEXT_PCT=60; NEXT_STAGE="Optimizing & minifying with R8" ;;
+                *":app:lintVital"*Release*)
+                  NEXT_PCT=70; NEXT_STAGE="Running release lint checks" ;;
+                *":app:packageRelease"*)
+                  NEXT_PCT=76; NEXT_STAGE="Packaging release APK" ;;
+                *":app:assembleRelease"*)
+                  NEXT_PCT=78; NEXT_STAGE="Finalizing release build" ;;
+              esac
+              if [ -n "$NEXT_PCT" ] && [ "$NEXT_PCT" -gt "$LAST_SENT_PCT" ]; then
+                NOW_TS=$(date +%s)
+                if [ $((NOW_TS - LAST_SENT_TS)) -ge 3 ] || [ "$NEXT_PCT" -ge 76 ]; then
+                  .github/scripts/telegram_notify.sh update "$NEXT_PCT" "$NEXT_STAGE"
+                  LAST_SENT_TS="$NOW_TS"
+                  LAST_SENT_PCT="$NEXT_PCT"
+                  echo "LAST_PCT=${NEXT_PCT}" >> "$GITHUB_ENV"
+                  echo "LAST_STAGE=${NEXT_STAGE}" >> "$GITHUB_ENV"
+                fi
+              fi
+            done
+            GRADLE_EXIT=${PIPESTATUS[0]}
+            exit "$GRADLE_EXIT"
+          else
+            ./gradlew :app:assembleRelease --build-cache --stacktrace
+          fi
+
+      - name: Update Telegram Progress (Signing)
+        if: steps.version.outputs.is_new == 'false' && steps.version.outputs.has_telegram == 'true' && steps.version.outputs.has_signing == 'true'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          .github/scripts/telegram_notify.sh update 82 "Signing release APK"
+          echo "LAST_PCT=82" >> "$GITHUB_ENV"
+          echo "LAST_STAGE=Signing release APK" >> "$GITHUB_ENV"
 
       - name: Sign App
         if: steps.version.outputs.has_signing == 'true'
@@ -130,8 +227,18 @@ jobs:
           NEW_NAME="StudentPlus-${VERSION}-${SHORT_SHA}.apk"
           NEW_PATH="app/build/outputs/apk/release/${NEW_NAME}"
           mv "$TARGET_FILE" "$NEW_PATH"
-          echo "apk_path=${NEW_PATH}" >> $GITHUB_OUTPUT
-          echo "short_sha=${SHORT_SHA}" >> $GITHUB_OUTPUT
+          echo "apk_path=${NEW_PATH}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Update Telegram Progress (Upload)
+        if: steps.version.outputs.is_new == 'false' && steps.version.outputs.has_telegram == 'true'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          .github/scripts/telegram_notify.sh update 90 "Uploading build artifact"
+          echo "LAST_PCT=90" >> "$GITHUB_ENV"
+          echo "LAST_STAGE=Uploading build artifact" >> "$GITHUB_ENV"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v7
@@ -151,46 +258,33 @@ jobs:
           name: ${{ steps.version.outputs.tag }}
           makeLatest: true
 
-      - name: Notify Telegram
-        if: steps.version.outputs.has_telegram == 'true'
+      - name: Notify Telegram (Release)
+        if: steps.version.outputs.is_new == 'true' && steps.version.outputs.has_telegram == 'true'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           APK_PATH: ${{ steps.rename_apk.outputs.apk_path }}
-          VERSION: ${{ steps.version.outputs.tag }}
-          SHORT_SHA: ${{ steps.rename_apk.outputs.short_sha }}
-          IS_NEW: ${{ steps.version.outputs.is_new }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          RELEASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ steps.version.outputs.tag }}
         run: |
-          COMMIT_MSG=$(git log -1 --pretty=%s | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')
-          if [ "$IS_NEW" = "true" ]; then
-            LINK_LINE="<a href=\"${RELEASE_URL}\">Otevřít Release ${VERSION}</a>"
-            HEADER="🚀 <b>Nový release Student+ ${VERSION}</b>"
-          else
-            LINK_LINE="<a href=\"${RUN_URL}\">Zobrazit workflow run</a>"
-            HEADER="📦 <b>Nový build Student+ ${VERSION}</b>"
-          fi
-          CAPTION="${HEADER}
-          Commit: <code>${SHORT_SHA}</code>
-          ${COMMIT_MSG}
-          ${LINK_LINE}"
+          .github/scripts/telegram_notify.sh release "$APK_PATH"
 
-          if [ -n "$APK_PATH" ] && [ -f "$APK_PATH" ]; then
-            curl -fsS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument" \
-              -F "chat_id=${TELEGRAM_CHAT_ID}" \
-              -F "document=@${APK_PATH}" \
-              -F "parse_mode=HTML" \
-              -F "caption=${CAPTION}" \
-              || curl -fsS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-                -d "chat_id=${TELEGRAM_CHAT_ID}" \
-                -d "parse_mode=HTML" \
-                --data-urlencode "text=${CAPTION}" \
-              || echo "WARN: Telegram notification failed"
-          else
-            curl -fsS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-              -d "chat_id=${TELEGRAM_CHAT_ID}" \
-              -d "parse_mode=HTML" \
-              --data-urlencode "text=${CAPTION}" \
-              || echo "WARN: Telegram notification failed"
+      - name: Finalize Telegram Build Tracker
+        if: success() && steps.version.outputs.is_new == 'false' && steps.version.outputs.has_telegram == 'true'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          APK_PATH: ${{ steps.rename_apk.outputs.apk_path }}
+        run: |
+          .github/scripts/telegram_notify.sh complete "$APK_PATH"
+
+      - name: Notify Telegram on Failure / Cancellation
+        if: (failure() || cancelled()) && steps.version.outputs.has_telegram == 'true'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          LABEL="Failed"
+          if [ "$JOB_STATUS" = "cancelled" ]; then
+            LABEL="Cancelled"
           fi
+          .github/scripts/telegram_notify.sh fail "$LABEL" "${LAST_PCT:-0}" "${LAST_STAGE:-Pipeline terminated}"
