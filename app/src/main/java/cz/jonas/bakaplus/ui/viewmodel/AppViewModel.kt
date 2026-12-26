@@ -51,7 +51,12 @@ import cz.jonas.bakaplus.ui.components.ToastTone
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import cz.jonas.bakaplus.data.repository.AppThemeMode
+import cz.jonas.bakaplus.data.repository.DashboardWidgetSize
+import cz.jonas.bakaplus.data.repository.DashboardWidgetTile
+import cz.jonas.bakaplus.data.repository.DashboardWidgetType
 import cz.jonas.bakaplus.data.repository.DashboardWidgetsPrefs
+import cz.jonas.bakaplus.data.repository.decodeWidgetLayoutJson
+import cz.jonas.bakaplus.data.repository.encodeWidgetLayoutJson
 import cz.jonas.bakaplus.data.repository.MainTab
 import cz.jonas.bakaplus.data.repository.SettingsRepository
 import cz.jonas.bakaplus.data.repository.SettingsRepositoryImpl
@@ -80,8 +85,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.json.JSONArray
 import org.json.JSONObject
 import java.time.DayOfWeek
 import java.time.Instant
@@ -3179,6 +3186,9 @@ class AppViewModel(
                     put("permanentTimetableBtn", w.showPermanentBtn)
                     put("downloadTimetableBtn", w.showDownloadBtn)
                     put("transit", w.showTransit)
+                    if (w.layout.isNotEmpty()) {
+                        put("layout", JSONArray(encodeWidgetLayoutJson(w.layout)))
+                    }
                 }
             )
         }.toString()
@@ -3237,13 +3247,29 @@ class AppViewModel(
         runCatching {
             obj["dashboardWidgets"]?.jsonObject?.let { dw ->
                 val cur = settings.widgetsPrefs
-                settings.widgetsPrefs = cur.copy(
-                    showAverage = dw["average"]?.jsonPrimitive?.booleanOrNull ?: cur.showAverage,
-                    showHomeworks = dw["homeworks"]?.jsonPrimitive?.booleanOrNull ?: cur.showHomeworks,
-                    showPermanentBtn = dw["permanentTimetableBtn"]?.jsonPrimitive?.booleanOrNull ?: cur.showPermanentBtn,
-                    showDownloadBtn = dw["downloadTimetableBtn"]?.jsonPrimitive?.booleanOrNull ?: cur.showDownloadBtn,
-                    showTransit = dw["transit"]?.jsonPrimitive?.booleanOrNull ?: cur.showTransit
-                )
+                val parsedLayout = runCatching {
+                    dw["layout"]?.jsonArray?.let { arr ->
+                        val seen = HashSet<DashboardWidgetType>()
+                        arr.mapNotNull { el ->
+                            val itemObj = el.jsonObject
+                            val type = DashboardWidgetType.fromId(itemObj["id"]?.jsonPrimitive?.content) ?: return@mapNotNull null
+                            if (!seen.add(type)) return@mapNotNull null
+                            val sz = DashboardWidgetSize.fromId(itemObj["size"]?.jsonPrimitive?.content)
+                            DashboardWidgetTile(type, if (sz in type.supportedSizes) sz else type.defaultSize)
+                        }
+                    }
+                }.getOrNull().orEmpty()
+                settings.widgetsPrefs = if (parsedLayout.isNotEmpty()) {
+                    DashboardWidgetsPrefs.fromLayout(parsedLayout)
+                } else {
+                    cur.copy(
+                        showAverage = dw["average"]?.jsonPrimitive?.booleanOrNull ?: cur.showAverage,
+                        showHomeworks = dw["homeworks"]?.jsonPrimitive?.booleanOrNull ?: cur.showHomeworks,
+                        showPermanentBtn = dw["permanentTimetableBtn"]?.jsonPrimitive?.booleanOrNull ?: cur.showPermanentBtn,
+                        showDownloadBtn = dw["downloadTimetableBtn"]?.jsonPrimitive?.booleanOrNull ?: cur.showDownloadBtn,
+                        showTransit = dw["transit"]?.jsonPrimitive?.booleanOrNull ?: cur.showTransit
+                    )
+                }
             }
         }
         runCatching {
@@ -3548,13 +3574,18 @@ class AppViewModel(
             if (s.has("defaultSimWeight")) settings.defaultSimWeight = s.optInt("defaultSimWeight", 1)
             s.optJSONObject("dashboardWidgets")?.let { dw ->
                 val cur = settings.widgetsPrefs
-                settings.widgetsPrefs = cur.copy(
-                    showAverage = dw.optBoolean("average", cur.showAverage),
-                    showHomeworks = dw.optBoolean("homeworks", cur.showHomeworks),
-                    showPermanentBtn = dw.optBoolean("permanentTimetableBtn", cur.showPermanentBtn),
-                    showDownloadBtn = dw.optBoolean("downloadTimetableBtn", cur.showDownloadBtn),
-                    showTransit = dw.optBoolean("transit", cur.showTransit)
-                )
+                val parsedLayout = dw.optJSONArray("layout")?.let { decodeWidgetLayoutJson(it.toString()) }.orEmpty()
+                settings.widgetsPrefs = if (parsedLayout.isNotEmpty()) {
+                    DashboardWidgetsPrefs.fromLayout(parsedLayout)
+                } else {
+                    cur.copy(
+                        showAverage = dw.optBoolean("average", cur.showAverage),
+                        showHomeworks = dw.optBoolean("homeworks", cur.showHomeworks),
+                        showPermanentBtn = dw.optBoolean("permanentTimetableBtn", cur.showPermanentBtn),
+                        showDownloadBtn = dw.optBoolean("downloadTimetableBtn", cur.showDownloadBtn),
+                        showTransit = dw.optBoolean("transit", cur.showTransit)
+                    )
+                }
             }
             s.optJSONObject("transitConfig")?.let { tcJson ->
                 runCatching {

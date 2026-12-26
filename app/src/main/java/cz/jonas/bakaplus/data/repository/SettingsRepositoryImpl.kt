@@ -84,6 +84,7 @@ class SettingsRepositoryImpl(context: Context) : SettingsRepository {
             "widget_show_permanent_btn",
             "widget_show_download_btn",
             "widget_show_transit",
+            "widget_layout_json",
             "chatPlacement"
         )
         prefs.edit {
@@ -170,7 +171,8 @@ class SettingsRepositoryImpl(context: Context) : SettingsRepository {
             showHomeworks = readBooleanScoped("widget_show_homeworks", true),
             showPermanentBtn = readBooleanScoped("widget_show_permanent_btn", true),
             showDownloadBtn = readBooleanScoped("widget_show_download_btn", true),
-            showTransit = readBooleanScoped("widget_show_transit", true)
+            showTransit = readBooleanScoped("widget_show_transit", true),
+            layout = decodeWidgetLayoutJson(readStringScoped("widget_layout_json", ""))
         )
         set(value) = prefs.edit {
             putBoolean(scopedKey("widget_show_average"), value.showAverage)
@@ -178,6 +180,11 @@ class SettingsRepositoryImpl(context: Context) : SettingsRepository {
             putBoolean(scopedKey("widget_show_permanent_btn"), value.showPermanentBtn)
             putBoolean(scopedKey("widget_show_download_btn"), value.showDownloadBtn)
             putBoolean(scopedKey("widget_show_transit"), value.showTransit)
+            if (value.layout.isNotEmpty()) {
+                putString(scopedKey("widget_layout_json"), encodeWidgetLayoutJson(value.layout))
+            } else {
+                remove(scopedKey("widget_layout_json"))
+            }
         }
 
     override var chatPlacement: String

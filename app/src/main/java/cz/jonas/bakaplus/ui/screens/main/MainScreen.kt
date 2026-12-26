@@ -453,6 +453,7 @@ fun MainScreen(
                                                 if (idx >= 0) mainPagerState.animateToPage(idx)
                                             },
                                             onOpenTransit = { openMenuSectionFromAnywhere(MenuSection.TRANSIT) },
+                                            onOpenKomens = { openMenuSectionFromAnywhere(MenuSection.KOMENS) },
                                             onTogglePrivacyBlur = viewModel::togglePrivacyBlurPeek,
                                             onToast = viewModel::notifyToast
                                         )

@@ -202,6 +202,7 @@ fun TimetablePage(
     onOpenSubjectMarks: (String) -> Unit = { onOpenMarksTab() },
     onOpenHomeworksTab: () -> Unit,
     onOpenTransit: () -> Unit = {},
+    onOpenKomens: () -> Unit = {},
     onTogglePrivacyBlur: () -> Unit = {},
     onToast: (String, Boolean) -> Unit = { _, _ -> }
 ) {
@@ -361,14 +362,14 @@ fun TimetablePage(
     val hasTodayRow = remember(precomputedRows) {
         precomputedRows.any { it.isToday && !it.isFreeDay && it.cells.any { g -> g.isNotEmpty() } }
     }
-    val showAverage = uiState.widgetsPrefs.showAverage
-    val showHomeworks = uiState.widgetsPrefs.showHomeworks
-    val showPermanentBtn = uiState.widgetsPrefs.showPermanentBtn
-    val showDownloadBtn = uiState.widgetsPrefs.showDownloadBtn
-    val showTransitBanner = uiState.widgetsPrefs.showTransit &&
+    val effectiveTiles = remember(uiState.widgetsPrefs) { uiState.widgetsPrefs.effectiveLayout() }
+    val showTransitBanner = effectiveTiles.any { it.type == cz.jonas.bakaplus.data.repository.DashboardWidgetType.TRANSIT } &&
         uiState.transitConfig.enabled &&
         uiState.transitConfig.fromStop != null &&
         uiState.transitConfig.toStop != null
+    val hasAnyWidget = remember(effectiveTiles, showTransitBanner) {
+        effectiveTiles.any { it.type != cz.jonas.bakaplus.data.repository.DashboardWidgetType.TRANSIT || showTransitBanner }
+    }
 
     val openLessonContextMenu: (PrecomputedLessonTile) -> Unit = { tile ->
         haptic("medium")
@@ -1209,270 +1210,32 @@ fun TimetablePage(
         uiState.pinnedTransit?.takeIf { viewModel.isPinnedTransitValid(it) }
     }
     val displayedBus = activePinned?.connection ?: recommendedBus
-    val statCount = (if (showAverage) 1 else 0) + (if (showHomeworks) 1 else 0) + (if (showTransitBanner) 1 else 0)
-    val compactStats = statCount >= 3
 
-    val avgCard: @Composable (Modifier) -> Unit = { m ->
-        Surface(
-            modifier = m
-                .height(44.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .clickable {
-                    haptic("tick")
-                    if (uiState.isPrivacyBlurred) onTogglePrivacyBlur()
-                    else onOpenMarksTab()
-                },
-            shape = RoundedCornerShape(12.dp),
-            color = MiuixTheme.colorScheme.surfaceContainer
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = if (compactStats && !windowLayout.isExpandedWidth) 10.dp else 14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Průměr",
-                    fontSize = if (compactStats && !windowLayout.isExpandedWidth) 11.5.sp else 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    maxLines = 1
-                )
-                Text(
-                    text = if (uiState.isPrivacyBlurred) "•••" else uiState.overallAverage,
-                    fontSize = if (compactStats && !windowLayout.isExpandedWidth) 15.sp else 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MiuixTheme.colorScheme.onSurface,
-                    maxLines = 1
-                )
-            }
-        }
-    }
-
-    val hwCard: @Composable (Modifier) -> Unit = { m ->
-        Surface(
-            modifier = m
-                .height(44.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .clickable {
-                    haptic("tick")
-                    onOpenHomeworksTab()
-                },
-            shape = RoundedCornerShape(12.dp),
-            color = MiuixTheme.colorScheme.surfaceContainer
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = if (compactStats && !windowLayout.isExpandedWidth) 10.dp else 14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Úkoly",
-                    fontSize = if (compactStats && !windowLayout.isExpandedWidth) 11.5.sp else 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    maxLines = 1
-                )
-                Text(
-                    text = uiState.pendingHomeworkCount.toString(),
-                    fontSize = if (compactStats && !windowLayout.isExpandedWidth) 15.sp else 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (uiState.pendingHomeworkCount > 0) Color(0xFFEF4444) else MiuixTheme.colorScheme.onSurface,
-                    maxLines = 1
-                )
-            }
-        }
-    }
-
-    val transitCard: @Composable (Modifier) -> Unit = { m ->
-        val isPinnedTile = activePinned != null
-        Surface(
-            modifier = m
-                .height(44.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .then(
-                    if (isPinnedTile) Modifier.border(1.dp, sem.accentBlue.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                    else Modifier
-                )
-                .combinedClickable(
-                    onClick = {
-                        haptic("tick")
-                        showTransitSheet = true
-                        viewModel.loadTransitConnections()
-                    },
-                    onLongClick = openTransitContextMenu
-                ),
-            shape = RoundedCornerShape(12.dp),
-            color = MiuixTheme.colorScheme.surfaceContainer
-        ) {
-            val lineLabel = remember(displayedBus) {
-                displayedBus?.let { c ->
-                    c.summaryLines.firstOrNull { it.isNotBlank() }
-                        ?: c.legs.firstOrNull { !it.isWalk && !it.mode.equals("WALK", ignoreCase = true) && it.line.isNotBlank() }?.line
-                }?.trim()
-            }
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val showLineBadge = maxWidth >= 145.dp && !lineLabel.isNullOrBlank()
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = if (compactStats && !windowLayout.isExpandedWidth) 10.dp else 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (isPinnedTile) {
-                            Icon(
-                                imageVector = Icons.Rounded.PushPin,
-                                contentDescription = "Vybraný spoj",
-                                tint = Color(0xFF38BDF8),
-                                modifier = Modifier.size(12.dp)
-                            )
-                        }
-                        Text(
-                            text = if ((activePinned?.mode ?: uiState.transitMode) == "morning") "Ráno" else "Domů",
-                            fontSize = if (compactStats && !windowLayout.isExpandedWidth) 11.5.sp else 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            maxLines = 1
-                        )
-                    }
-                    if (uiState.transitLoading && displayedBus == null) {
-                        ShimmerBox(Modifier.width(38.dp).height(16.dp), 5.dp)
-                    } else {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (showLineBadge && lineLabel != null) {
-                                Box(
-                                    modifier = Modifier
-                                        .background(Color(0xFF38BDF8).copy(alpha = 0.14f), RoundedCornerShape(6.dp))
-                                        .padding(horizontal = 5.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        text = lineLabel,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF38BDF8),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            Text(
-                                text = displayedBus?.let { formatBusClock(it.firstBoardTime.ifBlank { it.startTime }) } ?: "--:--",
-                                fontSize = if (compactStats && !windowLayout.isExpandedWidth) 14.5.sp else 17.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF38BDF8),
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    val permanentBtn: @Composable (Modifier) -> Unit = { m ->
-        val activeBtnBg = MiuixTheme.colorScheme.onSurface
-        val activeBtnFg = if (sem.isDark) Color.Black else Color.White
-        Surface(
-            modifier = m
-                .height(42.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .clickable {
-                    haptic("tick")
-                    onLoadWeek(0, !uiState.isPermanentTimetable)
-                },
-            shape = RoundedCornerShape(12.dp),
-            color = if (uiState.isPermanentTimetable) activeBtnBg else MiuixTheme.colorScheme.surfaceContainerHigh
-        ) {
-            Row(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = if (uiState.isPermanentTimetable) Icons.Rounded.Home else Icons.Rounded.CalendarMonth,
-                    contentDescription = null,
-                    tint = if (uiState.isPermanentTimetable) activeBtnFg else MiuixTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = if (uiState.isPermanentTimetable) "Aktuální týden" else "Stálý rozvrh",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (uiState.isPermanentTimetable) activeBtnFg else MiuixTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-
-    val downloadBtn: @Composable (Modifier) -> Unit = { m ->
+    val runExportTimetable: () -> Unit = {
         val hasGrid = grid.columns.isNotEmpty() && precomputedRows.isNotEmpty()
-        Surface(
-            modifier = m
-                .height(42.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .clickable(enabled = !exporting && hasGrid) {
-                    haptic("tick")
-                    exporting = true
-                    val title = if (uiState.isPermanentTimetable) "Stálý rozvrh" else weekRangeLabel.ifBlank { "Rozvrh" }
-                    scope.launch {
-                        TimetableExporter.saveTimetablePng(
-                            context = context,
-                            days = uiState.timetableDays,
-                            weekTitle = title,
-                            isDark = sem.isDark,
-                            isAmoled = sem.isAmoled
-                        ).onSuccess {
-                            haptic("confirm")
-                            onToast("Rozvrh uložen do Galerie (Pictures/StudentPlus)", false)
-                        }.onFailure { err ->
-                            onToast(err.message ?: "Export rozvrhu selhal", true)
-                        }
-                        exporting = false
-                    }
-                },
-            shape = RoundedCornerShape(12.dp),
-            color = MiuixTheme.colorScheme.surfaceContainerHigh
-        ) {
-            Row(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Download,
-                    contentDescription = null,
-                    tint = MiuixTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = if (exporting) "Ukládám…" else "Stáhnout rozvrh",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MiuixTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+        if (!exporting && hasGrid) {
+            exporting = true
+            val title = if (uiState.isPermanentTimetable) "Stálý rozvrh" else weekRangeLabel.ifBlank { "Rozvrh" }
+            scope.launch {
+                TimetableExporter.saveTimetablePng(
+                    context = context,
+                    days = uiState.timetableDays,
+                    weekTitle = title,
+                    isDark = sem.isDark,
+                    isAmoled = sem.isAmoled
+                ).onSuccess {
+                    haptic("confirm")
+                    onToast("Rozvrh uložen do Galerie (Pictures/StudentPlus)", false)
+                }.onFailure { err ->
+                    onToast(err.message ?: "Export rozvrhu selhal", true)
+                }
+                exporting = false
             }
         }
     }
 
     if (windowLayout.isExpandedWidth) {
-        // Landscape / tablet 2-column layout (1:1 s Dashboard.svelte lg:)
+        // Landscape / tablet 2-column layout s plně přizpůsobitelným Control-Center panelem widgetů
         Row(
             modifier = Modifier
                 .fillMaxSize()
@@ -1491,22 +1254,37 @@ fun TimetablePage(
                 weekBarContent()
                 gridContent(Modifier.weight(1f).fillMaxWidth())
             }
-            if (statCount > 0 || showPermanentBtn || showDownloadBtn) {
+            if (hasAnyWidget) {
                 Column(
                     modifier = Modifier
-                        .width(if (windowLayout.isTabletWidth) 230.dp else 196.dp)
+                        .width(if (windowLayout.isTabletWidth) 268.dp else 216.dp)
                         .fillMaxHeight()
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (showAverage) avgCard(Modifier.fillMaxWidth())
-                    if (showHomeworks) hwCard(Modifier.fillMaxWidth())
-                    if (showTransitBanner) transitCard(Modifier.fillMaxWidth())
-                    if (showPermanentBtn || showDownloadBtn) {
-                        Spacer(Modifier.height(4.dp))
-                    }
-                    if (showPermanentBtn) permanentBtn(Modifier.fillMaxWidth())
-                    if (showDownloadBtn) downloadBtn(Modifier.fillMaxWidth())
+                    DashboardWidgetsGrid(
+                        tiles = effectiveTiles,
+                        uiState = uiState,
+                        nowMinute = nowMinute,
+                        upcomingConnections = upcomingConnections,
+                        displayedBus = displayedBus,
+                        activePinned = activePinned,
+                        isCompactLayout = !windowLayout.isTabletWidth,
+                        exporting = exporting,
+                        canExportGrid = grid.columns.isNotEmpty() && precomputedRows.isNotEmpty(),
+                        onTogglePrivacyBlur = onTogglePrivacyBlur,
+                        onOpenMarksTab = onOpenMarksTab,
+                        onOpenHomeworksTab = onOpenHomeworksTab,
+                        onOpenKomens = onOpenKomens,
+                        onOpenTransitSheet = {
+                            showTransitSheet = true
+                            viewModel.loadTransitConnections()
+                        },
+                        onLongClickTransit = openTransitContextMenu,
+                        onTogglePermanent = { onLoadWeek(0, !uiState.isPermanentTimetable) },
+                        onDownloadTimetable = runExportTimetable,
+                        onHapticTick = { haptic("tick") }
+                    )
                 }
             }
         }
@@ -1524,23 +1302,36 @@ fun TimetablePage(
         ) {
             weekBarContent()
             gridContent(Modifier.weight(1f).fillMaxWidth())
-            if (statCount > 0) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(if (compactStats) 6.dp else 8.dp)
+            if (hasAnyWidget) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 260.dp)
+                        .verticalScroll(rememberScrollState())
                 ) {
-                    if (showAverage) avgCard(Modifier.weight(1f))
-                    if (showHomeworks) hwCard(Modifier.weight(1f))
-                    if (showTransitBanner) transitCard(Modifier.weight(1f))
-                }
-            }
-            if (showPermanentBtn || showDownloadBtn) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (showPermanentBtn) permanentBtn(Modifier.weight(1f))
-                    if (showDownloadBtn) downloadBtn(Modifier.weight(1f))
+                    DashboardWidgetsGrid(
+                        tiles = effectiveTiles,
+                        uiState = uiState,
+                        nowMinute = nowMinute,
+                        upcomingConnections = upcomingConnections,
+                        displayedBus = displayedBus,
+                        activePinned = activePinned,
+                        isCompactLayout = true,
+                        exporting = exporting,
+                        canExportGrid = grid.columns.isNotEmpty() && precomputedRows.isNotEmpty(),
+                        onTogglePrivacyBlur = onTogglePrivacyBlur,
+                        onOpenMarksTab = onOpenMarksTab,
+                        onOpenHomeworksTab = onOpenHomeworksTab,
+                        onOpenKomens = onOpenKomens,
+                        onOpenTransitSheet = {
+                            showTransitSheet = true
+                            viewModel.loadTransitConnections()
+                        },
+                        onLongClickTransit = openTransitContextMenu,
+                        onTogglePermanent = { onLoadWeek(0, !uiState.isPermanentTimetable) },
+                        onDownloadTimetable = runExportTimetable,
+                        onHapticTick = { haptic("tick") }
+                    )
                 }
             }
         }

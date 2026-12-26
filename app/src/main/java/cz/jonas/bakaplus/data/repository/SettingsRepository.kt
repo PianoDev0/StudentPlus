@@ -1,6 +1,8 @@
 package cz.jonas.bakaplus.data.repository
 
 import android.content.SharedPreferences
+import org.json.JSONArray
+import org.json.JSONObject
 
 enum class AppThemeMode(val value: Int, val label: String) {
     SYSTEM(0, "Podle systému"),
@@ -29,13 +31,124 @@ enum class MainTab(val index: Int, val id: String, val label: String) {
     }
 }
 
+enum class DashboardWidgetSize(val id: String, val colSpan: Int, val rowSpan: Int, val label: String) {
+    COMPACT("1x1", 1, 1, "1×1"),
+    WIDE("2x1", 2, 1, "2×1"),
+    TALL("2x2", 2, 2, "2×2");
+
+    companion object {
+        fun fromId(id: String?): DashboardWidgetSize = entries.firstOrNull { it.id == id } ?: COMPACT
+    }
+}
+
+enum class DashboardWidgetType(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val supportedSizes: List<DashboardWidgetSize>,
+    val defaultSize: DashboardWidgetSize
+) {
+    AVERAGE("average", "Průměr", "Celkový průměr a poslední známky", listOf(DashboardWidgetSize.COMPACT, DashboardWidgetSize.WIDE, DashboardWidgetSize.TALL), DashboardWidgetSize.COMPACT),
+    HOMEWORKS("homeworks", "Úkoly", "Počet a nejbližší termíny úkolů", listOf(DashboardWidgetSize.COMPACT, DashboardWidgetSize.WIDE, DashboardWidgetSize.TALL), DashboardWidgetSize.COMPACT),
+    TRANSIT("transit", "Spoje", "Nejbližší odjezdy a linky", listOf(DashboardWidgetSize.COMPACT, DashboardWidgetSize.WIDE, DashboardWidgetSize.TALL), DashboardWidgetSize.WIDE),
+    NEXT_LESSON("next_lesson", "Aktuální hodina", "Probíhající nebo další hodina", listOf(DashboardWidgetSize.WIDE, DashboardWidgetSize.TALL), DashboardWidgetSize.WIDE),
+    KOMENS("komens", "Komens", "Nepřečtené zprávy ze školy", listOf(DashboardWidgetSize.COMPACT, DashboardWidgetSize.WIDE), DashboardWidgetSize.COMPACT),
+    PERMANENT_BTN("permanent_btn", "Stálý rozvrh", "Přepínač stálého rozvrhu", listOf(DashboardWidgetSize.COMPACT, DashboardWidgetSize.WIDE), DashboardWidgetSize.COMPACT),
+    DOWNLOAD_BTN("download_btn", "Stáhnout rozvrh", "Export rozvrhu jako PNG", listOf(DashboardWidgetSize.COMPACT, DashboardWidgetSize.WIDE), DashboardWidgetSize.COMPACT);
+
+    companion object {
+        fun fromId(id: String?): DashboardWidgetType? = entries.firstOrNull { it.id == id }
+    }
+}
+
+data class DashboardWidgetTile(
+    val type: DashboardWidgetType,
+    val size: DashboardWidgetSize = type.defaultSize
+)
+
+fun encodeWidgetLayoutJson(tiles: List<DashboardWidgetTile>): String {
+    val arr = JSONArray()
+    tiles.forEach { t ->
+        arr.put(
+            JSONObject()
+                .put("id", t.type.id)
+                .put("size", t.size.id)
+        )
+    }
+    return arr.toString()
+}
+
+fun decodeWidgetLayoutJson(raw: String?): List<DashboardWidgetTile> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return runCatching {
+        val arr = JSONArray(raw)
+        val seen = HashSet<DashboardWidgetType>()
+        buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val type = DashboardWidgetType.fromId(obj.optString("id")) ?: continue
+                if (!seen.add(type)) continue
+                val parsedSize = DashboardWidgetSize.fromId(obj.optString("size"))
+                val safeSize = if (parsedSize in type.supportedSizes) parsedSize else type.defaultSize
+                add(DashboardWidgetTile(type = type, size = safeSize))
+            }
+        }
+    }.getOrDefault(emptyList())
+}
+
 data class DashboardWidgetsPrefs(
     val showAverage: Boolean = true,
     val showHomeworks: Boolean = true,
     val showPermanentBtn: Boolean = true,
     val showDownloadBtn: Boolean = true,
-    val showTransit: Boolean = true
-)
+    val showTransit: Boolean = true,
+    val layout: List<DashboardWidgetTile> = emptyList()
+) {
+    fun effectiveLayout(): List<DashboardWidgetTile> {
+        if (layout.isNotEmpty()) {
+            val seen = HashSet<DashboardWidgetType>()
+            return layout.mapNotNull { tile ->
+                if (!seen.add(tile.type)) return@mapNotNull null
+                val safeSize = if (tile.size in tile.type.supportedSizes) tile.size else tile.type.defaultSize
+                DashboardWidgetTile(tile.type, safeSize)
+            }
+        }
+        return buildList {
+            if (showAverage) add(DashboardWidgetTile(DashboardWidgetType.AVERAGE, DashboardWidgetSize.COMPACT))
+            if (showHomeworks) add(DashboardWidgetTile(DashboardWidgetType.HOMEWORKS, DashboardWidgetSize.COMPACT))
+            if (showTransit) add(DashboardWidgetTile(DashboardWidgetType.TRANSIT, DashboardWidgetSize.WIDE))
+            if (showPermanentBtn) add(DashboardWidgetTile(DashboardWidgetType.PERMANENT_BTN, DashboardWidgetSize.COMPACT))
+            if (showDownloadBtn) add(DashboardWidgetTile(DashboardWidgetType.DOWNLOAD_BTN, DashboardWidgetSize.COMPACT))
+        }
+    }
+
+    companion object {
+        fun fromLayout(tiles: List<DashboardWidgetTile>): DashboardWidgetsPrefs {
+            val seen = HashSet<DashboardWidgetType>()
+            val clean = tiles.mapNotNull { tile ->
+                if (!seen.add(tile.type)) return@mapNotNull null
+                val safeSize = if (tile.size in tile.type.supportedSizes) tile.size else tile.type.defaultSize
+                DashboardWidgetTile(tile.type, safeSize)
+            }
+            return DashboardWidgetsPrefs(
+                showAverage = clean.any { it.type == DashboardWidgetType.AVERAGE },
+                showHomeworks = clean.any { it.type == DashboardWidgetType.HOMEWORKS },
+                showPermanentBtn = clean.any { it.type == DashboardWidgetType.PERMANENT_BTN },
+                showDownloadBtn = clean.any { it.type == DashboardWidgetType.DOWNLOAD_BTN },
+                showTransit = clean.any { it.type == DashboardWidgetType.TRANSIT },
+                layout = clean
+            )
+        }
+
+        fun defaultLayout(): List<DashboardWidgetTile> = listOf(
+            DashboardWidgetTile(DashboardWidgetType.AVERAGE, DashboardWidgetSize.COMPACT),
+            DashboardWidgetTile(DashboardWidgetType.HOMEWORKS, DashboardWidgetSize.COMPACT),
+            DashboardWidgetTile(DashboardWidgetType.TRANSIT, DashboardWidgetSize.WIDE),
+            DashboardWidgetTile(DashboardWidgetType.PERMANENT_BTN, DashboardWidgetSize.COMPACT),
+            DashboardWidgetTile(DashboardWidgetType.DOWNLOAD_BTN, DashboardWidgetSize.COMPACT)
+        )
+    }
+}
 
 interface SettingsRepository {
     val prefs: SharedPreferences
