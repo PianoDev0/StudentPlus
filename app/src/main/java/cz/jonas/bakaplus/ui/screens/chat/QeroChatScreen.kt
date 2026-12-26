@@ -2560,7 +2560,7 @@ private fun QeroThreadView(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = if (chat.global) Icons.Rounded.Tag else Icons.AutoMirrored.Rounded.Chat,
+                                        imageVector = Icons.Rounded.Tag,
                                         contentDescription = null,
                                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                         modifier = Modifier.size(24.dp)
@@ -2574,10 +2574,10 @@ private fun QeroThreadView(
                                     textAlign = TextAlign.Center
                                 )
                                 Text(
-                                    text = if (chat.global) {
-                                        "Napiš první zprávu do #${chat.name}."
+                                    text = if (!contact?.name.isNullOrBlank()) {
+                                        "Napiš první zprávu do #${chat.name} s uživatelem ${contact.name}."
                                     } else {
-                                        "Začni konverzaci s uživatelem ${chat.name}."
+                                        "Napiš první zprávu do #${chat.name}."
                                     },
                                     fontSize = 12.5.sp,
                                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
