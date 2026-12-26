@@ -794,11 +794,37 @@ class QeroManager(
         }
     }
 
-    fun sendMessage(chatId: String, text: String, replyToId: String? = null, onSent: () -> Unit = {}) {
+    fun sendMessage(
+        chatId: String,
+        text: String,
+        replyToId: String? = null,
+        replyPreview: QeroMessage? = null,
+        onSent: () -> Unit = {},
+        onFailed: (String) -> Unit = {}
+    ) {
         val trimmed = text.trim()
         if (trimmed.isEmpty() || trimmed.length > 1000) return
         stopTypingImmediately(chatId)
-        _state.update { it.copy(sendingMessage = true) }
+        val myId = _state.value.user?.id.orEmpty()
+        val tempId = "pending-${System.nanoTime()}"
+        val optimistic = QeroMessage(
+            id = tempId,
+            replyTo = replyPreview?.let {
+                QeroReply(id = it.id, authorId = it.authorId, text = it.text.take(200), edited = it.edited)
+            },
+            authorId = myId,
+            text = trimmed,
+            createdAt = java.time.Instant.now().toString(),
+            edited = false
+        )
+        // Optimistically insert so the bubble animates in instantly with zero network lag
+        _state.update { s ->
+            val cur = s.messagesByChat[chatId].orEmpty()
+            s.copy(
+                sendingMessage = true,
+                messagesByChat = s.messagesByChat + (chatId to cur + optimistic)
+            )
+        }
 
         scope.launch {
             try {
@@ -806,10 +832,18 @@ class QeroManager(
                     if (!replyToId.isNullOrBlank()) put("replyToId", replyToId)
                 }.toString()
                 val msg = request("/conversations/$chatId/messages", QeroMessage.serializer(), method = "POST", bodyJson = body)
-                upsertMessage(chatId, msg)
+                _state.update { s ->
+                    val withoutTemp = s.messagesByChat[chatId].orEmpty().filterNot { it.id == tempId }
+                    s.copy(messagesByChat = s.messagesByChat + (chatId to mergeDedupeMessages(withoutTemp, listOf(msg))))
+                }
                 onSent()
             } catch (e: Exception) {
+                _state.update { s ->
+                    val withoutTemp = s.messagesByChat[chatId].orEmpty().filterNot { it.id == tempId }
+                    s.copy(messagesByChat = s.messagesByChat + (chatId to withoutTemp))
+                }
                 onToast(e.message ?: "Zprávu se nepodařilo odeslat.", true)
+                onFailed(trimmed)
             } finally {
                 _state.update { it.copy(sendingMessage = false) }
             }

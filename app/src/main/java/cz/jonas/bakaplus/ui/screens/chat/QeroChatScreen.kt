@@ -12,6 +12,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -117,6 +119,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalDensity
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.state.ToggleableState
@@ -328,6 +332,15 @@ fun QeroChatScreen(
     var editingChannel by remember { mutableStateOf<QeroChat?>(null) }
     var profileContactId by remember { mutableStateOf<String?>(null) }
     var previewImage by remember { mutableStateOf<Pair<String, String>?>(null) } // url to title
+    val rootFocusManager = LocalFocusManager.current
+    val rootKeyboard = LocalSoftwareKeyboardController.current
+    val anyRootModalOpen = showProfileSheet || profileContactId != null || showChannelSheet || qero.showFriendsPanel || previewImage != null
+    LaunchedEffect(anyRootModalOpen) {
+        if (anyRootModalOpen) {
+            rootFocusManager.clearFocus(force = true)
+            rootKeyboard?.hide()
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (!qero.isAuthenticated) {
@@ -2150,6 +2163,8 @@ private fun QeroThreadView(
     val sem = LocalStudentColors.current
     val haptic = LocalHaptic.current
     val clipboard = LocalClipboardManager.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
     val chat = qero.activeChat ?: return
     val chatId = chat.id
@@ -2172,6 +2187,13 @@ private fun QeroThreadView(
     var showOverflowMenu by remember(chatId) { mutableStateOf(false) }
     var isJumpingToMessage by remember(chatId) { mutableStateOf(false) }
     var highlightedMessageId by remember(chatId) { mutableStateOf<String?>(null) }
+    val anyThreadModalOpen = actionMessage != null || contextMenuState != null || showChannelBar || showOverflowMenu
+    LaunchedEffect(anyThreadModalOpen) {
+        if (anyThreadModalOpen) {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
+    }
     val listState = rememberLazyListState()
     val isLoadingOlder = qero.loadingOlderByChat[chatId] == true
 
@@ -2257,9 +2279,14 @@ private fun QeroThreadView(
             prevDayKey = curDay
             prevAuthorId = msg.authorId
             val dayLbl = if (showDivider && curDay.isNotEmpty()) qeroDayLabel(msg.createdAt) else ""
+            val isPending = msg.id.startsWith("pending-")
             val meta = buildString {
-                if (msg.edited) append("upraveno · ")
-                append(formatQeroTime(msg.createdAt))
+                if (isPending) {
+                    append("Odesílám…")
+                } else {
+                    if (msg.edited) append("upraveno · ")
+                    append(formatQeroTime(msg.createdAt))
+                }
             }
             UiQeroMessageRow(
                 msg = msg,
@@ -2801,7 +2828,15 @@ private fun QeroThreadView(
                     val isMine = row.isMine
                     val groupedWithPrev = row.groupedWithPrev
 
-                    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateItem(
+                                fadeInSpec = tween(durationMillis = 160),
+                                placementSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         if (row.showDayDivider) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
@@ -2859,9 +2894,11 @@ private fun QeroThreadView(
                                 Spacer(Modifier.size(7.dp))
                             }
 
+                            val isPending = msg.id.startsWith("pending-")
                             Box(
                                 modifier = Modifier
                                     .widthIn(max = 290.dp)
+                                    .graphicsLayer { alpha = if (isPending) 0.72f else 1f }
                                     .background(if (isMine) outgoingBg else incomingBg, row.bubbleShape)
                                     .then(if (!isMine) Modifier.border(1.dp, incomingBorder, row.bubbleShape) else Modifier)
                                     .combinedClickable(
@@ -3059,18 +3096,29 @@ private fun QeroThreadView(
                         modifier = Modifier
                             .size(40.dp)
                             .background(if (draft.isNotBlank()) outgoingBg else MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp))
-                            .clickable(enabled = draft.isNotBlank() && !qero.sendingMessage) {
+                            .clickable(enabled = draft.isNotBlank()) {
                                 haptic("tick")
                                 val textToSend = draft.trim()
                                 val editing = editTarget
                                 if (editing != null) {
+                                    draft = ""
+                                    editTarget = null
                                     manager.editMessage(chatId, editing.id, textToSend) { ok ->
-                                        if (ok) { draft = ""; editTarget = null }
+                                        if (!ok && draft.isEmpty()) draft = textToSend
                                     }
                                 } else {
-                                    manager.sendMessage(chatId, textToSend, replyTarget?.id) {
-                                        draft = ""; replyTarget = null
-                                    }
+                                    val replySnap = replyTarget
+                                    draft = ""
+                                    replyTarget = null
+                                    manager.sendMessage(
+                                        chatId = chatId,
+                                        text = textToSend,
+                                        replyToId = replySnap?.id,
+                                        replyPreview = replySnap,
+                                        onFailed = { failedText ->
+                                            if (draft.isEmpty()) draft = failedText
+                                        }
+                                    )
                                 }
                             },
                         contentAlignment = Alignment.Center
