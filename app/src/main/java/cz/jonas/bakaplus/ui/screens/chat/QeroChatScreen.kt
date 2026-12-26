@@ -28,6 +28,8 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -494,6 +496,14 @@ fun QeroChatScreen(
         onOpenChat = { chatId ->
             profileContactId = null
             manager.openChat(chatId)
+        },
+        onCreateChannel = {
+            editingChannel = null
+            showChannelSheet = true
+        },
+        onEditChannel = { ch ->
+            editingChannel = ch
+            showChannelSheet = true
         },
         onDismiss = { profileContactId = null }
     )
@@ -3130,6 +3140,7 @@ private fun QeroThreadView(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun QeroContactProfileSheet(
     contact: QeroContact?,
@@ -3137,6 +3148,8 @@ private fun QeroContactProfileSheet(
     manager: QeroManager,
     onPreviewImage: (String, String) -> Unit,
     onOpenChat: (String) -> Unit,
+    onCreateChannel: () -> Unit = {},
+    onEditChannel: (QeroChat) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val sem = LocalStudentColors.current
@@ -3150,17 +3163,20 @@ private fun QeroContactProfileSheet(
         val c = contact ?: return@OverlayBottomSheet
         val chats = qero.chats.filter { it.contactId == c.id }
             .sortedWith(compareByDescending<QeroChat> { it.global }.thenBy { it.name.lowercase() })
+        val cardBorder = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
+        val memberSinceLabel = if (c.memberSince.isNotBlank()) formatQeroDate(c.memberSince) else ""
+        val hasStatusText = !c.isDisabled && !c.statusText.isNullOrBlank()
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .heightIn(max = 580.dp)
-                .verticalScroll(rememberScrollState())
+                .heightIn(max = 620.dp)
+                .verticalScroll(rememberScrollState(), overscrollEffect = null)
                 .padding(bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Banner + overlapping avatar
+            // Banner + overlapping avatar + close button
             Box(modifier = Modifier.fillMaxWidth().height(126.dp)) {
                 Box(
                     modifier = Modifier
@@ -3168,11 +3184,23 @@ private fun QeroContactProfileSheet(
                         .height(94.dp)
                         .clip(RoundedCornerShape(16.dp))
                         .background(Brush.linearGradient(listOf(Color(0xFF2563EB), Color(0xFF8B5CF6))))
-                        .clickable(enabled = !c.bannerUrl.isNullOrBlank()) {
+                        .clickable(enabled = !c.deleted && !c.bannerUrl.isNullOrBlank()) {
                             c.bannerUrl?.let { onPreviewImage(it, c.name) }
                         }
                 ) {
                     RemoteImage(url = if (c.deleted) null else c.bannerUrl, contentDescription = "Banner", modifier = Modifier.fillMaxSize())
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp)
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .clickable(onClick = onDismiss),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Zavřít", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
                 }
                 Box(
                     modifier = Modifier
@@ -3182,74 +3210,293 @@ private fun QeroContactProfileSheet(
                     QeroAvatar(
                         name = c.name,
                         avatarUrl = if (c.deleted) null else c.avatarUrl,
-                        size = 62.dp,
+                        size = 64.dp,
                         status = if (c.isDisabled) null else c.status,
                         tint = Color(0xFF8B5CF6),
                         cornerRadius = 15.dp,
                         ringColor = sem.sheetBackground,
                         outerBorderWidth = 3.5.dp,
                         outerBorderColor = sem.sheetBackground,
-                        onClick = { c.avatarUrl?.let { onPreviewImage(it, c.name) } }
+                        onClick = { if (!c.deleted) c.avatarUrl?.let { onPreviewImage(it, c.name) } }
                     )
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(if (c.deleted) "Smazaný uživatel" else c.name, fontSize = 19.sp, fontWeight = FontWeight.Black)
-                Text(
-                    text = if (c.isDisabled) c.lockReason else (c.statusText?.takeIf { it.isNotBlank() } ?: c.status.label),
-                    fontSize = 12.5.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                )
-                if (c.memberSince.isNotBlank()) {
-                    Text("Členem od ${formatQeroDate(c.memberSince)}", fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(if (c.deleted) "Smazaný uživatel" else c.name, fontSize = 20.sp, fontWeight = FontWeight.Black)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (!c.isDisabled) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .background(statusColor(c.status), CircleShape)
+                        )
+                    }
+                    Text(
+                        text = if (c.isDisabled) c.lockReason else c.status.label,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
                 }
             }
 
-            if (chats.isNotEmpty()) {
-                Text("Kanály", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                chats.forEach { ch ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(11.dp))
-                            .clickable { onOpenChat(ch.id) }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("#${ch.name}", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                        Text(if (ch.global) "Hlavní chat" else "Kanál", fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            // Odznaky uživatele (stejně jako QeroContactModal.svelte)
+            if (!c.deleted && c.badges.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    c.badges.forEach { badge ->
+                        Row(
+                            modifier = Modifier
+                                .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(10.dp))
+                                .border(1.dp, cardBorder, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 9.dp, vertical = 5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (badge.icon.isNotBlank()) {
+                                Text(badge.icon, fontSize = 12.sp)
+                            }
+                            Text(
+                                text = badge.title,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MiuixTheme.colorScheme.onSurface
+                            )
+                        }
                     }
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(
+            // Stavová zpráva + Na Qero od
+            if (hasStatusText || memberSinceLabel.isNotBlank()) {
+                Column(
                     modifier = Modifier
-                        .weight(1f)
-                        .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(11.dp))
-                        .clickable { manager.setContactBlocked(c.id, !c.blocked) }
-                        .padding(vertical = 11.dp),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(14.dp))
+                        .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(if (c.blocked) "Odblokovat" else "Zablokovat", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = sem.warning)
+                    if (hasStatusText) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "STAVOVÁ ZPRÁVA",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = 0.6.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.72f)
+                            )
+                            Text(
+                                text = c.statusText.orEmpty(),
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MiuixTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                    if (memberSinceLabel.isNotBlank()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "NA QERO OD",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = 0.6.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.72f)
+                            )
+                            Text(
+                                text = memberSinceLabel,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MiuixTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
                 }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .background(sem.danger.copy(alpha = 0.14f), RoundedCornerShape(11.dp))
-                        .clickable {
-                            if (!confirmRemove) confirmRemove = true
-                            else {
-                                manager.removeFriend(c.id)
-                                onDismiss()
+            }
+
+            // Kanály s uživatelem včetně ikon, počtu nepřečtených a tlačítka + Kanál / úpravy
+            if (chats.isNotEmpty() || !c.isDisabled) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "KANÁLY S UŽIVATELEM (${chats.size})",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 0.5.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                    if (!c.isDisabled) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(sem.accentBlue.copy(alpha = 0.14f))
+                                .clickable {
+                                    onDismiss()
+                                    onCreateChannel()
+                                }
+                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                        ) {
+                            Text("+ Kanál", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = sem.accentBlue)
+                        }
+                    }
+                }
+                chats.forEach { ch ->
+                    val ico = ch.icon?.trim().orEmpty()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MiuixTheme.colorScheme.surfaceContainer)
+                                .border(1.dp, cardBorder, RoundedCornerShape(12.dp))
+                                .clickable { onOpenChat(ch.id) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(MiuixTheme.colorScheme.surfaceContainerHigh),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    when {
+                                        ico.startsWith("http://") || ico.startsWith("https://") -> RemoteImage(
+                                            url = ico,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.size(16.dp).clip(RoundedCornerShape(4.dp))
+                                        )
+                                        ico.isNotEmpty() -> Text(ico.take(2), fontSize = 13.sp)
+                                        else -> Icon(
+                                            imageVector = Icons.Rounded.Tag,
+                                            contentDescription = null,
+                                            tint = sem.accentBlue,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = ch.name,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (ch.unread > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .background(Color(0xFFEF4444), RoundedCornerShape(999.dp))
+                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = if (ch.unread > 99) "99+" else ch.unread.toString(),
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = Color.White
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = if (ch.global) "Hlavní" else "Otevřít",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                )
                             }
                         }
-                        .padding(vertical = 11.dp),
-                    contentAlignment = Alignment.Center
+                        if (!ch.global && !c.isDisabled) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MiuixTheme.colorScheme.surfaceContainer)
+                                    .border(1.dp, cardBorder, RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        onDismiss()
+                                        onEditChannel(ch)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = "Upravit kanál",
+                                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!c.deleted) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(if (confirmRemove) "Potvrdit odebrání" else "Odebrat přítele", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = sem.danger)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (c.blocked) Color(0xFFF59E0B) else MiuixTheme.colorScheme.surfaceContainer)
+                            .border(1.dp, if (c.blocked) Color.Transparent else cardBorder, RoundedCornerShape(12.dp))
+                            .clickable { manager.setContactBlocked(c.id, !c.blocked) }
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (c.blocked) "Odblokovat" else "Zablokovat",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = if (c.blocked) Color(0xFF09090B) else MiuixTheme.colorScheme.onSurface
+                        )
+                    }
+                    if (!c.removed) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (confirmRemove) sem.danger else sem.danger.copy(alpha = 0.14f))
+                                .border(1.dp, sem.danger.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                                .clickable {
+                                    if (!confirmRemove) confirmRemove = true
+                                    else {
+                                        manager.removeFriend(c.id)
+                                        onDismiss()
+                                    }
+                                }
+                                .padding(vertical = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (confirmRemove) "Potvrdit odebrání" else "Odebrat přítele",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = if (confirmRemove) Color.White else sem.danger
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -3425,6 +3672,7 @@ private fun QeroChannelSheet(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun QeroProfileSheet(
     show: Boolean,
@@ -3641,6 +3889,70 @@ private fun QeroProfileSheet(
             }
 
             QeroInput(displayName, { displayName = it }, "Zobrazované jméno (3–20 znaků)")
+            if (me.badges.isNotEmpty() || qero.accountLinked || !me.friendCode.isNullOrBlank() || me.memberSince.isNotBlank()) {
+                val ownClipboard = LocalClipboardManager.current
+                val infoBorder = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (qero.accountLinked) {
+                        Text(
+                            text = "Synchronizováno se Student+",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF34D399),
+                            modifier = Modifier
+                                .background(Color(0xFF10B981).copy(alpha = 0.14f), RoundedCornerShape(999.dp))
+                                .border(1.dp, Color(0xFF10B981).copy(alpha = 0.25f), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                    if (!me.friendCode.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(MiuixTheme.colorScheme.surfaceContainer)
+                                .border(1.dp, infoBorder, RoundedCornerShape(999.dp))
+                                .clickable {
+                                    ownClipboard.setText(AnnotatedString(me.friendCode))
+                                    onNotify("Friend kód ${me.friendCode} zkopírován.", false)
+                                }
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Kód: ${me.friendCode}", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Kopírovat", modifier = Modifier.size(11.dp), tint = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        }
+                    }
+                    if (me.memberSince.isNotBlank()) {
+                        Text(
+                            text = "Na Qero od ${formatQeroDate(me.memberSince)}",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier
+                                .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(999.dp))
+                                .border(1.dp, infoBorder, RoundedCornerShape(999.dp))
+                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                    me.badges.forEach { badge ->
+                        Row(
+                            modifier = Modifier
+                                .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(999.dp))
+                                .border(1.dp, infoBorder, RoundedCornerShape(999.dp))
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (badge.icon.isNotBlank()) Text(badge.icon, fontSize = 11.sp)
+                            Text(badge.title, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 QeroStatus.entries.forEach { st ->
                     val sel = status == st
