@@ -1,4 +1,8 @@
-**Student+ v3.2.1:**
+**Student+ v3.2.2:**
+
+**Vylepšeno:**
+- Připojení školního účtu a subdoména EduPage
 
 **Opraveno:**
-- Chyby z 3.2.0
+- Offline přepínání mezi účty a mazání cache
+- Widget autobusu přes prázdniny
