@@ -693,13 +693,14 @@ fun TimetablePage(
                     TimetableGridSkeleton()
                 } else if (phase == 1) {
                     val fallbackDayShorts = listOf("Po", "Út", "St", "Čt", "Pá")
-                        val fallbackDesc = if (uiState.isPermanentTimetable) "Žádný rozvrh" else "Prázdniny"
+                        val fallbackDesc = if (uiState.isPermanentTimetable) "Žádný rozvrh" else "Volno"
                         val mondayDate = remember(uiState.weekOffset) {
                             LocalDate.now()
                                 .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
                                 .plusWeeks(uiState.weekOffset.toLong())
                         }
-                        val holidayRows = remember(precomputedRows, uiState.timetableDays, mondayDate, todayIso, uiState.isPermanentTimetable) {
+                        val lastNonEmptyHolidayRows = remember { mutableStateOf<List<HolidayRowItem>>(emptyList()) }
+                        val computedHolidayRows = remember(precomputedRows, uiState.timetableDays, mondayDate, todayIso, uiState.isPermanentTimetable, fallbackDesc) {
                             if (precomputedRows.isNotEmpty()) {
                                 precomputedRows.map { row ->
                                     val desc = row.day.description.trim().ifEmpty { fallbackDesc }
@@ -711,7 +712,7 @@ fun TimetablePage(
                                         isReditelske = row.isReditelske
                                     )
                                 }
-                            } else {
+                            } else if (uiState.timetableDays.isNotEmpty()) {
                                 val firstDesc = uiState.timetableDays
                                     .map { it.description.trim() }
                                     .firstOrNull { it.isNotEmpty() }
@@ -729,8 +730,28 @@ fun TimetablePage(
                                         isReditelske = isRed
                                     )
                                 }
+                            } else if (lastNonEmptyHolidayRows.value.isNotEmpty() && (uiState.isLoading || uiState.isTimetableLoading)) {
+                                // Keep the real holiday label during Crossfade fade-out instead of flashing a generic fallback.
+                                lastNonEmptyHolidayRows.value
+                            } else {
+                                fallbackDayShorts.mapIndexed { idx, short ->
+                                    val d = mondayDate.plusDays(idx.toLong())
+                                    val iso = d.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                                    val numLabel = if (uiState.isPermanentTimetable) "" else d.dayOfMonth.toString()
+                                    HolidayRowItem(
+                                        dayShort = short,
+                                        dayNumLabel = numLabel,
+                                        isToday = !uiState.isPermanentTimetable && iso == todayIso,
+                                        description = fallbackDesc,
+                                        isReditelske = false
+                                    )
+                                }
                             }
                         }
+                        if (precomputedRows.isNotEmpty() || uiState.timetableDays.isNotEmpty()) {
+                            lastNonEmptyHolidayRows.value = computedHolidayRows
+                        }
+                        val holidayRows = computedHolidayRows
                         val holidayRowCount = holidayRows.size.coerceAtLeast(1)
                         val holidayCellSizeDp = (availForRows / holidayRowCount).coerceIn(48.dp, 128.dp)
 
