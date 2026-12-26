@@ -3,6 +3,8 @@ package cz.jonas.bakaplus.ui.screens.timetable
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -666,6 +668,13 @@ fun TimetablePage(
                 }
             }
 
+            val hasGridData = grid.columns.isNotEmpty() && precomputedRows.isNotEmpty()
+            val gridPhase = when {
+                hasGridData -> 2
+                uiState.isLoading || uiState.isTimetableLoading -> 0
+                else -> 1
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -675,11 +684,15 @@ fun TimetablePage(
                     .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
                     .padding(cardPad)
             ) {
-                if (grid.columns.isEmpty() || precomputedRows.isEmpty()) {
-                    if (uiState.isLoading || uiState.isTimetableLoading) {
-                        TimetableGridSkeleton()
-                    } else {
-                        val fallbackDayShorts = listOf("Po", "Út", "St", "Čt", "Pá")
+                Crossfade(
+                    targetState = gridPhase,
+                    animationSpec = tween(durationMillis = 160),
+                    label = "timetableGridPhase"
+                ) { phase ->
+                if (phase == 0) {
+                    TimetableGridSkeleton()
+                } else if (phase == 1) {
+                    val fallbackDayShorts = listOf("Po", "Út", "St", "Čt", "Pá")
                         val fallbackDesc = if (uiState.isPermanentTimetable) "Žádný rozvrh" else "Prázdniny"
                         val mondayDate = remember(uiState.weekOffset) {
                             LocalDate.now()
@@ -877,8 +890,7 @@ fun TimetablePage(
                                 }
                             }
                         }
-                    }
-                } else {
+                } else if (hasGridData) {
                     val emptyTileBorder = if (sem.isDark) Color.White.copy(alpha = 0.09f) else Color(0xFFCBD5E1)
                     val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f) }
                     val totalGridWidth = (cellSizeDp * grid.columns.size) + (gapDp * (grid.columns.size - 1).coerceAtLeast(0))
@@ -1148,6 +1160,7 @@ fun TimetablePage(
                             }
                         }
                     }
+                }
                 }
             }
         }
