@@ -2571,7 +2571,31 @@ internal fun buildTimetableGrid(days: List<TimetableDay>): TimetableGridData {
         }
     }
 
-    val columns = colMap.values.sortedBy { it.sortOrder }
+    val allColumns = colMap.values.sortedBy { it.sortOrder }
+    val allColIndexMap = allColumns.mapIndexed { idx, col -> col.key to idx }.toMap()
+
+    // Determine which columns actually contain at least one non-empty lesson across the week.
+    // Drop completely empty leading/trailing columns AND empty columns with no start time
+    // (e.g. EduPage filler slots 7..13 between period 6 and an afternoon club at period 14).
+    val hasLessonInCol = BooleanArray(allColumns.size)
+    for ((day, groups) in groupedDays) {
+        if (day.isHoliday) continue
+        groups.forEachIndexed { idx, group ->
+            val h = group.firstOrNull() ?: return@forEachIndexed
+            val cIdx = allColIndexMap[colKeyFor(h, idx)] ?: return@forEachIndexed
+            if (group.any { !it.isEmpty }) {
+                hasLessonInCol[cIdx] = true
+            }
+        }
+    }
+    val firstUsed = hasLessonInCol.indexOfFirst { it }
+    if (firstUsed < 0) {
+        return TimetableGridData(emptyList(), groupedDays.map { (day, _) -> day to emptyList() })
+    }
+    val lastUsed = hasLessonInCol.indexOfLast { it }
+    val columns = allColumns.filterIndexed { idx, col ->
+        idx in firstUsed..lastUsed && (hasLessonInCol[idx] || col.beginTime.isNotEmpty())
+    }
     val colIndexMap = columns.mapIndexed { idx, col -> col.key to idx }.toMap()
 
     val rows = groupedDays.map { (day, groups) ->
@@ -2584,7 +2608,11 @@ internal fun buildTimetableGrid(days: List<TimetableDay>): TimetableGridData {
                 val cIdx = colIndexMap[colKeyFor(h, idx)]
                 if (cIdx != null) rowCells[cIdx] = group
             }
-            day to rowCells
+            if (rowCells.all { cell -> cell == null || cell.all { it.isEmpty } }) {
+                day to emptyList()
+            } else {
+                day to rowCells
+            }
         }
     }
     return TimetableGridData(columns, rows)

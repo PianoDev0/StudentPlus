@@ -897,18 +897,12 @@ class AppViewModel(
             }
 
             // Paralelní start: getSessionMe + fetchDashboard + fetchTimetable běží současně (šetří 1 celý RTT).
-            // Rozvrh je přísně network-first — cache se použije jen při výpadku sítě/serveru.
+            // Přísně network-first — cachedSessionHint slouží jen pro zjištění accountId, žádná stará cache
+            // se před odpovědí ze sítě nezobrazuje (cache se použije jen v offline režimu / při chybě sítě).
             val cachedSessionHint = repo.getCachedSession()?.takeIf {
                 targetUserId.isBlank() || it.user?.id == targetUserId
             }
             val hintedAccId = if (cachedSessionHint != null) resolveAccountId(cachedSessionHint, settings.activeAccountId) else ""
-            if (cachedSessionHint != null && hintedAccId.isNotBlank()) {
-                val cachedDash = withContext(Dispatchers.IO) { repo.getCachedDashboard(hintedAccId) }
-                if (cachedDash != null) {
-                    applySessionPayload(cachedSessionHint, hintedAccId, persistToken = false)
-                    publishComputedData(cachedDash, emptyList())
-                }
-            }
 
             val weekIso = currentWeekDateIso(0)
             val parallelDataAllowed = hintedAccId.isNotBlank()
