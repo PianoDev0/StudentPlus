@@ -1198,14 +1198,17 @@ fun TimetablePage(
     }
 
     val nowMinute = rememberCurrentMinute()
-    val isCurrentWeekFree = remember(uiState.timetableDays, uiState.isPermanentTimetable, nowMinute) {
+    val isCurrentWeekFree = remember(uiState.timetableDays, uiState.weekOffset, uiState.isPermanentTimetable, nowMinute) {
         viewModel.isCurrentWeekAllFree(uiState.timetableDays)
     }
     val isFreeDayTransit = !uiState.transitModeManual && (isCurrentWeekFree || uiState.transitContextLabel == "Volno")
-    val upcomingConnections = remember(uiState.transitConnections, uiState.timetableDays, uiState.isPermanentTimetable, uiState.transitModeManual, nowMinute) {
-        val raw = viewModel.getUpcomingTransitConnections()
-        if (uiState.transitModeManual) raw
-        else raw.filterNot { viewModel.isConnectionOnFreeDay(it, uiState.timetableDays) }
+    val upcomingConnections = remember(uiState.transitConnections, uiState.timetableDays, uiState.isPermanentTimetable, uiState.transitModeManual, isFreeDayTransit, nowMinute) {
+        if (isFreeDayTransit) emptyList()
+        else {
+            val raw = viewModel.getUpcomingTransitConnections()
+            if (uiState.transitModeManual) raw
+            else raw.filterNot { viewModel.isConnectionOnFreeDay(it, uiState.timetableDays) }
+        }
     }
     val nextBus = remember(upcomingConnections) { viewModel.pickBestTransitConnection(upcomingConnections) }
     val recommendedBus = remember(uiState.recommendedTransit, nextBus, uiState.timetableDays, uiState.isPermanentTimetable, uiState.transitModeManual, nowMinute) {

@@ -375,7 +375,8 @@ fun DashboardWidgetsGrid(
         } else null
     }
 
-    val topTransitList = remember(upcomingConnections, activePinned, displayedBus) {
+    val topTransitList = remember(upcomingConnections, activePinned, displayedBus, isFreeDayTransit) {
+        if (isFreeDayTransit && activePinned == null) return@remember emptyList()
         val list = mutableListOf<TransitConnection>()
         val first = activePinned?.connection ?: displayedBus
         if (first != null) list.add(first)
@@ -1884,7 +1885,11 @@ private fun TransitWidgetCard(
 ) {
     val sem = LocalStudentColors.current
     val isPinnedTile = activePinned != null
-    val modeLabel = if ((activePinned?.mode ?: uiState.transitMode) == "morning") "Ráno" else "Domů"
+    val modeLabel = when {
+        isFreeDay && displayedBus == null -> "Spoje"
+        (activePinned?.mode ?: uiState.transitMode) == "morning" -> "Ráno"
+        else -> "Domů"
+    }
     val isTall = size.rowSpan >= 2
     val isNarrow = size.colSpan == 1
 

@@ -1602,7 +1602,22 @@ class AppViewModel(
                         .onSuccess { days ->
                             tt = days
                             if (_uiState.value.weekOffset == reqWeekOffset && _uiState.value.isPermanentTimetable == reqPermanent) {
-                                _uiState.update { it.copy(timetableDays = days, isTimetableLoading = false) }
+                                _uiState.update { st ->
+                                    val allFreeNow = reqWeekOffset == 0 && !reqPermanent && days.isNotEmpty() && days.all(::isDayFree)
+                                    if (allFreeNow && !st.transitModeManual) {
+                                        st.copy(
+                                            timetableDays = days,
+                                            isTimetableLoading = false,
+                                            transitConnections = emptyList(),
+                                            transitError = null,
+                                            transitLoading = false,
+                                            transitContextLabel = "Volno",
+                                            recommendedTransit = null
+                                        )
+                                    } else {
+                                        st.copy(timetableDays = days, isTimetableLoading = false)
+                                    }
+                                }
                             }
                             if (reqWeekOffset == 0 && !reqPermanent) {
                                 withContext(Dispatchers.IO) {
@@ -1698,7 +1713,22 @@ class AppViewModel(
             repo.fetchTimetable(token, accountId, type, dateIso)
                 .onSuccess { days ->
                     if (_uiState.value.activeAccountId != accountId) return@onSuccess
-                    _uiState.update { it.copy(timetableDays = days, isTimetableLoading = false) }
+                    _uiState.update { st ->
+                        val allFreeNow = weekOffset == 0 && !permanent && days.isNotEmpty() && days.all(::isDayFree)
+                        if (allFreeNow && !st.transitModeManual) {
+                            st.copy(
+                                timetableDays = days,
+                                isTimetableLoading = false,
+                                transitConnections = emptyList(),
+                                transitError = null,
+                                transitLoading = false,
+                                transitContextLabel = "Volno",
+                                recommendedTransit = null
+                            )
+                        } else {
+                            st.copy(timetableDays = days, isTimetableLoading = false)
+                        }
+                    }
                     if (weekOffset == 0 && !permanent) {
                         withContext(Dispatchers.IO) { repo.syncTimetableWidget(days) }
                     }
@@ -2155,7 +2185,13 @@ class AppViewModel(
         }
 
     fun isCurrentWeekAllFree(days: List<TimetableDay> = _uiState.value.timetableDays): Boolean {
-        if (_uiState.value.isPermanentTimetable) return false
+        val st = _uiState.value
+        if (st.isPermanentTimetable || days.isEmpty()) return false
+        // If user is on the actual current week (weekOffset == 0), trust the loaded week directly
+        // even when dates are shifted to the upcoming week on weekends or lack ISO dates.
+        if (st.weekOffset == 0) {
+            return days.all(::isDayFree)
+        }
         val today = LocalDate.now(ZoneId.systemDefault())
         val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
         val sunday = monday.plusDays(6)
@@ -2164,6 +2200,16 @@ class AppViewModel(
             !ld.isBefore(monday) && !ld.isAfter(sunday)
         }
         return currentWeekDays.isNotEmpty() && currentWeekDays.all(::isDayFree)
+    }
+
+    private fun parseTransitLocalDate(iso: String): LocalDate? {
+        val clean = iso.trim()
+        if (clean.isEmpty()) return null
+        val zone = ZoneId.systemDefault()
+        runCatching { return Instant.parse(clean).atZone(zone).toLocalDate() }
+        runCatching { return OffsetDateTime.parse(clean).atZoneSameInstant(zone).toLocalDate() }
+        runCatching { return LocalDateTime.parse(clean.take(19)).toLocalDate() }
+        return runCatching { LocalDate.parse(clean.take(10)) }.getOrNull()
     }
 
     fun isDateFreeInTimetable(ld: LocalDate, days: List<TimetableDay> = _uiState.value.timetableDays): Boolean {
@@ -2177,7 +2223,7 @@ class AppViewModel(
         if (conn == null || _uiState.value.isPermanentTimetable) return false
         val iso = conn.firstBoardTime.ifBlank { conn.startTime }
         if (iso.isBlank()) return false
-        val ld = runCatching { Instant.parse(iso).atZone(ZoneId.systemDefault()).toLocalDate() }.getOrNull() ?: return false
+        val ld = parseTransitLocalDate(iso) ?: return false
         return isDateFreeInTimetable(ld, days)
     }
 
