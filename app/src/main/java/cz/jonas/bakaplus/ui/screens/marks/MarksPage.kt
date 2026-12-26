@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GridView
@@ -78,6 +79,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -195,6 +197,8 @@ fun MarksPage(
 ) {
     val sem = LocalStudentColors.current
     val haptic = LocalHaptic.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val windowLayout = LocalWindowLayout.current
     val effectiveBlur = uiState.isPrivacyBlurred
@@ -209,6 +213,23 @@ fun MarksPage(
     var expandedSubject by remember { mutableStateOf<String?>(null) }
     var selectedMark by remember { mutableStateOf<Pair<String, UiMarkEntry>?>(null) }
     var selectedCertificate by remember { mutableStateOf<CertificateTerm?>(null) }
+    var exportingCertGrade by remember { mutableStateOf<String?>(null) }
+
+    val exportCertificateYear: (String, List<CertificateTerm>) -> Unit = { grade, terms ->
+        if (exportingCertGrade == null) {
+            haptic("tick")
+            exportingCertGrade = grade
+            scope.launch {
+                val res = CertificateExporter.saveYearCertificatePng(context, grade, terms)
+                exportingCertGrade = null
+                res.onSuccess { fileName ->
+                    onToast("Výpis uložen do Galerie (Pictures/StudentPlus/$fileName)", false)
+                }.onFailure { err ->
+                    onToast(err.message ?: "Export vysvědčení selhal", true)
+                }
+            }
+        }
+    }
 
     LaunchedEffect(uiState.pendingDeepLink, uiState.subjects) {
         val link = uiState.pendingDeepLink ?: return@LaunchedEffect
@@ -562,7 +583,9 @@ fun MarksPage(
                                 certificates = uiState.certificates,
                                 privacyBlur = effectiveBlur,
                                 privacyPeekAllowed = uiState.privacyBlur,
+                                exportingGrade = exportingCertGrade,
                                 onTogglePrivacyBlur = onTogglePrivacyBlur,
+                                onDownloadYear = exportCertificateYear,
                                 onSelect = { selectedCertificate = it }
                             )
                         }
@@ -597,9 +620,12 @@ fun MarksPage(
 
     CertificateDetailBottomSheet(
         cert = selectedCertificate,
+        allCertificates = uiState.certificates,
         privacyBlur = effectiveBlur,
         privacyPeekAllowed = uiState.privacyBlur,
+        exportingGrade = exportingCertGrade,
         onTogglePrivacyBlur = onTogglePrivacyBlur,
+        onDownloadYear = exportCertificateYear,
         colorMarks = uiState.colorMarks,
         onDismiss = { selectedCertificate = null }
     )
@@ -1039,7 +1065,9 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.certificatesGroupedI
     certificates: List<CertificateTerm>,
     privacyBlur: Boolean,
     privacyPeekAllowed: Boolean = false,
+    exportingGrade: String? = null,
     onTogglePrivacyBlur: () -> Unit = {},
+    onDownloadYear: (grade: String, terms: List<CertificateTerm>) -> Unit = { _, _ -> },
     onSelect: (CertificateTerm) -> Unit
 ) {
     val grouped = certificates
@@ -1049,6 +1077,8 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.certificatesGroupedI
 
     grouped.forEach { (grade, terms) ->
         item(key = "cert_hdr_$grade") {
+            val isExporting = exportingGrade == grade
+            val sem = LocalStudentColors.current
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1067,6 +1097,30 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.certificatesGroupedI
                         .height(1.dp)
                         .background(MiuixTheme.colorScheme.outline.copy(alpha = 0.16f))
                 )
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(sem.accentBlue.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
+                        .border(1.dp, sem.accentBlue.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
+                        .clickable(enabled = exportingGrade == null) { onDownloadYear(grade, terms) }
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Download,
+                        contentDescription = "Stáhnout výpis",
+                        tint = sem.accentBlue,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = if (isExporting) "Ukládám…" else "Výpis PNG",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = sem.accentBlue,
+                        maxLines = 1
+                    )
+                }
             }
         }
 
@@ -1442,9 +1496,12 @@ internal fun MarkDetailBottomSheet(
 @Composable
 internal fun CertificateDetailBottomSheet(
     cert: CertificateTerm?,
+    allCertificates: List<CertificateTerm> = emptyList(),
     privacyBlur: Boolean,
     privacyPeekAllowed: Boolean = false,
+    exportingGrade: String? = null,
     onTogglePrivacyBlur: () -> Unit = {},
+    onDownloadYear: (grade: String, terms: List<CertificateTerm>) -> Unit = { _, _ -> },
     colorMarks: Boolean = false,
     onDismiss: () -> Unit
 ) {
@@ -1516,16 +1573,42 @@ internal fun CertificateDetailBottomSheet(
                             .then(if (privacyPeekAllowed) Modifier.clickable(onClick = onTogglePrivacyBlur) else Modifier)
                     )
                 }
-                Surface(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onDismiss),
-                    shape = RoundedCornerShape(10.dp),
-                    color = MiuixTheme.colorScheme.surfaceContainerHigh
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Zavřít", modifier = Modifier.size(18.dp))
+                    val gradeClean = c.grade.trim().removeSuffix(".")
+                    val yearTerms = allCertificates.filter { it.grade.trim().removeSuffix(".") == gradeClean }
+                        .ifEmpty { listOf(c) }
+                    val isExporting = exportingGrade == gradeClean
+                    Surface(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = exportingGrade == null) { onDownloadYear(gradeClean, yearTerms) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = sem.accentBlue.copy(alpha = 0.16f)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = if (isExporting) "Ukládám…" else "Stáhnout výpis",
+                                tint = sem.accentBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onDismiss),
+                        shape = RoundedCornerShape(10.dp),
+                        color = MiuixTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Zavřít", modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
             }
