@@ -305,8 +305,9 @@ fun DashboardWidgetsGrid(
         if (isEditing) source else source.filter { it.type != DashboardWidgetType.TRANSIT || transitConfigured }
     }
     val hasMealTile = remember(renderTiles) { renderTiles.any { it.type == DashboardWidgetType.MEAL } }
-    LaunchedEffect(uiState.activeAccountId, hasMealTile, isEditing) {
-        if (!isEditing && hasMealTile) {
+    val activeProvider = uiState.linkedAccounts.firstOrNull { it.id == uiState.activeAccountId }?.provider ?: "bakalari"
+    LaunchedEffect(uiState.activeAccountId, hasMealTile, isEditing, uiState.stravaSummary.isLinked, activeProvider) {
+        if (!isEditing && hasMealTile && (uiState.stravaSummary.isLinked || activeProvider == "edupage")) {
             onEnsureStravaLoaded()
         }
     }
@@ -1528,9 +1529,10 @@ fun PhoneCompactWidgetsBar(
     val showPermanentBtn = prefs.showPermanentBtn
     val showDownloadBtn = prefs.showDownloadBtn
     val showMeal = prefs.showMeal
+    val activeProvider = uiState.linkedAccounts.firstOrNull { it.id == uiState.activeAccountId }?.provider ?: "bakalari"
 
-    LaunchedEffect(uiState.activeAccountId, showMeal) {
-        if (showMeal) {
+    LaunchedEffect(uiState.activeAccountId, showMeal, uiState.stravaSummary.isLinked, activeProvider) {
+        if (showMeal && (uiState.stravaSummary.isLinked || activeProvider == "edupage")) {
             onEnsureStravaLoaded()
         }
     }

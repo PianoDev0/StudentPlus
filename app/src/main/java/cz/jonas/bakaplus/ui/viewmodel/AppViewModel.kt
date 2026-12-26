@@ -1688,6 +1688,10 @@ class AppViewModel(
                 if (cfg.enabled && cfg.fromStop != null && cfg.toStop != null && _uiState.value.transitConnections.isEmpty()) {
                     loadTransitConnections()
                 }
+                val w = _uiState.value.widgetsPrefs
+                if (w.showMeal || w.effectiveLayout().any { it.type == DashboardWidgetType.MEAL }) {
+                    ensureStravaLoadedForWidget()
+                }
             }
         }
     }
@@ -2966,6 +2970,7 @@ class AppViewModel(
         if (st.stravaData != null || st.stravaLoading) return
         val activeProvider = st.linkedAccounts.firstOrNull { it.id == st.activeAccountId }?.provider ?: "bakalari"
         if (!st.stravaSummary.isLinked && activeProvider != "edupage") return
+        if (!studentApp.networkMonitor.checkOnlineNow()) return
         loadStravaMenu()
     }
 
