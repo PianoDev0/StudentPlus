@@ -1210,13 +1210,22 @@ fun TimetablePage(
             else raw.filterNot { viewModel.isConnectionOnFreeDay(it, uiState.timetableDays) }
         }
     }
-    val nextBus = remember(upcomingConnections) { viewModel.pickBestTransitConnection(upcomingConnections) }
-    val recommendedBus = remember(uiState.recommendedTransit, nextBus, uiState.timetableDays, uiState.isPermanentTimetable, uiState.transitModeManual, nowMinute) {
+    val arriveByDeadline = remember(uiState.transitTargetArriveBy, uiState.transitTargetIso) {
+        if (uiState.transitTargetArriveBy) viewModel.parseTransitInstant(uiState.transitTargetIso) else null
+    }
+    val nextBus = remember(upcomingConnections, arriveByDeadline) {
+        viewModel.pickBestTransitConnection(upcomingConnections, arriveByDeadline = arriveByDeadline)
+    }
+    val recommendedBus = remember(uiState.recommendedTransit, nextBus, uiState.timetableDays, uiState.isPermanentTimetable, uiState.transitModeManual, arriveByDeadline, nowMinute) {
         val rec = uiState.recommendedTransit?.takeIf {
-            uiState.transitModeManual || !viewModel.isConnectionOnFreeDay(it, uiState.timetableDays)
+            (uiState.transitModeManual || !viewModel.isConnectionOnFreeDay(it, uiState.timetableDays)) &&
+                (arriveByDeadline == null || {
+                    val arrTs = viewModel.parseTransitInstant(it.endTime.ifBlank { it.tripEndTime })
+                    arrTs == null || !arrTs.isAfter(arriveByDeadline.plusSeconds(60))
+                }())
         }
         val recIso = rec?.let { it.firstBoardTime.ifBlank { it.startTime } }
-        val recTs = recIso?.let { runCatching { Instant.parse(it) }.getOrNull() }
+        val recTs = recIso?.let { viewModel.parseTransitInstant(it) }
         if (rec != null && (recTs == null || !recTs.isBefore(nowMinute.minusSeconds(60)))) rec
         else nextBus
     }

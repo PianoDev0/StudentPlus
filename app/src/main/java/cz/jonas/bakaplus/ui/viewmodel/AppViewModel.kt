@@ -285,6 +285,8 @@ data class AppUiState(
     val transitConfig: TransitConfig = TransitConfig(),
     val transitMode: String = "after_school",
     val transitModeManual: Boolean = false,
+    val transitTargetArriveBy: Boolean = false,
+    val transitTargetIso: String = "",
     val transitContextLabel: String = "",
     val transitConnections: List<TransitConnection> = emptyList(),
     val transitIdosUrl: String = "",
@@ -576,6 +578,8 @@ class AppViewModel(
                 transitCanLoadLater = true,
                 transitContextLabel = "",
                 transitModeManual = false,
+                transitTargetArriveBy = false,
+                transitTargetIso = "",
                 transitPrevCursor = "",
                 transitNextCursor = "",
                 recommendedTransit = null,
@@ -2202,15 +2206,17 @@ class AppViewModel(
         return currentWeekDays.isNotEmpty() && currentWeekDays.all(::isDayFree)
     }
 
-    private fun parseTransitLocalDate(iso: String): LocalDate? {
+    fun parseTransitInstant(iso: String): Instant? {
         val clean = iso.trim()
         if (clean.isEmpty()) return null
-        val zone = ZoneId.systemDefault()
-        runCatching { return Instant.parse(clean).atZone(zone).toLocalDate() }
-        runCatching { return OffsetDateTime.parse(clean).atZoneSameInstant(zone).toLocalDate() }
-        runCatching { return LocalDateTime.parse(clean.take(19)).toLocalDate() }
-        return runCatching { LocalDate.parse(clean.take(10)) }.getOrNull()
+        runCatching { return Instant.parse(clean) }
+        runCatching { return OffsetDateTime.parse(clean).toInstant() }
+        return runCatching { LocalDateTime.parse(clean.take(19)).atZone(ZoneId.systemDefault()).toInstant() }.getOrNull()
     }
+
+    private fun parseTransitLocalDate(iso: String): LocalDate? =
+        parseTransitInstant(iso)?.atZone(ZoneId.systemDefault())?.toLocalDate()
+            ?: runCatching { LocalDate.parse(iso.trim().take(10)) }.getOrNull()
 
     fun isDateFreeInTimetable(ld: LocalDate, days: List<TimetableDay> = _uiState.value.timetableDays): Boolean {
         if (_uiState.value.isPermanentTimetable) return false
@@ -2341,12 +2347,13 @@ class AppViewModel(
 
     fun pickBestTransitConnection(
         connections: List<TransitConnection>,
-        cutoff: Instant = Instant.now().minusSeconds(60)
+        cutoff: Instant = Instant.now().minusSeconds(60),
+        arriveByDeadline: Instant? = null
     ): TransitConnection? {
         if (connections.isEmpty()) return null
         val upcoming = connections.filter { c ->
             val iso = c.firstBoardTime.ifBlank { c.startTime }
-            val ts = runCatching { Instant.parse(iso) }.getOrNull()
+            val ts = parseTransitInstant(iso)
             ts == null || !ts.isBefore(cutoff)
         }.ifEmpty { connections }
 
@@ -2358,6 +2365,23 @@ class AppViewModel(
 
         fun isDirect(c: TransitConnection): Boolean =
             c.transfers == 0 && nonWalkLegCount(c) <= 1
+
+        if (arriveByDeadline != null) {
+            val deadlinePlusSlack = arriveByDeadline.plusSeconds(60)
+            val onTime = upcoming.filter { c ->
+                val arrIso = c.endTime.ifBlank { c.tripEndTime }
+                val arrTs = parseTransitInstant(arrIso)
+                arrTs != null && !arrTs.isAfter(deadlinePlusSlack)
+            }
+            if (onTime.isNotEmpty()) {
+                fun boardEpoch(c: TransitConnection): Long =
+                    parseTransitInstant(c.firstBoardTime.ifBlank { c.startTime })?.epochSecond ?: 0L
+                return onTime.filter { isDirect(it) && !hasWalk(it) }.maxByOrNull(::boardEpoch)
+                    ?: onTime.filter { isDirect(it) }.maxByOrNull(::boardEpoch)
+                    ?: onTime.filter { !hasWalk(it) }.minWithOrNull(compareBy<TransitConnection> { it.transfers }.thenByDescending(::boardEpoch))
+                    ?: onTime.maxByOrNull(::boardEpoch)
+            }
+        }
 
         return upcoming.firstOrNull { isDirect(it) && !hasWalk(it) }
             ?: upcoming.firstOrNull { isDirect(it) }
@@ -2446,6 +2470,8 @@ class AppViewModel(
                     transitConnections = emptyList(),
                     transitError = null,
                     transitLoading = false,
+                    transitTargetArriveBy = false,
+                    transitTargetIso = "",
                     transitContextLabel = "Volno",
                     recommendedTransit = null
                 )
@@ -2476,6 +2502,8 @@ class AppViewModel(
                         transitCanLoadLater = true,
                         transitError = null,
                         transitHasManualAnchor = false,
+                        transitTargetArriveBy = if (timeIso == null) effectiveArriveBy else it.transitTargetArriveBy,
+                        transitTargetIso = if (timeIso == null) effectiveTime else it.transitTargetIso,
                         transitContextLabel = if (timeIso == null) target.label else it.transitContextLabel
                     )
                 }
@@ -2524,12 +2552,13 @@ class AppViewModel(
                         val ts = runCatching { Instant.parse(iso) }.getOrNull() ?: return true
                         return !ts.isBefore(cutoff)
                     }
+                    val arriveDeadline = if (effectiveArriveBy && timeIso == null) parseTransitInstant(effectiveTime) else if (state.transitTargetArriveBy) parseTransitInstant(state.transitTargetIso) else null
                     val nextRecommended = if (!prepend && !append && timeIso == null) {
-                        pickBestTransitConnection(merged, cutoff)
+                        pickBestTransitConnection(merged, cutoff, arriveByDeadline = arriveDeadline)
                     } else if (isStillUpcoming(state.recommendedTransit)) {
                         state.recommendedTransit
                     } else {
-                        pickBestTransitConnection(merged, cutoff)
+                        pickBestTransitConnection(merged, cutoff, arriveByDeadline = arriveDeadline)
                     }
                     val userId = _uiState.value.centralUser?.id ?: settings.activeUserId
                     val curPinned = state.pinnedTransit
