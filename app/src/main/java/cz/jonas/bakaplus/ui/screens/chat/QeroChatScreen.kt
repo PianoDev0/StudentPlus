@@ -3018,80 +3018,111 @@ private fun QeroThreadView(
                         contactChats.forEach { ch ->
                             val active = ch.id == chatId
                             val ico = ch.icon?.trim().orEmpty()
-                            DropdownMenuItem(
-                                leadingIcon = {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(26.dp)
-                                            .clip(RoundedCornerShape(7.dp))
-                                            .background(
-                                                if (active) sem.accentBlue.copy(alpha = 0.18f)
-                                                else MiuixTheme.colorScheme.surfaceContainerHigh
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        when {
-                                            ico.startsWith("http://") || ico.startsWith("https://") -> RemoteImage(
-                                                url = ico,
-                                                contentDescription = null,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.size(16.dp).clip(RoundedCornerShape(4.dp))
-                                            )
-                                            ico.isNotEmpty() -> Text(ico.take(2), fontSize = 13.sp)
-                                            else -> Icon(
-                                                imageVector = Icons.Rounded.Tag,
-                                                contentDescription = null,
-                                                tint = if (active) sem.accentBlue else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                        }
-                                    }
-                                },
-                                text = {
-                                    Text(
-                                        text = ch.name,
-                                        fontSize = 13.5.sp,
-                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (active) sem.accentBlue else MiuixTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                trailingIcon = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        if (ch.unread > 0) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .background(Color(0xFFEF4444), RoundedCornerShape(999.dp))
-                                                    .padding(horizontal = 6.dp, vertical = 1.dp)
-                                            ) {
-                                                Text(
-                                                    text = if (ch.unread > 99) "99+" else ch.unread.toString(),
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color.White
-                                                )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .combinedClickable(
+                                        onClick = {
+                                            haptic("tick")
+                                            showChannelBar = false
+                                            if (!active) manager.openChat(ch.id)
+                                        },
+                                        onLongClick = if (!ch.global) {
+                                            {
+                                                haptic("medium")
+                                                showChannelBar = false
+                                                onEditChannel(ch)
                                             }
-                                        }
-                                        if (active) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Check,
-                                                contentDescription = null,
-                                                tint = sem.accentBlue,
-                                                modifier = Modifier.size(16.dp)
+                                        } else null
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(
+                                            if (active) sem.accentBlue.copy(alpha = 0.18f)
+                                            else MiuixTheme.colorScheme.surfaceContainerHigh
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    when {
+                                        ico.startsWith("http://") || ico.startsWith("https://") -> RemoteImage(
+                                            url = ico,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.size(16.dp).clip(RoundedCornerShape(4.dp))
+                                        )
+                                        ico.isNotEmpty() -> Text(ico.take(2), fontSize = 13.sp)
+                                        else -> Icon(
+                                            imageVector = Icons.Rounded.Tag,
+                                            contentDescription = null,
+                                            tint = if (active) sem.accentBlue else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = ch.name,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (active) sem.accentBlue else MiuixTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (ch.unread > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .background(Color(0xFFEF4444), RoundedCornerShape(999.dp))
+                                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                                        ) {
+                                            Text(
+                                                text = if (ch.unread > 99) "99+" else ch.unread.toString(),
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White
                                             )
                                         }
                                     }
-                                },
-                                onClick = {
-                                    haptic("tick")
-                                    showChannelBar = false
-                                    if (!active) manager.openChat(ch.id)
+                                    if (active) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = sem.accentBlue,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    if (!ch.global) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    haptic("tick")
+                                                    showChannelBar = false
+                                                    onEditChannel(ch)
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Edit,
+                                                contentDescription = "Upravit kanál",
+                                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
                                 }
-                            )
+                            }
                         }
                         if (contact != null && !contact.isDisabled) {
                             HorizontalDivider(color = barBorder)
