@@ -2147,6 +2147,40 @@ class AppViewModel(
 
     data class TransitTarget(val iso: String, val arriveBy: Boolean, val label: String)
 
+    private fun isDayFree(day: TimetableDay): Boolean =
+        day.isHoliday || day.hours.none {
+            !it.isEmpty &&
+                !it.change?.type.equals("Canceled", true) &&
+                !it.change?.type.equals("Removed", true)
+        }
+
+    fun isCurrentWeekAllFree(days: List<TimetableDay> = _uiState.value.timetableDays): Boolean {
+        if (_uiState.value.isPermanentTimetable) return false
+        val today = LocalDate.now(ZoneId.systemDefault())
+        val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val sunday = monday.plusDays(6)
+        val currentWeekDays = days.filter { d ->
+            val ld = d.date?.take(10)?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return@filter false
+            !ld.isBefore(monday) && !ld.isAfter(sunday)
+        }
+        return currentWeekDays.isNotEmpty() && currentWeekDays.all(::isDayFree)
+    }
+
+    fun isDateFreeInTimetable(ld: LocalDate, days: List<TimetableDay> = _uiState.value.timetableDays): Boolean {
+        if (_uiState.value.isPermanentTimetable) return false
+        val iso = ld.toString()
+        val day = days.firstOrNull { it.date?.take(10) == iso } ?: return false
+        return isDayFree(day)
+    }
+
+    fun isConnectionOnFreeDay(conn: TransitConnection?, days: List<TimetableDay> = _uiState.value.timetableDays): Boolean {
+        if (conn == null || _uiState.value.isPermanentTimetable) return false
+        val iso = conn.firstBoardTime.ifBlank { conn.startTime }
+        if (iso.isBlank()) return false
+        val ld = runCatching { Instant.parse(iso).atZone(ZoneId.systemDefault()).toLocalDate() }.getOrNull() ?: return false
+        return isDateFreeInTimetable(ld, days)
+    }
+
     fun computeTransitDepartureTarget(mode: String): TransitTarget {
         val cfg = _uiState.value.transitConfig
         val zone = ZoneId.systemDefault()
@@ -2189,7 +2223,11 @@ class AppViewModel(
         if (mode == "morning") {
             var ld = candidateDay?.first ?: if (now.hour >= 12) today.plusDays(1) else today
             if (candidateDay == null) {
-                while (ld.dayOfWeek.value > 5) ld = ld.plusDays(1)
+                var guard = 0
+                while (guard < 14 && (ld.dayOfWeek.value > 5 || isDateFreeInTimetable(ld, days))) {
+                    ld = ld.plusDays(1)
+                    guard++
+                }
             }
             val firstBegin = candidateDay?.third?.mapNotNull { parseHourClock(it.beginTime) }?.minOrNull()
                 ?: parseHourClock(cfg.morningFallbackTime) ?: LocalTime.of(8, 0)
@@ -2217,7 +2255,7 @@ class AppViewModel(
         }
         // Fallback or manual customEndTimes
         var fallbackDate = today
-        var customEnd = cfg.customEndTimes[fallbackDate.dayOfWeek.value]?.let(::parseHourClock)
+        var customEnd = if (isDateFreeInTimetable(fallbackDate, days)) null else cfg.customEndTimes[fallbackDate.dayOfWeek.value]?.let(::parseHourClock)
         if (customEnd != null) {
             val buf = effectiveAfterSchoolBufferMinutes(cfg, fallbackDate, null)
             val depDt = fallbackDate.atTime(customEnd).plusMinutes(buf.toLong()).atZone(zone)
@@ -2227,7 +2265,11 @@ class AppViewModel(
             }
         }
         fallbackDate = today.plusDays(1)
-        while (fallbackDate.dayOfWeek.value > 5) fallbackDate = fallbackDate.plusDays(1)
+        var afterGuard = 0
+        while (afterGuard < 14 && (fallbackDate.dayOfWeek.value > 5 || isDateFreeInTimetable(fallbackDate, days))) {
+            fallbackDate = fallbackDate.plusDays(1)
+            afterGuard++
+        }
         customEnd = cfg.customEndTimes[fallbackDate.dayOfWeek.value]?.let(::parseHourClock)
         if (customEnd != null && !cfg.useTimetableEnd) {
             val buf = effectiveAfterSchoolBufferMinutes(cfg, fallbackDate, null)
@@ -2346,6 +2388,19 @@ class AppViewModel(
                     transitError = null,
                     transitLoading = false,
                     transitContextLabel = "",
+                    recommendedTransit = null
+                )
+            }
+            return
+        }
+
+        if (timeIso == null && !_uiState.value.transitModeManual && activeMode != "now" && !showFeedback && isCurrentWeekAllFree()) {
+            _uiState.update {
+                it.copy(
+                    transitConnections = emptyList(),
+                    transitError = null,
+                    transitLoading = false,
+                    transitContextLabel = "Volno",
                     recommendedTransit = null
                 )
             }

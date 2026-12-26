@@ -262,6 +262,7 @@ fun DashboardWidgetsGrid(
     isCompactLayout: Boolean,
     exporting: Boolean,
     canExportGrid: Boolean,
+    isFreeDayTransit: Boolean = false,
     isEditing: Boolean = false,
     showEmbeddedBar: Boolean = true,
     onDraftTilesChanged: ((List<DashboardWidgetTile>) -> Unit)? = null,
@@ -826,6 +827,7 @@ fun DashboardWidgetsGrid(
                                         activePinned = activePinned,
                                         topTransitList = topTransitList,
                                         compactText = compactCard,
+                                        isFreeDay = isFreeDayTransit,
                                         modifier = tileFill,
                                         fillHeight = true,
                                         onClick = if (isEditing) noop else ({
@@ -1482,6 +1484,7 @@ fun PhoneCompactWidgetsBar(
     activePinned: PinnedTransitConnection?,
     exporting: Boolean,
     canExportGrid: Boolean,
+    isFreeDayTransit: Boolean = false,
     onTogglePrivacyBlur: () -> Unit,
     onOpenMarksTab: () -> Unit,
     onOpenHomeworksTab: () -> Unit,
@@ -1547,6 +1550,7 @@ fun PhoneCompactWidgetsBar(
                         activePinned = activePinned,
                         topTransitList = emptyList(),
                         compactText = compactStats,
+                        isFreeDay = isFreeDayTransit,
                         modifier = Modifier.weight(1f),
                         fillHeight = false,
                         onClick = {
@@ -1815,6 +1819,7 @@ private fun TransitWidgetCard(
     activePinned: PinnedTransitConnection?,
     topTransitList: List<TransitConnection>,
     compactText: Boolean,
+    isFreeDay: Boolean = false,
     modifier: Modifier,
     fillHeight: Boolean,
     onClick: () -> Unit,
@@ -1866,7 +1871,15 @@ private fun TransitWidgetCard(
                             maxLines = 1
                         )
                     }
-                    if (uiState.transitLoading && displayedBus == null) {
+                    if (isFreeDay && displayedBus == null) {
+                        Text(
+                            text = "Volno",
+                            fontSize = if (compactText) 12.sp else 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            maxLines = 1
+                        )
+                    } else if (uiState.transitLoading && displayedBus == null) {
                         ShimmerBox(Modifier.width(38.dp).height(16.dp), 5.dp)
                     } else {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1920,7 +1933,9 @@ private fun TransitWidgetCard(
                         )
                     }
                 }
-                if (topTransitList.isEmpty()) {
+                if (isFreeDay && topTransitList.isEmpty()) {
+                    Text("Volno · bez výuky", fontSize = 11.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                } else if (topTransitList.isEmpty()) {
                     Text("Žádné spoje", fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

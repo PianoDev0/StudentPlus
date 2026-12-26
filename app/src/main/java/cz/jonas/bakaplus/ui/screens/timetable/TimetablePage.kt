@@ -1197,19 +1197,35 @@ fun TimetablePage(
     }
 
     val nowMinute = rememberCurrentMinute()
-    val upcomingConnections = remember(uiState.transitConnections, nowMinute) { viewModel.getUpcomingTransitConnections() }
+    val isCurrentWeekFree = remember(uiState.timetableDays, uiState.isPermanentTimetable, nowMinute) {
+        viewModel.isCurrentWeekAllFree(uiState.timetableDays)
+    }
+    val isFreeDayTransit = !uiState.transitModeManual && (isCurrentWeekFree || uiState.transitContextLabel == "Volno")
+    val upcomingConnections = remember(uiState.transitConnections, uiState.timetableDays, uiState.isPermanentTimetable, uiState.transitModeManual, nowMinute) {
+        val raw = viewModel.getUpcomingTransitConnections()
+        if (uiState.transitModeManual) raw
+        else raw.filterNot { viewModel.isConnectionOnFreeDay(it, uiState.timetableDays) }
+    }
     val nextBus = remember(upcomingConnections) { viewModel.pickBestTransitConnection(upcomingConnections) }
-    val recommendedBus = remember(uiState.recommendedTransit, nextBus, nowMinute) {
-        val rec = uiState.recommendedTransit
+    val recommendedBus = remember(uiState.recommendedTransit, nextBus, uiState.timetableDays, uiState.isPermanentTimetable, uiState.transitModeManual, nowMinute) {
+        val rec = uiState.recommendedTransit?.takeIf {
+            uiState.transitModeManual || !viewModel.isConnectionOnFreeDay(it, uiState.timetableDays)
+        }
         val recIso = rec?.let { it.firstBoardTime.ifBlank { it.startTime } }
         val recTs = recIso?.let { runCatching { Instant.parse(it) }.getOrNull() }
         if (rec != null && (recTs == null || !recTs.isBefore(nowMinute.minusSeconds(60)))) rec
         else nextBus
     }
-    val activePinned = remember(uiState.pinnedTransit, nowMinute) {
-        uiState.pinnedTransit?.takeIf { viewModel.isPinnedTransitValid(it) }
+    val activePinned = remember(uiState.pinnedTransit, uiState.timetableDays, uiState.isPermanentTimetable, nowMinute) {
+        uiState.pinnedTransit?.takeIf {
+            viewModel.isPinnedTransitValid(it) && !viewModel.isConnectionOnFreeDay(it.connection, uiState.timetableDays)
+        }
     }
-    val displayedBus = activePinned?.connection ?: recommendedBus
+    val displayedBus = when {
+        activePinned != null -> activePinned.connection
+        isFreeDayTransit -> null
+        else -> recommendedBus
+    }
 
     val runExportTimetable: () -> Unit = {
         val hasGrid = grid.columns.isNotEmpty() && precomputedRows.isNotEmpty()
@@ -1269,6 +1285,7 @@ fun TimetablePage(
                         upcomingConnections = upcomingConnections,
                         displayedBus = displayedBus,
                         activePinned = activePinned,
+                        isFreeDayTransit = isFreeDayTransit && activePinned == null,
                         isCompactLayout = !windowLayout.isTabletWidth,
                         exporting = exporting,
                         canExportGrid = grid.columns.isNotEmpty() && precomputedRows.isNotEmpty(),
@@ -1307,6 +1324,7 @@ fun TimetablePage(
                 nowMinute = nowMinute,
                 displayedBus = displayedBus,
                 activePinned = activePinned,
+                isFreeDayTransit = isFreeDayTransit && activePinned == null,
                 exporting = exporting,
                 canExportGrid = grid.columns.isNotEmpty() && precomputedRows.isNotEmpty(),
                 onTogglePrivacyBlur = onTogglePrivacyBlur,
