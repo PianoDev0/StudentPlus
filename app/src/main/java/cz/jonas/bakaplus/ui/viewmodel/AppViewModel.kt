@@ -510,7 +510,12 @@ class AppViewModel(
     fun customWeightKey(subjectName: String, mark: MarkItem): String =
         "${subjectName}_${mark.desc}_${mark.date.orEmpty()}"
 
-    private fun flushAccountData(nextDisplayName: String = "", keepMenuOpen: Boolean = false) {
+    private fun flushAccountData(
+        nextDisplayName: String = "",
+        keepMenuOpen: Boolean = false,
+        clearCentralUser: Boolean = false
+    ) {
+        settingsSyncJob?.cancel()
         refreshJob?.cancel()
         timetableJob?.cancel()
         historyJob?.cancel()
@@ -520,6 +525,9 @@ class AppViewModel(
         customWeightsMap.clear()
         _uiState.update {
             it.copy(
+                centralUser = if (clearCentralUser) null else it.centralUser,
+                linkedAccounts = if (clearCentralUser) emptyList() else it.linkedAccounts,
+                transitConfig = if (clearCentralUser) TransitConfig() else it.transitConfig,
                 showAccountSwitcher = false,
                 isLoading = true,
                 isRefreshing = false,
@@ -707,6 +715,7 @@ class AppViewModel(
             else -> "Skrytý"
         }
         notifyToast("Umístění chatu: $label")
+        scheduleCloudSettingsSync()
     }
 
     fun initialMainPage(): Int = savedStateHandle[KEY_SELECTED_PAGE] ?: settings.defaultTab.index
@@ -1132,7 +1141,10 @@ class AppViewModel(
             return
         }
         viewModelScope.launch {
-            flushAccountData(nextDisplayName = target.displayName.ifBlank { target.username })
+            flushAccountData(
+                nextDisplayName = target.displayName.ifBlank { target.username },
+                clearCentralUser = true
+            )
             selectMainTabById("dashboard")
             settings.saveSession(target.token, target.userId, "", false)
             _uiState.update {
@@ -1143,6 +1155,7 @@ class AppViewModel(
                     activeAccountId = ""
                 )
             }
+            syncSettingsIntoState()
             repo.getSessionMe(target.token)
                 .onSuccess { session ->
                     val accId = resolveAccountId(session, "")
@@ -1234,7 +1247,7 @@ class AppViewModel(
 
         // Wipe previous account's in-memory UI state and cached data immediately so old data never flashes
         // while the newly added/logged-in account loads.
-        flushAccountData(nextDisplayName = nextDisplay)
+        flushAccountData(nextDisplayName = nextDisplay, clearCentralUser = true)
         selectMainTabById("dashboard")
         if (isGuest || prevUserId != nextUserId) {
             withContext(Dispatchers.IO) { repo.clearAllCache() }
@@ -1322,7 +1335,10 @@ class AppViewModel(
             return
         }
         viewModelScope.launch {
-            flushAccountData(nextDisplayName = target.displayName.ifBlank { target.username })
+            flushAccountData(
+                nextDisplayName = target.displayName.ifBlank { target.username },
+                clearCentralUser = true
+            )
             selectMainTabById("dashboard")
             _uiState.update { it.copy(authLoading = true, authError = null) }
             repo.getSessionMe(target.token)
@@ -3062,26 +3078,39 @@ class AppViewModel(
 
     private fun scheduleCloudSettingsSync() {
         val state = _uiState.value
-        val token = settings.sessionToken
-        if (state.isGuest || token.isBlank()) return
-        val activeAcc = state.linkedAccounts.firstOrNull { it.id == state.activeAccountId }
+        val expectedToken = settings.sessionToken
+        val expectedUserId = state.centralUser?.id.orEmpty().ifBlank { settings.activeUserId }
+        val expectedAccountId = state.activeAccountId
+        if (state.isGuest || expectedToken.isBlank()) return
+        val activeAcc = state.linkedAccounts.firstOrNull { it.id == expectedAccountId }
             ?: state.linkedAccounts.firstOrNull()
         if (activeAcc != null && !activeAcc.syncSettingsEnabled) return
         settingsSyncJob?.cancel()
         settingsSyncJob = viewModelScope.launch {
             kotlinx.coroutines.delay(250)
-            val payload = buildSyncSettingsJsonString()
-            repo.saveCentralSettings(token, payload)
-            val accId = _uiState.value.activeAccountId
-            if (accId.isNotBlank() && (activeAcc == null || activeAcc.syncSettingsEnabled)) {
-                repo.setAccountSyncSettings(token, accId, syncEnabled = true, settingsJson = payload)
+            if (settings.sessionToken != expectedToken) return@launch
+            val curUserId = _uiState.value.centralUser?.id.orEmpty().ifBlank { settings.activeUserId }
+            if (expectedUserId.isNotBlank() && curUserId != expectedUserId) return@launch
+            if (_uiState.value.activeAccountId != expectedAccountId) return@launch
+            val payload = buildSyncSettingsJsonString(expectedAccountId)
+            repo.saveCentralSettings(expectedToken, payload).onFailure { err ->
+                android.util.Log.w("BakaPlusSync", "saveCentralSettings failed: ${err.message}")
+            }
+            if (expectedAccountId.isNotBlank() && (activeAcc == null || activeAcc.syncSettingsEnabled)) {
+                repo.setAccountSyncSettings(
+                    expectedToken,
+                    expectedAccountId,
+                    syncEnabled = true,
+                    settingsJson = payload
+                ).onFailure { err ->
+                    android.util.Log.w("BakaPlusSync", "setAccountSyncSettings failed: ${err.message}")
+                }
             }
         }
     }
 
-    private fun buildSyncSettingsJsonString(): String {
+    private fun buildSyncSettingsJsonString(activeAccId: String = _uiState.value.activeAccountId): String {
         val w = settings.widgetsPrefs
-        val activeAccId = _uiState.value.activeAccountId
         val activeWeightsObj = JSONObject().apply {
             customWeightsMap.forEach { (k, v) -> if (v > 0.0) put(k, v) }
         }
@@ -3107,6 +3136,7 @@ class AppViewModel(
             put("privacyBlur", settings.privacyBlur)
             put("blurName", settings.blurName)
             put("customDisplayName", settings.customDisplayName)
+            put("chatPlacement", settings.chatPlacement)
             put("hideTips", settings.hideTips)
             put("showRecordedHighlight", settings.showRecordedHighlight)
             put("customWeights", activeWeightsObj)
@@ -3128,7 +3158,11 @@ class AppViewModel(
         }.toString()
     }
 
-    private fun applyCloudSettingsObject(obj: JsonObject?, targetAccountId: String = _uiState.value.activeAccountId) {
+    private fun applyCloudSettingsObject(
+        obj: JsonObject?,
+        targetAccountId: String = _uiState.value.activeAccountId,
+        targetUserId: String = settings.activeUserId
+    ) {
         if (obj == null) return
         val nativeThemeVal = obj["nativeThemeMode"]?.jsonPrimitive?.intOrNull
         if (nativeThemeVal != null) {
@@ -3152,6 +3186,9 @@ class AppViewModel(
         obj["blurName"]?.jsonPrimitive?.booleanOrNull?.let { settings.blurName = it }
         obj["customDisplayName"]?.jsonPrimitive?.let {
             if (it.isString) settings.customDisplayName = it.content.trim().take(48)
+        }
+        obj["chatPlacement"]?.jsonPrimitive?.let {
+            if (it.isString) settings.chatPlacement = it.content.trim()
         }
         obj["hideTips"]?.jsonPrimitive?.booleanOrNull?.let { settings.hideTips = it }
         obj["showRecordedHighlight"]?.jsonPrimitive?.booleanOrNull?.let { settings.showRecordedHighlight = it }
@@ -3186,8 +3223,9 @@ class AppViewModel(
         runCatching {
             obj["transitConfig"]?.jsonObject?.let { tcObj ->
                 val parsed = jsonCodec.decodeFromJsonElement(TransitConfig.serializer(), tcObj)
-                val userId = _uiState.value.centralUser?.id ?: settings.activeUserId
-                settings.setTransitConfigJson(userId, jsonCodec.encodeToString(TransitConfig.serializer(), parsed))
+                if (targetUserId.isNotBlank()) {
+                    settings.setTransitConfigJson(targetUserId, jsonCodec.encodeToString(TransitConfig.serializer(), parsed))
+                }
                 _uiState.update { it.copy(transitConfig = parsed) }
                 if (parsed.enabled && parsed.fromStop != null && parsed.toStop != null) {
                     loadTransitConnections()
@@ -3293,6 +3331,7 @@ class AppViewModel(
 
     fun setWidgetsPrefs(prefs: DashboardWidgetsPrefs, toastMessage: String? = null) {
         settings.widgetsPrefs = prefs
+        _uiState.update { it.copy(widgetsPrefs = prefs) }
         if (!toastMessage.isNullOrBlank()) notifyToast(toastMessage)
         scheduleCloudSettingsSync()
     }
@@ -3406,6 +3445,7 @@ class AppViewModel(
         viewModelScope.launch {
             repo.deleteCentralAccount(token, password)
                 .onSuccess {
+                    settingsSyncJob?.cancel()
                     withContext(Dispatchers.IO) { repo.clearAllCache() }
                     settings.clearSession()
                     rawDashboard = null
@@ -3475,6 +3515,7 @@ class AppViewModel(
             if (s.has("privacyBlur")) settings.privacyBlur = s.optBoolean("privacyBlur", false)
             if (s.has("blurName")) settings.blurName = s.optBoolean("blurName", false)
             if (s.has("customDisplayName")) settings.customDisplayName = s.optString("customDisplayName", "").trim().take(48)
+            if (s.has("chatPlacement")) settings.chatPlacement = s.optString("chatPlacement", "menu")
             if (s.has("hideTips")) settings.hideTips = s.optBoolean("hideTips", false)
             if (s.has("showRecordedHighlight")) settings.showRecordedHighlight = s.optBoolean("showRecordedHighlight", true)
             if (s.has("includePointMarks")) settings.includePointMarks = s.optBoolean("includePointMarks", false)
@@ -3612,6 +3653,7 @@ class AppViewModel(
 
     fun logout(onLoggedOut: () -> Unit = {}) {
         viewModelScope.launch {
+            settingsSyncJob?.cancel()
             val token = settings.sessionToken
             val fcm = settings.fcmToken
             val removedUserId = _uiState.value.centralUser?.id ?: settings.activeUserId
@@ -3673,6 +3715,10 @@ class AppViewModel(
     }
 
     private fun applySessionPayload(payload: SessionPayload, activeAccountId: String, persistToken: Boolean) {
+        val targetUserId = payload.user?.id.orEmpty().ifBlank { settings.activeUserId }
+        if (!payload.isGuest && targetUserId.isNotBlank() && settings.activeUserId != targetUserId) {
+            settings.activeUserId = targetUserId
+        }
         if (activeAccountId.isNotBlank() && (persistToken || settings.activeAccountId != activeAccountId)) {
             settings.activeAccountId = activeAccountId
         }
@@ -3682,11 +3728,16 @@ class AppViewModel(
             ?: payload.user?.displayName?.ifBlank { payload.user.username ?: "" }
             ?: "Student"
 
-        if (payload.settings != null && !payload.isGuest && (activeAcc == null || activeAcc.syncSettingsEnabled)) {
-            applyCloudSettingsObject(payload.settings, activeAccountId)
+        val hasCloudSettings = payload.settings != null && !payload.isGuest && (activeAcc == null || activeAcc.syncSettingsEnabled)
+        if (hasCloudSettings) {
+            applyCloudSettingsObject(payload.settings, activeAccountId, targetUserId)
         } else if (activeAccountId.isNotBlank()) {
             customWeightsMap = loadCustomWeights(activeAccountId).toMutableMap()
         }
+
+        val resolvedTransitCfg = loadTransitConfig(targetUserId)
+        val resolvedPinned = loadPinnedTransit(targetUserId)
+        val resolvedRecents = loadRecentTransitRoutes(targetUserId)
 
         _uiState.update {
             it.copy(
@@ -3695,9 +3746,13 @@ class AppViewModel(
                 activeAccountId = activeAccountId,
                 studentDisplayName = display,
                 stravaSummary = payload.strava,
-                customWeights = customWeightsMap.toMap()
+                customWeights = customWeightsMap.toMap(),
+                transitConfig = resolvedTransitCfg,
+                pinnedTransit = resolvedPinned,
+                transitSearch = it.transitSearch.copy(recentRoutes = resolvedRecents)
             )
         }
+        syncSettingsIntoState()
     }
 
     private fun resolveAccountId(payload: SessionPayload?, savedId: String): String {
