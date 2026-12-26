@@ -25,86 +25,167 @@ class SettingsRepositoryImpl(context: Context) : SettingsRepository {
         get() = prefs.getBoolean("isGuestSession", false)
         set(value) = prefs.edit { putBoolean("isGuestSession", value) }
 
+    private fun scopedKey(base: String): String {
+        val uid = activeUserId.trim()
+        return if (uid.isNotEmpty()) "${base}_u_$uid" else base
+    }
+
+    private fun readBooleanScoped(base: String, default: Boolean): Boolean {
+        val k = scopedKey(base)
+        return if (prefs.contains(k)) prefs.getBoolean(k, default) else default
+    }
+
+    private fun writeBooleanScoped(base: String, value: Boolean) {
+        prefs.edit { putBoolean(scopedKey(base), value) }
+    }
+
+    private fun readIntScoped(base: String, default: Int): Int {
+        val k = scopedKey(base)
+        return if (prefs.contains(k)) prefs.getInt(k, default) else default
+    }
+
+    private fun writeIntScoped(base: String, value: Int) {
+        prefs.edit { putInt(scopedKey(base), value) }
+    }
+
+    private fun readStringScoped(base: String, default: String): String {
+        val k = scopedKey(base)
+        return if (prefs.contains(k)) (prefs.getString(k, default) ?: default) else default
+    }
+
+    private fun writeStringScoped(base: String, value: String) {
+        prefs.edit { putString(scopedKey(base), value) }
+    }
+
+    /**
+     * One-time migration: copy existing global appearance/behavior keys into the first active
+     * central account so existing users keep their settings while newly added accounts stay isolated.
+     */
+    private fun migrateLegacyGlobalSettingsToUser(userId: String) {
+        val uid = userId.trim()
+        if (uid.isEmpty()) return
+        if (prefs.getBoolean("legacyPerAccountSettingsMigrated", false)) return
+        val legacyKeys = listOf(
+            "native_theme_mode",
+            "native_default_tab",
+            "defaultMarksView",
+            "colorMarks",
+            "hapticsEnabled",
+            "enableBlur",
+            "privacyBlur",
+            "blurName",
+            "customDisplayName",
+            "showRecordedHighlight",
+            "hideTips",
+            "includePointMarks",
+            "defaultSimWeight",
+            "widget_show_average",
+            "widget_show_homeworks",
+            "widget_show_permanent_btn",
+            "widget_show_download_btn",
+            "widget_show_transit",
+            "chatPlacement"
+        )
+        prefs.edit {
+            val all = prefs.all
+            for (base in legacyKeys) {
+                val target = "${base}_u_$uid"
+                if (prefs.contains(target)) continue
+                when (val v = all[base]) {
+                    is Boolean -> putBoolean(target, v)
+                    is Int -> putInt(target, v)
+                    is String -> putString(target, v)
+                }
+            }
+            putBoolean("legacyPerAccountSettingsMigrated", true)
+        }
+    }
+
+    init {
+        val existingUid = prefs.getString("activeUserId", "") ?: ""
+        if (existingUid.isNotBlank()) {
+            migrateLegacyGlobalSettingsToUser(existingUid)
+        }
+    }
+
     override var themeMode: AppThemeMode
-        get() = AppThemeMode.fromValue(prefs.getInt("native_theme_mode", AppThemeMode.DARK.value))
-        set(value) = prefs.edit { putInt("native_theme_mode", value.value) }
+        get() = AppThemeMode.fromValue(readIntScoped("native_theme_mode", AppThemeMode.DARK.value))
+        set(value) = writeIntScoped("native_theme_mode", value.value)
 
     override var defaultTab: MainTab
-        get() = MainTab.fromIndex(prefs.getInt("native_default_tab", MainTab.TIMETABLE.index))
-        set(value) = prefs.edit { putInt("native_default_tab", value.index) }
+        get() = MainTab.fromIndex(readIntScoped("native_default_tab", MainTab.TIMETABLE.index))
+        set(value) = writeIntScoped("native_default_tab", value.index)
 
     override var defaultMarksView: String
-        get() = if (prefs.getString("defaultMarksView", "subjects") == "recent") "recent" else "subjects"
-        set(value) = prefs.edit { putString("defaultMarksView", if (value == "recent") "recent" else "subjects") }
+        get() = if (readStringScoped("defaultMarksView", "subjects") == "recent") "recent" else "subjects"
+        set(value) = writeStringScoped("defaultMarksView", if (value == "recent") "recent" else "subjects")
 
     override var colorMarks: Boolean
-        get() = prefs.getBoolean("colorMarks", false)
-        set(value) = prefs.edit { putBoolean("colorMarks", value) }
+        get() = readBooleanScoped("colorMarks", false)
+        set(value) = writeBooleanScoped("colorMarks", value)
 
     override var hapticsEnabled: Boolean
-        get() = prefs.getBoolean("hapticsEnabled", true)
-        set(value) = prefs.edit { putBoolean("hapticsEnabled", value) }
+        get() = readBooleanScoped("hapticsEnabled", true)
+        set(value) = writeBooleanScoped("hapticsEnabled", value)
 
     override var enableBlur: Boolean
-        get() = prefs.getBoolean("enableBlur", false)
-        set(value) = prefs.edit { putBoolean("enableBlur", value) }
+        get() = readBooleanScoped("enableBlur", false)
+        set(value) = writeBooleanScoped("enableBlur", value)
 
     override var biometricLock: Boolean
         get() = prefs.getBoolean("biometricLock", false)
         set(value) = prefs.edit { putBoolean("biometricLock", value) }
 
     override var privacyBlur: Boolean
-        get() = prefs.getBoolean("privacyBlur", false)
-        set(value) = prefs.edit { putBoolean("privacyBlur", value) }
+        get() = readBooleanScoped("privacyBlur", false)
+        set(value) = writeBooleanScoped("privacyBlur", value)
 
     override var blurName: Boolean
-        get() = prefs.getBoolean("blurName", false)
-        set(value) = prefs.edit { putBoolean("blurName", value) }
+        get() = readBooleanScoped("blurName", false)
+        set(value) = writeBooleanScoped("blurName", value)
 
     override var customDisplayName: String
-        get() = prefs.getString("customDisplayName", "") ?: ""
-        set(value) = prefs.edit { putString("customDisplayName", value) }
+        get() = readStringScoped("customDisplayName", "")
+        set(value) = writeStringScoped("customDisplayName", value)
 
     override var showRecordedHighlight: Boolean
-        get() = prefs.getBoolean("showRecordedHighlight", true)
-        set(value) = prefs.edit { putBoolean("showRecordedHighlight", value) }
+        get() = readBooleanScoped("showRecordedHighlight", true)
+        set(value) = writeBooleanScoped("showRecordedHighlight", value)
 
     override var hideTips: Boolean
-        get() = prefs.getBoolean("hideTips", false)
-        set(value) = prefs.edit { putBoolean("hideTips", value) }
+        get() = readBooleanScoped("hideTips", false)
+        set(value) = writeBooleanScoped("hideTips", value)
 
     override var includePointMarks: Boolean
-        get() = prefs.getBoolean("includePointMarks", false)
-        set(value) = prefs.edit { putBoolean("includePointMarks", value) }
+        get() = readBooleanScoped("includePointMarks", false)
+        set(value) = writeBooleanScoped("includePointMarks", value)
 
     override var defaultSimWeight: Int
-        get() = prefs.getInt("defaultSimWeight", 1).coerceIn(1, 100)
-        set(value) = prefs.edit { putInt("defaultSimWeight", value.coerceIn(1, 100)) }
+        get() = readIntScoped("defaultSimWeight", 1).coerceIn(1, 100)
+        set(value) = writeIntScoped("defaultSimWeight", value.coerceIn(1, 100))
 
     override var widgetsPrefs: DashboardWidgetsPrefs
         get() = DashboardWidgetsPrefs(
-            showAverage = prefs.getBoolean("widget_show_average", true),
-            showHomeworks = prefs.getBoolean("widget_show_homeworks", true),
-            showPermanentBtn = prefs.getBoolean("widget_show_permanent_btn", true),
-            showDownloadBtn = prefs.getBoolean("widget_show_download_btn", true),
-            showTransit = prefs.getBoolean("widget_show_transit", true)
+            showAverage = readBooleanScoped("widget_show_average", true),
+            showHomeworks = readBooleanScoped("widget_show_homeworks", true),
+            showPermanentBtn = readBooleanScoped("widget_show_permanent_btn", true),
+            showDownloadBtn = readBooleanScoped("widget_show_download_btn", true),
+            showTransit = readBooleanScoped("widget_show_transit", true)
         )
         set(value) = prefs.edit {
-            putBoolean("widget_show_average", value.showAverage)
-            putBoolean("widget_show_homeworks", value.showHomeworks)
-            putBoolean("widget_show_permanent_btn", value.showPermanentBtn)
-            putBoolean("widget_show_download_btn", value.showDownloadBtn)
-            putBoolean("widget_show_transit", value.showTransit)
+            putBoolean(scopedKey("widget_show_average"), value.showAverage)
+            putBoolean(scopedKey("widget_show_homeworks"), value.showHomeworks)
+            putBoolean(scopedKey("widget_show_permanent_btn"), value.showPermanentBtn)
+            putBoolean(scopedKey("widget_show_download_btn"), value.showDownloadBtn)
+            putBoolean(scopedKey("widget_show_transit"), value.showTransit)
         }
 
     override var chatPlacement: String
-        get() = when (val v = prefs.getString("chatPlacement", "menu")) {
+        get() = when (val v = readStringScoped("chatPlacement", "menu")) {
             "navbar", "menu", "hidden" -> v
             else -> "menu"
         }
-        set(value) = prefs.edit {
-            putString("chatPlacement", if (value in setOf("navbar", "menu", "hidden")) value else "menu")
-        }
+        set(value) = writeStringScoped("chatPlacement", if (value in setOf("navbar", "menu", "hidden")) value else "menu")
 
     override var savedCentralAccountsJson: String
         get() = prefs.getString("savedCentralAccountsJson", "[]") ?: "[]"
@@ -163,6 +244,9 @@ class SettingsRepositoryImpl(context: Context) : SettingsRepository {
     }
 
     override fun saveSession(token: String, userId: String, accountId: String, isGuest: Boolean) {
+        if (!isGuest && userId.isNotBlank()) {
+            migrateLegacyGlobalSettingsToUser(userId)
+        }
         prefs.edit {
             putString("sessionToken", token)
             putString("activeUserId", userId)
