@@ -206,11 +206,36 @@ private fun parseClockLocal(raw: String): LocalTime? {
     return runCatching { LocalTime.of(h, m) }.getOrNull()
 }
 
+private fun parseDepartureInstant(raw: String): Instant? {
+    val clean = raw.trim()
+    if (clean.isEmpty()) return null
+    runCatching { return Instant.parse(clean) }
+    runCatching { return java.time.OffsetDateTime.parse(clean).toInstant() }
+    return runCatching { java.time.LocalDateTime.parse(clean.take(19)).atZone(ZoneId.systemDefault()).toInstant() }.getOrNull()
+}
+
+private fun formatDepartureDayTag(depIso: String, now: Instant): String? {
+    val ts = parseDepartureInstant(depIso) ?: return null
+    val zone = ZoneId.systemDefault()
+    val depDate = ts.atZone(zone).toLocalDate()
+    val today = now.atZone(zone).toLocalDate()
+    return when {
+        depDate == today -> null
+        depDate == today.plusDays(1) -> "Zítra"
+        else -> "${depDate.dayOfMonth}. ${depDate.monthValue}."
+    }
+}
+
 private fun formatRelativeMinutes(depIso: String, now: Instant): String {
-    val ts = runCatching { Instant.parse(depIso) }.getOrNull() ?: return ""
+    val ts = parseDepartureInstant(depIso) ?: return ""
+    val zone = ZoneId.systemDefault()
+    val depDate = ts.atZone(zone).toLocalDate()
+    val today = now.atZone(zone).toLocalDate()
     val mins = Duration.between(now, ts).toMinutes()
+    val daysAway = java.time.temporal.ChronoUnit.DAYS.between(today, depDate)
     return when {
         mins <= 0L -> "teď"
+        daysAway >= 2L -> "${depDate.dayOfMonth}. ${depDate.monthValue}."
         mins < 60L -> "za $mins min"
         else -> {
             val h = mins / 60L
@@ -1913,6 +1938,9 @@ private fun TransitWidgetCard(
             val relLabel = remember(depIso, nowMinute) {
                 if (depIso.isNotBlank()) formatRelativeMinutes(depIso, nowMinute) else ""
             }
+            val dayTag = remember(depIso, nowMinute) {
+                if (depIso.isNotBlank()) formatDepartureDayTag(depIso, nowMinute) else null
+            }
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val showLineBadge = maxWidth >= 140.dp && !lineLabel.isNullOrBlank()
                 val showRelative = !isNarrow && maxWidth >= 220.dp && relLabel.isNotBlank()
@@ -1923,17 +1951,41 @@ private fun TransitWidgetCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (isPinnedTile) {
-                            Icon(Icons.Rounded.PushPin, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(11.dp))
+                    if (dayTag != null && !(isFreeDay && displayedBus == null)) {
+                        Column(verticalArrangement = Arrangement.Center) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (isPinnedTile) {
+                                    Icon(Icons.Rounded.PushPin, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(10.dp))
+                                }
+                                Text(
+                                    text = modeLabel,
+                                    fontSize = if (compactText) 10.5.sp else 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    maxLines = 1
+                                )
+                            }
+                            Text(
+                                text = dayTag,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.85f),
+                                maxLines = 1
+                            )
                         }
-                        Text(
-                            text = modeLabel,
-                            fontSize = if (compactText) 11.5.sp else 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            maxLines = 1
-                        )
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (isPinnedTile) {
+                                Icon(Icons.Rounded.PushPin, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(11.dp))
+                            }
+                            Text(
+                                text = modeLabel,
+                                fontSize = if (compactText) 11.5.sp else 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                maxLines = 1
+                            )
+                        }
                     }
                     if (isFreeDay && displayedBus == null) {
                         Text(
@@ -1980,8 +2032,11 @@ private fun TransitWidgetCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val firstDayTag = remember(topTransitList, nowMinute) {
+                        topTransitList.firstOrNull()?.let { formatDepartureDayTag(it.firstBoardTime.ifBlank { it.startTime }, nowMinute) }
+                    }
                     Text(
-                        text = if (isNarrow) modeLabel else "Spoje · $modeLabel",
+                        text = if (isNarrow) (firstDayTag?.let { "$modeLabel · $it" } ?: modeLabel) else "Spoje · $modeLabel",
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
