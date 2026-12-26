@@ -10,6 +10,7 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -105,6 +106,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -2708,8 +2710,8 @@ private fun QeroThreadView(
                     .fillMaxWidth()
                     .overScrollVertical(),
                 overscrollEffect = null,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                contentPadding = PaddingValues(vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 if (hasMore) {
                     item(key = "load_older") {
@@ -2746,7 +2748,7 @@ private fun QeroThreadView(
                     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (row.showDayDivider) {
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
@@ -2765,8 +2767,24 @@ private fun QeroThreadView(
                             }
                         }
 
+                        val isHighlighted = highlightedMessageId == msg.id
+                        val highlightColorState = animateColorAsState(
+                            targetValue = if (isHighlighted) {
+                                sem.accentBlue.copy(alpha = if (sem.isDark) 0.22f else 0.14f)
+                            } else {
+                                Color.Transparent
+                            },
+                            animationSpec = tween(durationMillis = if (isHighlighted) 140 else 480),
+                            label = "msg_row_highlight"
+                        )
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .drawBehind {
+                                    val c = highlightColorState.value
+                                    if (c.alpha > 0.001f) drawRect(c)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 3.dp),
                             horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
                             verticalAlignment = Alignment.Bottom
                         ) {
@@ -2785,18 +2803,11 @@ private fun QeroThreadView(
                                 Spacer(Modifier.size(7.dp))
                             }
 
-                            val isHighlighted = highlightedMessageId == msg.id
                             Box(
                                 modifier = Modifier
                                     .widthIn(max = 290.dp)
                                     .background(if (isMine) outgoingBg else incomingBg, row.bubbleShape)
-                                    .then(
-                                        when {
-                                            isHighlighted -> Modifier.border(1.5.dp, Color(0xFF60A5FA), row.bubbleShape)
-                                            !isMine -> Modifier.border(1.dp, incomingBorder, row.bubbleShape)
-                                            else -> Modifier
-                                        }
-                                    )
+                                    .then(if (!isMine) Modifier.border(1.dp, incomingBorder, row.bubbleShape) else Modifier)
                                     .combinedClickable(
                                         onClick = {},
                                         onLongClick = {
@@ -2876,7 +2887,7 @@ private fun QeroThreadView(
                             label = "typing_phase"
                         )
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp),
                             horizontalArrangement = Arrangement.Start,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
