@@ -748,27 +748,49 @@ class QeroManager(
     }
 
     fun loadOlderMessages(chatId: String) {
-        val s = _state.value
-        if (s.loadingOlderByChat[chatId] == true || s.hasMoreByChat[chatId] != true) return
-        val oldest = s.messagesByChat[chatId]?.firstOrNull() ?: return
-        _state.update { it.copy(loadingOlderByChat = it.loadingOlderByChat + (chatId to true)) }
-
         scope.launch {
-            try {
-                val encodedBefore = URLEncoder.encode(oldest.createdAt, "UTF-8")
-                val page = request("/conversations/$chatId/messages?limit=30&before=$encodedBefore", QeroMessagesPage.serializer())
-                _state.update { cur ->
-                    val currentMsgs = cur.messagesByChat[chatId].orEmpty()
-                    cur.copy(
-                        messagesByChat = cur.messagesByChat + (chatId to mergeDedupeMessages(page.messages, currentMsgs)),
-                        hasMoreByChat = cur.hasMoreByChat + (chatId to page.hasMore)
-                    )
-                }
-            } catch (e: Exception) {
-                onToast(e.message ?: "Nepodařilo se načíst starší zprávy.", true)
-            } finally {
-                _state.update { it.copy(loadingOlderByChat = it.loadingOlderByChat + (chatId to false)) }
+            loadOlderMessagesPage(chatId, showErrorToast = true)
+        }
+    }
+
+    /**
+     * Loads a single older page of messages and merges it into state.
+     * Returns true if the request succeeded and added progress (or more pages remain).
+     */
+    suspend fun loadOlderMessagesPage(chatId: String, showErrorToast: Boolean = false): Boolean {
+        val s = _state.value
+        if (s.hasMoreByChat[chatId] != true) return false
+        if (s.loadingOlderByChat[chatId] == true) {
+            // Wait briefly for the in-flight page load to complete instead of giving up
+            var waited = 0
+            while (_state.value.loadingOlderByChat[chatId] == true && waited < 40) {
+                delay(100L)
+                waited++
             }
+            return true
+        }
+        val oldest = s.messagesByChat[chatId]?.firstOrNull() ?: return false
+        _state.update { it.copy(loadingOlderByChat = it.loadingOlderByChat + (chatId to true)) }
+        return try {
+            val encodedBefore = URLEncoder.encode(oldest.createdAt, "UTF-8")
+            val page = request("/conversations/$chatId/messages?limit=30&before=$encodedBefore", QeroMessagesPage.serializer())
+            val prevCount = _state.value.messagesByChat[chatId]?.size ?: 0
+            _state.update { cur ->
+                val currentMsgs = cur.messagesByChat[chatId].orEmpty()
+                cur.copy(
+                    messagesByChat = cur.messagesByChat + (chatId to mergeDedupeMessages(page.messages, currentMsgs)),
+                    hasMoreByChat = cur.hasMoreByChat + (chatId to page.hasMore)
+                )
+            }
+            val newCount = _state.value.messagesByChat[chatId]?.size ?: 0
+            page.hasMore || newCount > prevCount
+        } catch (e: Exception) {
+            if (showErrorToast) {
+                onToast(e.message ?: "Nepodařilo se načíst starší zprávy.", true)
+            }
+            false
+        } finally {
+            _state.update { it.copy(loadingOlderByChat = it.loadingOlderByChat + (chatId to false)) }
         }
     }
 

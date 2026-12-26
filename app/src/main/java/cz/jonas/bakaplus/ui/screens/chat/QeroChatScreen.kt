@@ -17,6 +17,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -76,12 +77,18 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tag
+import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
@@ -2150,6 +2157,8 @@ private fun QeroThreadView(
     var actionMessage by remember(chatId) { mutableStateOf<QeroMessage?>(null) }
     var contextMenuState by remember(chatId) { mutableStateOf<ContextMenuState?>(null) }
     var showChannelBar by remember(chatId) { mutableStateOf(false) }
+    var showOverflowMenu by remember(chatId) { mutableStateOf(false) }
+    var isJumpingToMessage by remember(chatId) { mutableStateOf(false) }
     var highlightedMessageId by remember(chatId) { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     val isLoadingOlder = qero.loadingOlderByChat[chatId] == true
@@ -2163,20 +2172,57 @@ private fun QeroThreadView(
     }
 
     val jumpToQuotedMessage: (String) -> Unit = { targetId ->
-        val msgIdx = messages.indexOfFirst { it.id == targetId }
-        if (msgIdx < 0) {
-            onNotify(
-                if (hasMore) "Původní zpráva je starší — načti starší zprávy výše."
-                else "Původní zprávu se nepodařilo dohledat.",
-                false
-            )
-        } else {
+        if (!isJumpingToMessage) {
             haptic("tick")
-            val itemIdx = msgIdx + (if (hasMore) 1 else 0)
             scope.launch {
-                listState.animateScrollToItem(itemIdx)
+                isJumpingToMessage = true
+                try {
+                    var foundIdx = (manager.state.value.messagesByChat[chatId].orEmpty()).indexOfFirst { it.id == targetId }
+                    var safety = 0
+                    while (foundIdx < 0 && manager.state.value.hasMoreByChat[chatId] == true && safety < 25) {
+                        safety++
+                        val loaded = manager.loadOlderMessagesPage(chatId, showErrorToast = false)
+                        if (!loaded) break
+                        foundIdx = (manager.state.value.messagesByChat[chatId].orEmpty()).indexOfFirst { it.id == targetId }
+                    }
+                    if (foundIdx < 0) {
+                        onNotify("Původní zprávu se nepodařilo dohledat.", false)
+                    } else {
+                        kotlinx.coroutines.yield()
+                        val hasMoreNow = manager.state.value.hasMoreByChat[chatId] == true
+                        listState.animateScrollToItem(foundIdx + if (hasMoreNow) 1 else 0)
+                        highlightedMessageId = targetId
+                    }
+                } finally {
+                    isJumpingToMessage = false
+                }
             }
-            highlightedMessageId = targetId
+        }
+    }
+
+    val jumpToFirstMessage: () -> Unit = {
+        if (!isJumpingToMessage) {
+            haptic("tick")
+            scope.launch {
+                isJumpingToMessage = true
+                try {
+                    var safety = 0
+                    while (manager.state.value.hasMoreByChat[chatId] == true && safety < 40) {
+                        safety++
+                        val loaded = manager.loadOlderMessagesPage(chatId, showErrorToast = false)
+                        if (!loaded) break
+                    }
+                    kotlinx.coroutines.yield()
+                    val firstMsg = manager.state.value.messagesByChat[chatId]?.firstOrNull()
+                    if (firstMsg != null) {
+                        val hasMoreNow = manager.state.value.hasMoreByChat[chatId] == true
+                        listState.animateScrollToItem(if (hasMoreNow) 1 else 0)
+                        highlightedMessageId = firstMsg.id
+                    }
+                } finally {
+                    isJumpingToMessage = false
+                }
+            }
         }
     }
 
@@ -2312,23 +2358,28 @@ private fun QeroThreadView(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                        .height(56.dp)
+                        .padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     if (showBackButton) {
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
-                                .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))
-                                .border(1.dp, barBorder, RoundedCornerShape(10.dp))
+                                .size(40.dp)
+                                .clip(CircleShape)
                                 .clickable {
                                     haptic("tick")
                                     manager.closeChat()
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Zpět", modifier = Modifier.size(18.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Zpět",
+                                tint = MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(22.dp)
+                            )
                         }
                     }
                     if (contact != null) {
@@ -2341,153 +2392,306 @@ private fun QeroThreadView(
                             ringColor = barBg,
                             onClick = { onOpenContactProfile(contact.id) }
                         )
+                        Spacer(Modifier.width(4.dp))
                     }
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable { showChannelBar = !showChannelBar }
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = contact?.name ?: chat.name,
-                                fontWeight = FontWeight.Black,
-                                fontSize = 14.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text("/", fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.6f))
-                            Text(
-                                text = "#${chat.name}",
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 12.5.sp,
-                                color = Color(0xFF60A5FA),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(15.dp), tint = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                        }
-                        Text(
-                            text = when {
-                                typingUsers.isNotEmpty() -> "píše…"
-                                contact?.isDisabled == true -> contact.lockReason
-                                !contact?.statusText.isNullOrBlank() -> contact?.statusText.orEmpty()
-                                else -> contact?.name ?: ""
-                            },
-                            fontSize = 11.sp,
-                            fontWeight = if (typingUsers.isNotEmpty()) FontWeight.Bold else FontWeight.SemiBold,
-                            color = if (typingUsers.isNotEmpty()) Color(0xFF60A5FA) else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (!chat.global) {
-                        Box(
+                    // Název kontaktu + Android DropdownMenu kanálů s ikonami
+                    Box(modifier = Modifier.weight(1f)) {
+                        Column(
                             modifier = Modifier
-                                .size(34.dp)
-                                .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))
-                                .clickable { onEditChannel(chat) },
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { showChannelBar = true }
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
                         ) {
-                            Icon(Icons.Rounded.Settings, contentDescription = "Kanál", modifier = Modifier.size(17.dp))
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))
-                            .clickable { manager.openChat(chatId) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Obnovit", modifier = Modifier.size(17.dp))
-                    }
-                }
-
-                // Rozbalovací lišta kanálů uvnitř konverzace (jako QeroChatThread.svelte)
-                if (showChannelBar && contactChats.isNotEmpty()) {
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth().blockPagerHorizontalDrag().padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        items(contactChats, key = { it.id }) { ch ->
-                            val active = ch.id == chatId
-                            Box(
-                                modifier = Modifier
-                                    .background(
-                                        if (active) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh,
-                                        RoundedCornerShape(8.dp)
-                                    )
-                                    .combinedClickable(
-                                        onClick = {
-                                            haptic("tick")
-                                            showChannelBar = false
-                                            if (!active) manager.openChat(ch.id)
-                                        },
-                                        onLongClick = {
-                                            haptic("medium")
-                                            val actions = buildList {
-                                                add(
-                                                    ContextMenuAction(
-                                                        label = "Otevřít kanál",
-                                                        icon = Icons.AutoMirrored.Rounded.Chat,
-                                                        primary = true,
-                                                        onSelect = {
-                                                            showChannelBar = false
-                                                            if (!active) manager.openChat(ch.id)
-                                                        }
-                                                    )
-                                                )
-                                                add(
-                                                    ContextMenuAction(
-                                                        label = "Zkopírovat #${ch.name}",
-                                                        icon = Icons.Rounded.ContentCopy,
-                                                        onSelect = {
-                                                            clipboard.setText(AnnotatedString("#${ch.name}"))
-                                                            onNotify("Název kanálu zkopírován", false)
-                                                        }
-                                                    )
-                                                )
-                                                if (!ch.global) {
-                                                    add(
-                                                        ContextMenuAction(
-                                                            label = "Upravit kanál",
-                                                            icon = Icons.Rounded.Edit,
-                                                            onSelect = {
-                                                                showChannelBar = false
-                                                                onEditChannel(ch)
-                                                            }
-                                                        )
-                                                    )
-                                                }
-                                            }
-                                            contextMenuState = ContextMenuState(
-                                                title = "#${ch.name}",
-                                                subtitle = contact?.name.orEmpty(),
-                                                actions = actions
-                                            )
-                                        }
-                                    )
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    text = "#${ch.name}",
-                                    fontSize = 11.5.sp,
+                                    text = contact?.name ?: chat.name,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (active) Color.White else MiuixTheme.colorScheme.onSurface
+                                    fontSize = 15.sp,
+                                    color = MiuixTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "Vybrat kanál",
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                val curIcon = chat.icon?.trim().orEmpty()
+                                if (curIcon.startsWith("http://") || curIcon.startsWith("https://")) {
+                                    RemoteImage(
+                                        url = curIcon,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.size(12.dp).clip(RoundedCornerShape(3.dp))
+                                    )
+                                } else if (curIcon.isNotEmpty()) {
+                                    Text(curIcon.take(2), fontSize = 10.sp)
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Tag,
+                                        contentDescription = null,
+                                        tint = Color(0xFF60A5FA),
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                }
+                                Text(
+                                    text = when {
+                                        isJumpingToMessage -> "Načítám starší zprávy…"
+                                        typingUsers.isNotEmpty() -> "píše…"
+                                        contact?.isDisabled == true -> contact.lockReason
+                                        !contact?.statusText.isNullOrBlank() -> "${chat.name} • ${contact?.statusText.orEmpty()}"
+                                        else -> chat.name
+                                    },
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (typingUsers.isNotEmpty() || isJumpingToMessage) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (typingUsers.isNotEmpty() || isJumpingToMessage) Color(0xFF60A5FA) else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
-                        if (contact != null && !contact.isDisabled) {
-                            item {
-                                Box(
-                                    modifier = Modifier
-                                        .background(sem.accentBlue.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            showChannelBar = false
-                                            onCreateChannel()
+
+                        DropdownMenu(
+                            expanded = showChannelBar,
+                            onDismissRequest = { showChannelBar = false },
+                            shape = RoundedCornerShape(16.dp),
+                            containerColor = if (sem.isDark) Color(0xFF1C1C22) else Color.White,
+                            border = BorderStroke(1.dp, barBorder),
+                            modifier = Modifier.widthIn(min = 210.dp, max = 300.dp)
+                        ) {
+                            contactChats.forEach { ch ->
+                                val active = ch.id == chatId
+                                val ico = ch.icon?.trim().orEmpty()
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(26.dp)
+                                                .clip(RoundedCornerShape(7.dp))
+                                                .background(
+                                                    if (active) sem.accentBlue.copy(alpha = 0.18f)
+                                                    else MiuixTheme.colorScheme.surfaceContainerHigh
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            when {
+                                                ico.startsWith("http://") || ico.startsWith("https://") -> RemoteImage(
+                                                    url = ico,
+                                                    contentDescription = null,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.size(16.dp).clip(RoundedCornerShape(4.dp))
+                                                )
+                                                ico.isNotEmpty() -> Text(ico.take(2), fontSize = 13.sp)
+                                                else -> Icon(
+                                                    imageVector = Icons.Rounded.Tag,
+                                                    contentDescription = null,
+                                                    tint = if (active) sem.accentBlue else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            }
                                         }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                                ) {
-                                    Text("+ Kanál", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = sem.accentBlue)
+                                    },
+                                    text = {
+                                        Text(
+                                            text = ch.name,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (active) sem.accentBlue else MiuixTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            if (ch.unread > 0) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .background(Color(0xFFEF4444), RoundedCornerShape(999.dp))
+                                                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                                                ) {
+                                                    Text(
+                                                        text = if (ch.unread > 99) "99+" else ch.unread.toString(),
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color.White
+                                                    )
+                                                }
+                                            }
+                                            if (active) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = null,
+                                                    tint = sem.accentBlue,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    },
+                                    onClick = {
+                                        haptic("tick")
+                                        showChannelBar = false
+                                        if (!active) manager.openChat(ch.id)
+                                    }
+                                )
+                            }
+                            if (contact != null && !contact.isDisabled) {
+                                HorizontalDivider(color = barBorder)
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = null,
+                                            tint = sem.accentBlue,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    text = {
+                                        Text(
+                                            text = "Nový kanál",
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = sem.accentBlue
+                                        )
+                                    },
+                                    onClick = {
+                                        haptic("tick")
+                                        showChannelBar = false
+                                        onCreateChannel()
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    // 3 tečky — Android overflow menu
+                    Box {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    haptic("tick")
+                                    showOverflowMenu = true
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "Další akce",
+                                tint = MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false },
+                            shape = RoundedCornerShape(16.dp),
+                            containerColor = if (sem.isDark) Color(0xFF1C1C22) else Color.White,
+                            border = BorderStroke(1.dp, barBorder),
+                            modifier = Modifier.widthIn(min = 210.dp)
+                        ) {
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.VerticalAlignTop, contentDescription = null, modifier = Modifier.size(18.dp))
+                                },
+                                text = { Text("Skočit na první zprávu", fontSize = 13.5.sp) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    jumpToFirstMessage()
+                                }
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                },
+                                text = { Text("Obnovit zprávy", fontSize = 13.5.sp) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    haptic("tick")
+                                    manager.openChat(chatId)
+                                }
+                            )
+                            if (!chat.global) {
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    },
+                                    text = { Text("Upravit kanál", fontSize = 13.5.sp) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onEditChannel(chat)
+                                    }
+                                )
+                            }
+                            if (contact != null) {
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    },
+                                    text = { Text("Zobrazit profil", fontSize = 13.5.sp) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onOpenContactProfile(contact.id)
+                                    }
+                                )
+                                HorizontalDivider(color = barBorder)
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Block,
+                                            contentDescription = null,
+                                            tint = if (contact.blocked) sem.warning else sem.danger,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    text = {
+                                        Text(
+                                            text = if (contact.blocked) "Odblokovat uživatele" else "Zablokovat uživatele",
+                                            fontSize = 13.5.sp,
+                                            color = if (contact.blocked) sem.warning else sem.danger
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        haptic("medium")
+                                        manager.setContactBlocked(contact.id, !contact.blocked)
+                                    }
+                                )
+                                if (!contact.removed && !contact.deleted) {
+                                    DropdownMenuItem(
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PersonRemove,
+                                                contentDescription = null,
+                                                tint = sem.danger,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        text = {
+                                            Text(
+                                                text = "Odebrat z přátel",
+                                                fontSize = 13.5.sp,
+                                                color = sem.danger
+                                            )
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            haptic("medium")
+                                            manager.removeFriend(contact.id)
+                                        }
+                                    )
                                 }
                             }
                         }
@@ -2588,7 +2792,7 @@ private fun QeroThreadView(
                                     .background(if (isMine) outgoingBg else incomingBg, row.bubbleShape)
                                     .then(
                                         when {
-                                            isHighlighted -> Modifier.border(2.dp, Color(0xFFFBBF24), row.bubbleShape)
+                                            isHighlighted -> Modifier.border(1.5.dp, Color(0xFF60A5FA), row.bubbleShape)
                                             !isMine -> Modifier.border(1.dp, incomingBorder, row.bubbleShape)
                                             else -> Modifier
                                         }
