@@ -2221,12 +2221,33 @@ private fun QeroThreadView(
                 isJumpingToMessage = true
                 try {
                     var foundIdx = (manager.state.value.messagesByChat[chatId].orEmpty()).indexOfFirst { it.id == targetId }
-                    var safety = 0
-                    while (foundIdx < 0 && manager.state.value.hasMoreByChat[chatId] == true && safety < 25) {
-                        safety++
-                        val loaded = manager.loadOlderMessagesPage(chatId, showErrorToast = false)
-                        if (!loaded) break
-                        foundIdx = (manager.state.value.messagesByChat[chatId].orEmpty()).indexOfFirst { it.id == targetId }
+                    if (foundIdx < 0) {
+                        // Optimistic feedback: immediately start scrolling upward toward the loader
+                        // so the user sees movement while older pages are being fetched.
+                        var activeScrollJob: kotlinx.coroutines.Job? = launch {
+                            if (listState.firstVisibleItemIndex > 20) {
+                                listState.scrollToItem(16)
+                            }
+                            listState.animateScrollToItem(0)
+                        }
+                        var safety = 0
+                        while (foundIdx < 0 && manager.state.value.hasMoreByChat[chatId] == true && safety < 25) {
+                            safety++
+                            val loaded = manager.loadOlderMessagesPage(chatId, showErrorToast = false)
+                            if (!loaded) break
+                            foundIdx = (manager.state.value.messagesByChat[chatId].orEmpty()).indexOfFirst { it.id == targetId }
+                            if (foundIdx < 0) {
+                                androidx.compose.runtime.withFrameNanos { }
+                                if (listState.firstVisibleItemIndex > 2) {
+                                    activeScrollJob?.cancel()
+                                    activeScrollJob = launch {
+                                        if (listState.firstVisibleItemIndex > 18) listState.scrollToItem(12)
+                                        listState.animateScrollToItem(0)
+                                    }
+                                }
+                            }
+                        }
+                        activeScrollJob?.cancel()
                     }
                     if (foundIdx < 0) {
                         onNotify("Původní zprávu se nepodařilo dohledat.", false)
@@ -2235,11 +2256,12 @@ private fun QeroThreadView(
                         androidx.compose.runtime.withFrameNanos { }
                         val hasMoreNow = manager.state.value.hasMoreByChat[chatId] == true
                         val targetItem = foundIdx + if (hasMoreNow) 1 else 0
-                        if (kotlin.math.abs(listState.firstVisibleItemIndex - targetItem) > 25) {
-                            listState.scrollToItem(targetItem)
-                        } else {
-                            listState.animateScrollToItem(targetItem)
+                        val dist = listState.firstVisibleItemIndex - targetItem
+                        if (kotlin.math.abs(dist) > 18) {
+                            val approachIdx = if (dist > 0) targetItem + 8 else (targetItem - 8).coerceAtLeast(0)
+                            listState.scrollToItem(approachIdx)
                         }
+                        listState.animateScrollToItem(targetItem)
                         highlightedMessageId = targetId
                     }
                 } finally {
@@ -2255,18 +2277,41 @@ private fun QeroThreadView(
             scope.launch {
                 isJumpingToMessage = true
                 try {
-                    var safety = 0
-                    while (manager.state.value.hasMoreByChat[chatId] == true && safety < 40) {
-                        safety++
-                        val loaded = manager.loadOlderMessagesPage(chatId, showErrorToast = false)
-                        if (!loaded) break
+                    val hasMoreInitially = manager.state.value.hasMoreByChat[chatId] == true
+                    if (hasMoreInitially) {
+                        // Immediately glide upward to the loading indicator while fetching remaining history
+                        var activeScrollJob: kotlinx.coroutines.Job? = launch {
+                            if (listState.firstVisibleItemIndex > 20) {
+                                listState.scrollToItem(16)
+                            }
+                            listState.animateScrollToItem(0)
+                        }
+                        var safety = 0
+                        while (manager.state.value.hasMoreByChat[chatId] == true && safety < 40) {
+                            safety++
+                            val loaded = manager.loadOlderMessagesPage(chatId, showErrorToast = false)
+                            if (!loaded) break
+                            androidx.compose.runtime.withFrameNanos { }
+                            if (listState.firstVisibleItemIndex > 2) {
+                                activeScrollJob?.cancel()
+                                activeScrollJob = launch {
+                                    if (listState.firstVisibleItemIndex > 18) listState.scrollToItem(12)
+                                    listState.animateScrollToItem(0)
+                                }
+                            }
+                        }
+                        activeScrollJob?.cancel()
                     }
                     androidx.compose.runtime.withFrameNanos { }
                     androidx.compose.runtime.withFrameNanos { }
                     val firstMsg = manager.state.value.messagesByChat[chatId]?.firstOrNull()
                     if (firstMsg != null) {
                         val hasMoreNow = manager.state.value.hasMoreByChat[chatId] == true
-                        listState.scrollToItem(if (hasMoreNow) 1 else 0)
+                        val targetItem = if (hasMoreNow) 1 else 0
+                        if (listState.firstVisibleItemIndex > targetItem + 16) {
+                            listState.scrollToItem(targetItem + 8)
+                        }
+                        listState.animateScrollToItem(targetItem)
                         highlightedMessageId = firstMsg.id
                     }
                 } finally {
