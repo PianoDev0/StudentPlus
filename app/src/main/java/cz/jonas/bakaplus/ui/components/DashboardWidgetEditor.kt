@@ -1,12 +1,18 @@
 package cz.jonas.bakaplus.ui.components
 
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -40,32 +47,89 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.zIndex
 import cz.jonas.bakaplus.data.repository.DashboardWidgetSize
 import cz.jonas.bakaplus.data.repository.DashboardWidgetTile
 import cz.jonas.bakaplus.data.repository.DashboardWidgetType
 import cz.jonas.bakaplus.data.repository.DashboardWidgetsPrefs
 import cz.jonas.bakaplus.system.LocalHaptic
-import cz.jonas.bakaplus.ui.screens.timetable.packWidgetRows
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
+import kotlin.math.roundToInt
+
+private data class EditorSlot(
+    val tile: DashboardWidgetTile,
+    val index: Int,
+    val x: Float,
+    val y: Float,
+    val w: Float,
+    val h: Float
+)
+
+private fun computeEditorSlots(
+    tiles: List<DashboardWidgetTile>,
+    canvasWidthPx: Float,
+    gapPx: Float,
+    cellHeightPx: Float
+): Pair<List<EditorSlot>, Float> {
+    if (tiles.isEmpty()) return emptyList<EditorSlot>() to 0f
+    val colWidthPx = ((canvasWidthPx - gapPx) / 2f).coerceAtLeast(1f)
+    val slots = ArrayList<EditorSlot>(tiles.size)
+    var curRow = 0
+    var curCol = 0
+
+    tiles.forEachIndexed { idx, tile ->
+        if (tile.size.colSpan >= 2) {
+            if (curCol != 0) {
+                curRow += 1
+                curCol = 0
+            }
+            val y = curRow * (cellHeightPx + gapPx)
+            val h = if (tile.size.rowSpan >= 2) cellHeightPx * 2f + gapPx else cellHeightPx
+            slots.add(EditorSlot(tile = tile, index = idx, x = 0f, y = y, w = canvasWidthPx, h = h))
+            curRow += tile.size.rowSpan
+        } else {
+            val x = if (curCol == 0) 0f else colWidthPx + gapPx
+            val y = curRow * (cellHeightPx + gapPx)
+            slots.add(EditorSlot(tile = tile, index = idx, x = x, y = y, w = colWidthPx, h = cellHeightPx))
+            if (curCol == 0) {
+                curCol = 1
+            } else {
+                curCol = 0
+                curRow += 1
+            }
+        }
+    }
+    val totalRows = if (curCol > 0) curRow + 1 else curRow
+    val totalHeightPx = if (totalRows > 0) totalRows * cellHeightPx + (totalRows - 1) * gapPx else 0f
+    return slots to totalHeightPx
+}
 
 private fun widgetIcon(type: DashboardWidgetType): ImageVector = when (type) {
     DashboardWidgetType.AVERAGE -> Icons.Rounded.BarChart
@@ -100,11 +164,20 @@ fun DashboardWidgetEditorDialog(
 
     var draftTiles by remember { mutableStateOf(uiState.widgetsPrefs.effectiveLayout()) }
     var selectedType by remember { mutableStateOf<DashboardWidgetType?>(null) }
+    var draggingType by remember { mutableStateOf<DashboardWidgetType?>(null) }
+    var dragOrigin by remember { mutableStateOf(Offset.Zero) }
+    var dragDelta by remember { mutableStateOf(Offset.Zero) }
+    var lastSwapAtMs by remember { mutableLongStateOf(0L) }
+    var resizingType by remember { mutableStateOf<DashboardWidgetType?>(null) }
+    var resizeStartSize by remember { mutableStateOf(Offset.Zero) }
+    var resizeDelta by remember { mutableStateOf(Offset.Zero) }
 
     LaunchedEffect(show) {
         if (show) {
             draftTiles = uiState.widgetsPrefs.effectiveLayout()
             selectedType = draftTiles.firstOrNull()?.type
+            draggingType = null
+            resizingType = null
         }
     }
 
@@ -116,7 +189,6 @@ fun DashboardWidgetEditorDialog(
     val selectedBg = MiuixTheme.colorScheme.onSurface
     val selectedFg = if (sem.isDark) Color.Black else Color.White
 
-    val rows = remember(draftTiles) { packWidgetRows(draftTiles) }
     val selectedIdx = remember(draftTiles, selectedType) {
         draftTiles.indexOfFirst { it.type == selectedType }
     }
@@ -212,32 +284,35 @@ fun DashboardWidgetEditorDialog(
                 modifier = Modifier
                     .fillMaxSize()
                     .overScrollVertical(),
+                userScrollEnabled = draggingType == null && resizingType == null,
                 overscrollEffect = null,
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item(key = "canvas_hint") {
                     Text(
-                        text = "Klepnutím vyber widget pro změnu pořadí, velikostí na kartě ho roztáhneš.",
+                        text = "Přetáhni widget pro změnu pořadí, za pravý dolní roh ho roztáhneš.",
                         fontSize = 12.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.padding(horizontal = 4.dp)
                     )
                 }
 
-                // Control-Center plátno (2 sloupce)
+                // Control-Center plátno (2 sloupce s drag-to-reorder a tažením rohu pro velikost)
                 item(key = "editor_canvas") {
-                    Column(
+                    val density = LocalDensity.current
+                    val gapPx = remember(density) { with(density) { 8.dp.toPx() } }
+                    val cellHeightPx = remember(density) { with(density) { 68.dp.toPx() } }
+
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(20.dp))
                             .background(cardBg)
                             .border(1.dp, subtleBorder, RoundedCornerShape(20.dp))
                             .padding(12.dp)
-                            .animateContentSize(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (rows.isEmpty()) {
+                        if (draftTiles.isEmpty()) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -251,130 +326,339 @@ fun DashboardWidgetEditorDialog(
                                 )
                             }
                         } else {
-                            rows.forEach { rowTiles ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            BoxWithConstraints(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .animateContentSize()
+                            ) {
+                                val canvasWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+                                val colWidthPx = ((canvasWidthPx - gapPx) / 2f).coerceAtLeast(1f)
+                                val (slots, totalHeightPx) = remember(draftTiles, canvasWidthPx, gapPx, cellHeightPx) {
+                                    computeEditorSlots(draftTiles, canvasWidthPx, gapPx, cellHeightPx)
+                                }
+                                val totalHeightDp = with(density) { totalHeightPx.toDp() }
+                                val latestDraftTiles by rememberUpdatedState(draftTiles)
+                                val latestSlots by rememberUpdatedState(slots)
+                                val latestCanvasW by rememberUpdatedState(canvasWidthPx)
+                                val latestColW by rememberUpdatedState(colWidthPx)
+                                val latestCellH by rememberUpdatedState(cellHeightPx)
+                                val latestDraggingType by rememberUpdatedState(draggingType)
+                                val latestResizingType by rememberUpdatedState(resizingType)
+
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(totalHeightDp)
                                 ) {
-                                    rowTiles.forEach { tile ->
-                                        val isSelected = tile.type == selectedType
-                                        val tileHeight = if (tile.size == DashboardWidgetSize.TALL) 124.dp else 64.dp
-                                        val canResize = tile.type.supportedSizes.size > 1
+                                    // Ghost drop-target slot pro právě přetahovaný widget
+                                    val draggedSlot = slots.firstOrNull { it.tile.type == draggingType }
+                                    if (draggedSlot != null) {
+                                        val gx by animateFloatAsState(
+                                            targetValue = draggedSlot.x,
+                                            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                            label = "ghost_x"
+                                        )
+                                        val gy by animateFloatAsState(
+                                            targetValue = draggedSlot.y,
+                                            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                            label = "ghost_y"
+                                        )
+                                        val gw by animateFloatAsState(
+                                            targetValue = draggedSlot.w,
+                                            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                            label = "ghost_w"
+                                        )
+                                        val gh by animateFloatAsState(
+                                            targetValue = draggedSlot.h,
+                                            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                            label = "ghost_h"
+                                        )
                                         Box(
                                             modifier = Modifier
-                                                .weight(1f)
-                                                .height(tileHeight)
+                                                .offset { IntOffset(gx.roundToInt(), gy.roundToInt()) }
+                                                .size(
+                                                    width = with(density) { gw.toDp() },
+                                                    height = with(density) { gh.toDp() }
+                                                )
                                                 .clip(RoundedCornerShape(14.dp))
-                                                .background(tileBg)
+                                                .background(selectedBg.copy(alpha = 0.05f))
                                                 .border(
-                                                    width = if (isSelected) 1.5.dp else 1.dp,
-                                                    color = if (isSelected) selectedBg else subtleBorder,
+                                                    width = 1.5.dp,
+                                                    color = selectedBg.copy(alpha = 0.30f),
                                                     shape = RoundedCornerShape(14.dp)
                                                 )
-                                                .clickable {
-                                                    haptic("tick")
-                                                    selectedType = tile.type
-                                                }
-                                                .padding(10.dp)
-                                        ) {
-                                            Column(
+                                        )
+                                    }
+
+                                    slots.forEach { slot ->
+                                        key(slot.tile.type) {
+                                            val tile = slot.tile
+                                            val latestSlot by rememberUpdatedState(slot)
+                                            val isDragging = draggingType == tile.type
+                                            val isResizing = resizingType == tile.type
+                                            val isSelected = selectedType == tile.type
+                                            val canResize = tile.type.supportedSizes.size > 1
+
+                                            val animX by animateFloatAsState(
+                                                targetValue = slot.x,
+                                                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
+                                                label = "tile_x"
+                                            )
+                                            val animY by animateFloatAsState(
+                                                targetValue = slot.y,
+                                                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
+                                                label = "tile_y"
+                                            )
+                                            val animW by animateFloatAsState(
+                                                targetValue = slot.w,
+                                                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
+                                                label = "tile_w"
+                                            )
+                                            val animH by animateFloatAsState(
+                                                targetValue = slot.h,
+                                                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
+                                                label = "tile_h"
+                                            )
+
+                                            val drawX = if (isDragging) dragOrigin.x + dragDelta.x else animX
+                                            val drawY = if (isDragging) dragOrigin.y + dragDelta.y else animY
+                                            val drawW = if (isResizing) {
+                                                (resizeStartSize.x + resizeDelta.x).coerceIn(colWidthPx * 0.88f, canvasWidthPx)
+                                            } else animW
+                                            val drawH = if (isResizing) {
+                                                (resizeStartSize.y + resizeDelta.y).coerceIn(cellHeightPx * 0.88f, cellHeightPx * 2f + gapPx)
+                                            } else animH
+
+                                            val tileScale by animateFloatAsState(
+                                                targetValue = if (isDragging) 1.04f else 1f,
+                                                animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium),
+                                                label = "tile_scale"
+                                            )
+
+                                            Box(
                                                 modifier = Modifier
-                                                    .align(Alignment.TopStart)
-                                                    .padding(end = 26.dp),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                                            ) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = widgetIcon(tile.type),
-                                                        contentDescription = null,
-                                                        tint = MiuixTheme.colorScheme.onSurface,
-                                                        modifier = Modifier.size(14.dp)
+                                                    .offset { IntOffset(drawX.roundToInt(), drawY.roundToInt()) }
+                                                    .size(
+                                                        width = with(density) { drawW.toDp() },
+                                                        height = with(density) { drawH.toDp() }
                                                     )
+                                                    .zIndex(if (isDragging) 10f else if (isResizing) 9f else if (isSelected) 2f else 1f)
+                                                    .graphicsLayer {
+                                                        scaleX = tileScale
+                                                        scaleY = tileScale
+                                                    }
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(tileBg)
+                                                    .border(
+                                                        width = if (isDragging || isResizing || isSelected) 1.5.dp else 1.dp,
+                                                        color = if (isDragging || isResizing || isSelected) selectedBg else subtleBorder,
+                                                        shape = RoundedCornerShape(14.dp)
+                                                    )
+                                                    .pointerInput(tile.type) {
+                                                        detectDragGestures(
+                                                            onDragStart = {
+                                                                if (latestResizingType != null) return@detectDragGestures
+                                                                draggingType = tile.type
+                                                                selectedType = tile.type
+                                                                dragOrigin = Offset(latestSlot.x, latestSlot.y)
+                                                                dragDelta = Offset.Zero
+                                                                haptic("medium")
+                                                            },
+                                                            onDrag = { change, dragAmount ->
+                                                                if (latestDraggingType != tile.type) return@detectDragGestures
+                                                                change.consume()
+                                                                dragDelta += dragAmount
+                                                                val centerX = dragOrigin.x + dragDelta.x + latestSlot.w / 2f
+                                                                val centerY = dragOrigin.y + dragDelta.y + latestSlot.h / 2f
+                                                                val now = SystemClock.uptimeMillis()
+                                                                if (now - lastSwapAtMs >= 110L) {
+                                                                    val hit = latestSlots.firstOrNull { cand ->
+                                                                        if (cand.tile.type == tile.type) return@firstOrNull false
+                                                                        val padX = cand.w * 0.12f
+                                                                        val padY = cand.h * 0.12f
+                                                                        centerX in (cand.x + padX)..(cand.x + cand.w - padX) &&
+                                                                            centerY in (cand.y + padY)..(cand.y + cand.h - padY)
+                                                                    }
+                                                                    if (hit != null) {
+                                                                        val curList = latestDraftTiles.toMutableList()
+                                                                        val fromIdx = curList.indexOfFirst { it.type == tile.type }
+                                                                        val toIdx = hit.index.coerceIn(0, curList.lastIndex)
+                                                                        if (fromIdx != -1 && fromIdx != toIdx) {
+                                                                            val moved = curList.removeAt(fromIdx)
+                                                                            curList.add(toIdx, moved)
+                                                                            draftTiles = curList
+                                                                            lastSwapAtMs = now
+                                                                            haptic("tick")
+                                                                        }
+                                                                    }
+                                                                }
+                                                            },
+                                                            onDragEnd = {
+                                                                if (latestDraggingType == tile.type) {
+                                                                    draggingType = null
+                                                                    dragDelta = Offset.Zero
+                                                                }
+                                                            },
+                                                            onDragCancel = {
+                                                                if (latestDraggingType == tile.type) {
+                                                                    draggingType = null
+                                                                    dragDelta = Offset.Zero
+                                                                }
+                                                            }
+                                                        )
+                                                    }
+                                                    .clickable {
+                                                        haptic("tick")
+                                                        selectedType = tile.type
+                                                    }
+                                                    .padding(10.dp)
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopStart)
+                                                        .padding(end = 26.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = widgetIcon(tile.type),
+                                                            contentDescription = null,
+                                                            tint = MiuixTheme.colorScheme.onSurface,
+                                                            modifier = Modifier.size(14.dp)
+                                                        )
+                                                        Text(
+                                                            text = tile.type.title,
+                                                            fontSize = 13.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
                                                     Text(
-                                                        text = tile.type.title,
-                                                        fontSize = 13.sp,
-                                                        fontWeight = FontWeight.Bold,
+                                                        text = widgetPreviewValue(tile.type, uiState),
+                                                        fontSize = 11.5.sp,
+                                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
-                                                Text(
-                                                    text = widgetPreviewValue(tile.type, uiState),
-                                                    fontSize = 11.5.sp,
-                                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
 
-                                            // Odebrat
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.TopEnd)
-                                                    .size(22.dp)
-                                                    .clip(CircleShape)
-                                                    .background(chipNeutralBg)
-                                                    .clickable {
-                                                        haptic("light")
-                                                        draftTiles = draftTiles.filterNot { it.type == tile.type }
-                                                        if (selectedType == tile.type) {
-                                                            selectedType = draftTiles.firstOrNull()?.type
-                                                        }
-                                                    },
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Close,
-                                                    contentDescription = "Odebrat",
-                                                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                                    modifier = Modifier.size(13.dp)
-                                                )
-                                            }
-
-                                            // Cyklování velikosti (1×1 -> 2×1 -> 2×2)
-                                            if (canResize) {
-                                                Row(
+                                                // Odebrat
+                                                Box(
                                                     modifier = Modifier
-                                                        .align(Alignment.BottomEnd)
-                                                        .clip(RoundedCornerShape(8.dp))
-                                                        .background(if (isSelected) selectedBg else chipNeutralBg)
+                                                        .align(Alignment.TopEnd)
+                                                        .size(22.dp)
+                                                        .clip(CircleShape)
+                                                        .background(chipNeutralBg)
                                                         .clickable {
                                                             haptic("light")
-                                                            val sizes = tile.type.supportedSizes
-                                                            val nextSize = sizes[(sizes.indexOf(tile.size) + 1) % sizes.size]
-                                                            draftTiles = draftTiles.map {
-                                                                if (it.type == tile.type) it.copy(size = nextSize) else it
+                                                            draftTiles = draftTiles.filterNot { it.type == tile.type }
+                                                            if (selectedType == tile.type) {
+                                                                selectedType = draftTiles.firstOrNull()?.type
                                                             }
-                                                            selectedType = tile.type
-                                                        }
-                                                        .padding(horizontal = 7.dp, vertical = 3.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                        },
+                                                    contentAlignment = Alignment.Center
                                                 ) {
                                                     Icon(
-                                                        imageVector = Icons.Rounded.OpenInFull,
-                                                        contentDescription = "Změnit velikost",
-                                                        tint = if (isSelected) selectedFg else MiuixTheme.colorScheme.onSurface,
-                                                        modifier = Modifier.size(10.dp)
-                                                    )
-                                                    Text(
-                                                        text = tile.size.label,
-                                                        fontSize = 10.5.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = if (isSelected) selectedFg else MiuixTheme.colorScheme.onSurface
+                                                        imageVector = Icons.Rounded.Close,
+                                                        contentDescription = "Odebrat",
+                                                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                                        modifier = Modifier.size(13.dp)
                                                     )
                                                 }
-                                            } else {
-                                                Text(
-                                                    text = tile.size.label,
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                                    modifier = Modifier.align(Alignment.BottomEnd)
-                                                )
+
+                                                // Pravý dolní roh: tažením nebo klepnutím měníš velikost (1×1 / 2×1 / 2×2)
+                                                if (canResize) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .align(Alignment.BottomEnd)
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .background(if (isSelected || isResizing) selectedBg else chipNeutralBg)
+                                                            .pointerInput(tile.type) {
+                                                                detectDragGestures(
+                                                                    onDragStart = {
+                                                                        if (latestDraggingType != null) return@detectDragGestures
+                                                                        resizingType = tile.type
+                                                                        selectedType = tile.type
+                                                                        resizeStartSize = Offset(latestSlot.w, latestSlot.h)
+                                                                        resizeDelta = Offset.Zero
+                                                                        haptic("light")
+                                                                    },
+                                                                    onDrag = { change, dragAmount ->
+                                                                        if (latestResizingType != tile.type) return@detectDragGestures
+                                                                        change.consume()
+                                                                        resizeDelta += dragAmount
+                                                                        val liveW = (resizeStartSize.x + resizeDelta.x).coerceIn(latestColW * 0.88f, latestCanvasW)
+                                                                        val liveH = (resizeStartSize.y + resizeDelta.y).coerceIn(latestCellH * 0.88f, latestCellH * 2f + gapPx)
+                                                                        val wantsTall = liveH > latestCellH * 1.40f
+                                                                        val wantsWide = liveW > latestColW * 1.35f
+                                                                        val supported = tile.type.supportedSizes
+                                                                        val targetSize = when {
+                                                                            wantsTall && DashboardWidgetSize.TALL in supported -> DashboardWidgetSize.TALL
+                                                                            wantsWide && DashboardWidgetSize.WIDE in supported -> DashboardWidgetSize.WIDE
+                                                                            !wantsWide && DashboardWidgetSize.COMPACT in supported -> DashboardWidgetSize.COMPACT
+                                                                            wantsTall && DashboardWidgetSize.WIDE in supported -> DashboardWidgetSize.WIDE
+                                                                            else -> tile.size
+                                                                        }
+                                                                        if (targetSize != tile.size) {
+                                                                            draftTiles = latestDraftTiles.map {
+                                                                                if (it.type == tile.type) it.copy(size = targetSize) else it
+                                                                            }
+                                                                            haptic("tick")
+                                                                        }
+                                                                    },
+                                                                    onDragEnd = {
+                                                                        if (latestResizingType == tile.type) {
+                                                                            resizingType = null
+                                                                            resizeDelta = Offset.Zero
+                                                                        }
+                                                                    },
+                                                                    onDragCancel = {
+                                                                        if (latestResizingType == tile.type) {
+                                                                            resizingType = null
+                                                                            resizeDelta = Offset.Zero
+                                                                        }
+                                                                    }
+                                                                )
+                                                            }
+                                                            .clickable {
+                                                                haptic("light")
+                                                                val sizes = tile.type.supportedSizes
+                                                                val nextSize = sizes[(sizes.indexOf(tile.size) + 1) % sizes.size]
+                                                                draftTiles = draftTiles.map {
+                                                                    if (it.type == tile.type) it.copy(size = nextSize) else it
+                                                                }
+                                                                selectedType = tile.type
+                                                            }
+                                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.OpenInFull,
+                                                            contentDescription = "Změnit velikost",
+                                                            tint = if (isSelected || isResizing) selectedFg else MiuixTheme.colorScheme.onSurface,
+                                                            modifier = Modifier.size(10.dp)
+                                                        )
+                                                        Text(
+                                                            text = tile.size.label,
+                                                            fontSize = 10.5.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (isSelected || isResizing) selectedFg else MiuixTheme.colorScheme.onSurface
+                                                        )
+                                                    }
+                                                } else {
+                                                    Text(
+                                                        text = tile.size.label,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                                        modifier = Modifier.align(Alignment.BottomEnd)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
