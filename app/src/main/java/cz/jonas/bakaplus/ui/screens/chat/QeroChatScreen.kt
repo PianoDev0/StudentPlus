@@ -2919,18 +2919,18 @@ private fun QeroThreadView(
                                     detectHorizontalDragGestures(
                                         onHorizontalDrag = { change, dragAmount ->
                                             val cur = swipeOffset.value
-                                            if (dragAmount < 0f || cur < 0f) {
+                                            if (dragAmount > 0f || cur > 0f) {
                                                 change.consume()
                                                 val rawNext = cur + dragAmount
                                                 val damped = when {
-                                                    rawNext >= 0f -> 0f
-                                                    rawNext >= -replyTriggerPx -> rawNext
+                                                    rawNext <= 0f -> 0f
+                                                    rawNext <= replyTriggerPx -> rawNext
                                                     else -> {
-                                                        val over = -rawNext - replyTriggerPx
-                                                        -(replyTriggerPx + over * 0.28f).coerceAtMost(replyMaxPx)
+                                                        val over = rawNext - replyTriggerPx
+                                                        (replyTriggerPx + over * 0.28f).coerceAtMost(replyMaxPx)
                                                     }
                                                 }
-                                                val crossed = damped <= -replyTriggerPx
+                                                val crossed = damped >= replyTriggerPx
                                                 if (crossed && !swipeArmed.value) {
                                                     swipeArmed.value = true
                                                     haptic("tick")
@@ -2941,7 +2941,7 @@ private fun QeroThreadView(
                                             }
                                         },
                                         onDragEnd = {
-                                            val shouldReply = swipeOffset.value <= -replyTriggerPx
+                                            val shouldReply = swipeOffset.value >= replyTriggerPx
                                             swipeArmed.value = false
                                             if (shouldReply) {
                                                 replyTarget = msg
@@ -2977,16 +2977,16 @@ private fun QeroThreadView(
                             if (canSwipeReply) {
                                 Box(
                                     modifier = Modifier
-                                        .align(Alignment.CenterEnd)
-                                        .padding(end = 14.dp)
+                                        .align(Alignment.CenterStart)
+                                        .padding(start = 14.dp)
                                         .size(32.dp)
                                         .graphicsLayer {
-                                            val progress = (-swipeOffset.value / replyTriggerPx).coerceIn(0f, 1.18f)
+                                            val progress = (swipeOffset.value / replyTriggerPx).coerceIn(0f, 1.18f)
                                             alpha = progress.coerceIn(0f, 1f)
                                             val s = (0.55f + progress * 0.45f).coerceAtMost(1.12f)
                                             scaleX = s
                                             scaleY = s
-                                            translationX = (1f - progress.coerceIn(0f, 1f)) * replyIconStartPx
+                                            translationX = -(1f - progress.coerceIn(0f, 1f)) * replyIconStartPx
                                         }
                                         .background(
                                             if (swipeArmed.value) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh,
@@ -3322,7 +3322,21 @@ private fun QeroThreadView(
         val m = actionMessage ?: return@OverlayBottomSheet
         val isMine = m.authorId == myId
         Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(m.text.take(80), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 2)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 140.dp)
+                    .verticalScroll(rememberScrollState())
+                    .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(12.dp))
+                    .border(1.dp, barBorder, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 9.dp)
+            ) {
+                Text(
+                    text = m.text,
+                    fontSize = 13.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+            }
             SheetActionRow(Icons.AutoMirrored.Rounded.Reply, "Odpovědět") {
                 replyTarget = m; editTarget = null; actionMessage = null
             }
