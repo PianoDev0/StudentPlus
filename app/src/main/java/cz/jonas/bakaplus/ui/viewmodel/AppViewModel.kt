@@ -532,6 +532,7 @@ class AppViewModel(
         excludedMarkKeys.clear()
         simulatedMarks.clear()
         customWeightsMap.clear()
+        cachedUpcomingTimetableByDate.clear()
         _uiState.update {
             it.copy(
                 centralUser = if (clearCentralUser) null else it.centralUser,
@@ -1629,6 +1630,7 @@ class AppViewModel(
                     ttRes
                         .onSuccess { days ->
                             tt = days
+                            recordTimetableDaysForTransit(days, reqPermanent)
                             if (_uiState.value.weekOffset == reqWeekOffset && _uiState.value.isPermanentTimetable == reqPermanent) {
                                 _uiState.update { st ->
                                     val allFreeNow = reqWeekOffset == 0 && !reqPermanent && days.isNotEmpty() && days.all(::isDayFree)
@@ -1745,6 +1747,7 @@ class AppViewModel(
             repo.fetchTimetable(token, accountId, type, dateIso)
                 .onSuccess { days ->
                     if (_uiState.value.activeAccountId != accountId) return@onSuccess
+                    recordTimetableDaysForTransit(days, permanent)
                     _uiState.update { st ->
                         val allFreeNow = weekOffset == 0 && !permanent && days.isNotEmpty() && days.all(::isDayFree)
                         if (allFreeNow && !st.transitModeManual) {
@@ -1769,6 +1772,7 @@ class AppViewModel(
                     if (_uiState.value.activeAccountId != accountId) return@onFailure
                     val cached = withContext(Dispatchers.IO) { repo.getCachedTimetable(accountId, cacheKey) }
                     if (cached != null) {
+                        recordTimetableDaysForTransit(cached, permanent)
                         _uiState.update { it.copy(timetableDays = cached, isTimetableLoading = false) }
                         notifyToast("Offline rozvrh z mezipaměti")
                     } else {
@@ -2246,15 +2250,50 @@ class AppViewModel(
         parseTransitInstant(iso)?.atZone(ZoneId.systemDefault())?.toLocalDate()
             ?: runCatching { LocalDate.parse(iso.trim().take(10)) }.getOrNull()
 
+    private val cachedUpcomingTimetableByDate = LinkedHashMap<String, TimetableDay>()
+
+    private fun recordTimetableDaysForTransit(days: List<TimetableDay>, permanent: Boolean) {
+        if (permanent) return
+        days.forEach { d ->
+            val iso = d.date?.take(10)?.takeIf { it.length == 10 } ?: return@forEach
+            cachedUpcomingTimetableByDate[iso] = d
+        }
+    }
+
+    private suspend fun warmUpcomingTimetableCacheForTransit(accountId: String) {
+        if (accountId.isBlank()) return
+        val weeks = withContext(Dispatchers.IO) {
+            (0..3).mapNotNull { off ->
+                repo.getCachedTimetable(accountId, currentWeekDateIso(off))
+            }
+        }
+        if (_uiState.value.activeAccountId != accountId) return
+        weeks.forEach { recordTimetableDaysForTransit(it, permanent = false) }
+    }
+
+    private fun mergedTransitTimetableDays(primaryDays: List<TimetableDay> = _uiState.value.timetableDays): List<TimetableDay> {
+        val map = LinkedHashMap<String, TimetableDay>()
+        cachedUpcomingTimetableByDate.forEach { (iso, day) -> map[iso] = day }
+        if (!_uiState.value.isPermanentTimetable) {
+            primaryDays.forEach { d ->
+                val iso = d.date?.take(10)?.takeIf { it.length == 10 } ?: return@forEach
+                map[iso] = d
+            }
+        }
+        return if (map.isNotEmpty()) map.values.toList() else primaryDays
+    }
+
     fun isDateFreeInTimetable(ld: LocalDate, days: List<TimetableDay> = _uiState.value.timetableDays): Boolean {
-        if (_uiState.value.isPermanentTimetable) return false
         val iso = ld.toString()
-        val day = days.firstOrNull { it.date?.take(10) == iso } ?: return false
+        val liveDay = if (!_uiState.value.isPermanentTimetable) {
+            days.firstOrNull { it.date?.take(10) == iso }
+        } else null
+        val day = liveDay ?: cachedUpcomingTimetableByDate[iso] ?: return false
         return isDayFree(day)
     }
 
     fun isConnectionOnFreeDay(conn: TransitConnection?, days: List<TimetableDay> = _uiState.value.timetableDays): Boolean {
-        if (conn == null || _uiState.value.isPermanentTimetable) return false
+        if (conn == null) return false
         val iso = conn.firstBoardTime.ifBlank { conn.startTime }
         if (iso.isBlank()) return false
         val ld = parseTransitLocalDate(iso) ?: return false
@@ -2271,7 +2310,7 @@ class AppViewModel(
             return TransitTarget(Instant.now().toString(), false, "Odjezd nyní")
         }
 
-        val days = _uiState.value.timetableDays
+        val days = mergedTransitTimetableDays(_uiState.value.timetableDays)
         val candidateDay = days
             .filter { !it.isHoliday && !it.date.isNullOrBlank() }
             .mapNotNull { d ->
@@ -2513,11 +2552,14 @@ class AppViewModel(
             return
         }
 
-        val target = computeTransitDepartureTarget(activeMode)
-        val effectiveTime = timeIso ?: target.iso
-        val effectiveArriveBy = arriveBy ?: if (timeIso == null) target.arriveBy else false
-        val limit = (numItineraries ?: cfg.maxResults).coerceIn(2, 12)
         viewModelScope.launch {
+            if (timeIso == null) {
+                warmUpcomingTimetableCacheForTransit(_uiState.value.activeAccountId)
+            }
+            val target = computeTransitDepartureTarget(activeMode)
+            val effectiveTime = timeIso ?: target.iso
+            val effectiveArriveBy = arriveBy ?: if (timeIso == null) target.arriveBy else false
+            val limit = (numItineraries ?: cfg.maxResults).coerceIn(2, 12)
             _uiState.update {
                 when {
                     prepend -> it.copy(transitLoadingEarlier = true, transitError = null)
