@@ -91,6 +91,13 @@ enum class CropPreset(
         cornerFraction = 0.30f,
         title = "Oříznout profilovku"
     ),
+    CHAT_ICON(
+        aspectRatio = 1f,
+        outputWidth = 512,
+        outputHeight = 512,
+        cornerFraction = 0.24f,
+        title = "Oříznout ikonu kanálu"
+    ),
     BANNER(
         aspectRatio = 3f,
         outputWidth = 1200,

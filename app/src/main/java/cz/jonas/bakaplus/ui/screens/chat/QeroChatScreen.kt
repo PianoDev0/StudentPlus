@@ -540,6 +540,7 @@ fun QeroChatScreen(
         qero = qero,
         editing = editingChannel,
         manager = manager,
+        onNotify = viewModel::notifyToast,
         onDismiss = { showChannelSheet = false }
     )
 
@@ -3988,25 +3989,134 @@ private fun QeroChannelSheet(
     qero: QeroUiState,
     editing: QeroChat?,
     manager: QeroManager,
+    onNotify: (String, Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sem = LocalStudentColors.current
     var name by remember(editing, show) { mutableStateOf(editing?.name.orEmpty()) }
     var icon by remember(editing, show) { mutableStateOf(editing?.icon.orEmpty()) }
+    var uploadingIcon by remember(editing, show) { mutableStateOf(false) }
+    var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
     val targetContactId = editing?.contactId ?: qero.selectedContactId ?: qero.contacts.firstOrNull()?.id.orEmpty()
+
+    val iconPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) pendingCropUri = uri
+    }
+
+    pendingCropUri?.let { cropUri ->
+        ImageCropDialog(
+            uri = cropUri,
+            preset = CropPreset.CHAT_ICON,
+            onDismiss = { pendingCropUri = null },
+            onError = { msg -> onNotify(msg, true) },
+            onCropped = { croppedBytes ->
+                pendingCropUri = null
+                val prevIcon = icon.trim().takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                uploadingIcon = true
+                manager.uploadImage(
+                    bytes = croppedBytes,
+                    fileName = "channel-icon.jpg",
+                    mimeType = "image/jpeg",
+                    fileType = "CHAT_ICON",
+                    silentToast = true
+                ) { url ->
+                    uploadingIcon = false
+                    if (url != null) {
+                        prevIcon?.let { RemoteImageCache.evict(it) }
+                        icon = url
+                        onNotify("Ikona kanálu nahrána.", false)
+                    }
+                }
+            }
+        )
+    }
+
+    val isImageUrl = icon.trim().let { it.startsWith("http://") || it.startsWith("https://") }
 
     OverlayBottomSheet(show = show, backgroundColor = sem.sheetBackground, onDismissRequest = onDismiss) {
         Column(modifier = Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(if (editing != null) "Upravit kanál" else "Nový kanál", fontSize = 18.sp, fontWeight = FontWeight.Black)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MiuixTheme.colorScheme.surfaceContainerHigh)
+                        .border(1.dp, if (sem.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+                        .clickable(enabled = !uploadingIcon) { iconPicker.launch("image/*") },
+                    contentAlignment = Alignment.Center
+                ) {
+                    when {
+                        uploadingIcon -> CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = sem.accentBlue)
+                        isImageUrl -> RemoteImage(
+                            url = icon.trim(),
+                            contentDescription = "Ikona kanálu",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        icon.trim().isNotEmpty() -> Text(icon.trim().take(2), fontSize = 24.sp)
+                        else -> Icon(
+                            imageVector = Icons.Rounded.Tag,
+                            contentDescription = null,
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MiuixTheme.colorScheme.surfaceContainerHigh)
+                                .clickable(enabled = !uploadingIcon) { iconPicker.launch("image/*") }
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Text(
+                                    text = if (uploadingIcon) "Nahrávám…" else "Nahrát obrázek",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                        if (icon.trim().isNotEmpty() && !uploadingIcon) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(sem.danger.copy(alpha = 0.12f))
+                                    .clickable { icon = "" }
+                                    .padding(horizontal = 10.dp, vertical = 7.dp)
+                            ) {
+                                Text("Odebrat", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = sem.danger)
+                            }
+                        }
+                    }
+                    Text(
+                        text = "Obrázek se ořízne na čtverec nebo zadej emoji níže.",
+                        fontSize = 11.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                }
+            }
+
             QeroInput(name, { name = it }, "Název kanálu")
-            QeroInput(icon, { icon = it }, "Emoji ikona (volitelné)")
+            if (!isImageUrl) {
+                QeroInput(icon, { icon = it }, "Nebo emoji ikona (volitelné)")
+            }
             Button(
                 onClick = {
                     val cleanIcon = icon.trim().ifBlank { null }
                     if (editing != null) manager.updateChat(editing.id, name.trim(), cleanIcon) { ok -> if (ok) onDismiss() }
                     else if (targetContactId.isNotBlank()) manager.createChat(targetContactId, name.trim(), cleanIcon) { ok -> if (ok) onDismiss() }
                 },
-                enabled = name.isNotBlank(),
+                enabled = name.isNotBlank() && !uploadingIcon,
                 colors = ButtonDefaults.buttonColorsPrimary(),
                 modifier = Modifier.fillMaxWidth()
             ) { Text(if (editing != null) "Uložit" else "Vytvořit", color = Color.White, fontWeight = FontWeight.Bold) }
