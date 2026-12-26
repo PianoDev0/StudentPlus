@@ -2127,6 +2127,7 @@ private data class UiQeroMessageRow(
     val showDayDivider: Boolean,
     val dayLabel: String,
     val groupedWithPrev: Boolean,
+    val groupedWithNext: Boolean,
     val metaLabel: String,
     val formattedText: AnnotatedString,
     val replyPreview: String?,
@@ -2316,11 +2317,14 @@ private fun QeroThreadView(
     val uiRows = remember(messages, myId, sem.isDark) {
         var prevDayKey = ""
         var prevAuthorId = ""
-        messages.map { msg ->
+        messages.mapIndexed { idx, msg ->
             val curDay = qeroDayKey(msg.createdAt)
             val showDivider = prevDayKey.isEmpty() || prevDayKey != curDay
             val isMine = msg.authorId == myId
             val grouped = !showDivider && prevAuthorId == msg.authorId
+            val nextMsg = messages.getOrNull(idx + 1)
+            val nextDay = nextMsg?.let { qeroDayKey(it.createdAt) }
+            val groupedNext = nextMsg != null && nextDay == curDay && nextMsg.authorId == msg.authorId
             prevDayKey = curDay
             prevAuthorId = msg.authorId
             val dayLbl = if (showDivider && curDay.isNotEmpty()) qeroDayLabel(msg.createdAt) else ""
@@ -2339,6 +2343,7 @@ private fun QeroThreadView(
                 showDayDivider = showDivider && curDay.isNotEmpty(),
                 dayLabel = dayLbl,
                 groupedWithPrev = grouped,
+                groupedWithNext = groupedNext,
                 metaLabel = meta,
                 formattedText = formatQeroMarkdown(msg.text, isMine),
                 replyPreview = if (msg.replyTo != null && !msg.replyTo.deleted) msg.replyTo.text.orEmpty().take(80) else null,
@@ -2438,6 +2443,17 @@ private fun QeroThreadView(
         prevFirstMsgId = oldest?.id
         prevMsgCount = messages.size
         prevHasMore = hasMore
+    }
+
+    // Auto-scroll to typing indicator bubble when the user is already near the bottom
+    val isAnyoneTyping = typingUsers.isNotEmpty()
+    LaunchedEffect(isAnyoneTyping, chatId) {
+        if (isAnyoneTyping && initialScrolledChatId == chatId && !isJumpingToMessage && !showScrollDown) {
+            val targetIdx = messages.lastIndex + (if (hasMore) 1 else 0) + 1
+            if (targetIdx >= 0) {
+                listState.animateScrollToItem(targetIdx)
+            }
+        }
     }
 
     // Při otevření klávesnice posuň na poslední zprávu (izolovaný composable, aby IME nerekomponoval celý chat!)
@@ -3026,7 +3042,9 @@ private fun QeroThreadView(
                                 verticalAlignment = Alignment.Bottom
                             ) {
                             if (!isMine) {
-                                if (!groupedWithPrev && contact != null) {
+                                val isLastMsg = msg.id == messages.lastOrNull()?.id
+                                val showAvatarHere = !row.groupedWithNext && !(isLastMsg && isAnyoneTyping)
+                                if (showAvatarHere && contact != null) {
                                     QeroAvatar(
                                         name = contact.name,
                                         avatarUrl = if (contact.deleted) null else contact.avatarUrl,
@@ -3126,11 +3144,22 @@ private fun QeroThreadView(
                             label = "typing_phase"
                         )
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp),
+                            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 2.dp),
                             horizontalArrangement = Arrangement.Start,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.Bottom
                         ) {
-                            Spacer(Modifier.size(35.dp))
+                            if (contact != null) {
+                                QeroAvatar(
+                                    name = contact.name,
+                                    avatarUrl = if (contact.deleted) null else contact.avatarUrl,
+                                    size = 28.dp,
+                                    tint = sem.accentBlue,
+                                    onClick = { onOpenContactProfile(contact.id) }
+                                )
+                            } else {
+                                Spacer(Modifier.size(28.dp))
+                            }
+                            Spacer(Modifier.size(7.dp))
                             Row(
                                 modifier = Modifier
                                     .background(incomingBg, RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp))
@@ -3153,19 +3182,6 @@ private fun QeroThreadView(
                         }
                     }
                 }
-            }
-
-            if (typingUsers.isNotEmpty()) {
-                Text(
-                    text = "${contact?.name ?: "Někdo"} píše…",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF60A5FA),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(barBg)
-                        .padding(horizontal = 14.dp, vertical = 3.dp)
-                )
             }
 
             // Reply / Edit preview
