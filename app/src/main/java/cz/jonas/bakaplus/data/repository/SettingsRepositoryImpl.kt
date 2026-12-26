@@ -172,6 +172,7 @@ class SettingsRepositoryImpl(context: Context) : SettingsRepository {
             showPermanentBtn = readBooleanScoped("widget_show_permanent_btn", true),
             showDownloadBtn = readBooleanScoped("widget_show_download_btn", true),
             showTransit = readBooleanScoped("widget_show_transit", true),
+            showMeal = readBooleanScoped("widget_show_meal", false),
             layout = decodeWidgetLayoutJson(readStringScoped("widget_layout_json", ""))
         )
         set(value) = prefs.edit {
@@ -180,6 +181,7 @@ class SettingsRepositoryImpl(context: Context) : SettingsRepository {
             putBoolean(scopedKey("widget_show_permanent_btn"), value.showPermanentBtn)
             putBoolean(scopedKey("widget_show_download_btn"), value.showDownloadBtn)
             putBoolean(scopedKey("widget_show_transit"), value.showTransit)
+            putBoolean(scopedKey("widget_show_meal"), value.showMeal)
             if (value.layout.isNotEmpty()) {
                 putString(scopedKey("widget_layout_json"), encodeWidgetLayoutJson(value.layout))
             } else {

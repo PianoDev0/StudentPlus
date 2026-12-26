@@ -3824,6 +3824,21 @@ fun SettingsScreen(
                         }
                     )
                 }
+                item(key = "row_w_meal", contentType = "switch") {
+                    FastSwitchRow(
+                        pos = SettingCardPos.MIDDLE,
+                        icon = Icons.Rounded.Restaurant,
+                        title = "Widget „Jídelna“",
+                        summary = "Objednaný oběd a kredit pod rozvrhem",
+                        checked = uiState.widgetsPrefs.showMeal,
+                        onCheckedChange = { next ->
+                            viewModel.setWidgetsPrefs(
+                                uiState.widgetsPrefs.copy(showMeal = next),
+                                if (next) "Widget Jídelna zobrazen" else "Widget Jídelna skryt"
+                            )
+                        }
+                    )
+                }
             }
             item(key = "row_w_tips", contentType = "switch") {
                 FastSwitchRow(

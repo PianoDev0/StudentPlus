@@ -105,6 +105,7 @@ data class DashboardWidgetsPrefs(
     val showPermanentBtn: Boolean = true,
     val showDownloadBtn: Boolean = true,
     val showTransit: Boolean = true,
+    val showMeal: Boolean = false,
     val layout: List<DashboardWidgetTile> = emptyList()
 ) {
     fun effectiveLayout(): List<DashboardWidgetTile> {
@@ -120,6 +121,7 @@ data class DashboardWidgetsPrefs(
             if (showAverage) add(DashboardWidgetTile(DashboardWidgetType.AVERAGE, DashboardWidgetSize.COMPACT))
             if (showHomeworks) add(DashboardWidgetTile(DashboardWidgetType.HOMEWORKS, DashboardWidgetSize.COMPACT))
             if (showTransit) add(DashboardWidgetTile(DashboardWidgetType.TRANSIT, DashboardWidgetSize.WIDE))
+            if (showMeal) add(DashboardWidgetTile(DashboardWidgetType.MEAL, DashboardWidgetSize.WIDE))
             if (showPermanentBtn) add(DashboardWidgetTile(DashboardWidgetType.PERMANENT_BTN, DashboardWidgetSize.COMPACT))
             if (showDownloadBtn) add(DashboardWidgetTile(DashboardWidgetType.DOWNLOAD_BTN, DashboardWidgetSize.COMPACT))
         }
@@ -149,6 +151,7 @@ data class DashboardWidgetsPrefs(
                 showPermanentBtn = clean.any { it.type == DashboardWidgetType.PERMANENT_BTN },
                 showDownloadBtn = clean.any { it.type == DashboardWidgetType.DOWNLOAD_BTN },
                 showTransit = clean.any { it.type == DashboardWidgetType.TRANSIT },
+                showMeal = clean.any { it.type == DashboardWidgetType.MEAL },
                 layout = clean
             )
         }

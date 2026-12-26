@@ -3249,6 +3249,7 @@ class AppViewModel(
                     put("permanentTimetableBtn", w.showPermanentBtn)
                     put("downloadTimetableBtn", w.showDownloadBtn)
                     put("transit", w.showTransit)
+                    put("meal", w.showMeal)
                     if (w.layout.isNotEmpty()) {
                         put("layout", JSONArray(encodeWidgetLayoutJson(w.layout)))
                     }
@@ -3328,6 +3329,7 @@ class AppViewModel(
                     showPermanentBtn = dw["permanentTimetableBtn"]?.jsonPrimitive?.booleanOrNull ?: cur.showPermanentBtn,
                     showDownloadBtn = dw["downloadTimetableBtn"]?.jsonPrimitive?.booleanOrNull ?: cur.showDownloadBtn,
                     showTransit = dw["transit"]?.jsonPrimitive?.booleanOrNull ?: cur.showTransit,
+                    showMeal = dw["meal"]?.jsonPrimitive?.booleanOrNull ?: cur.showMeal,
                     layout = parsedLayout.ifEmpty { cur.layout }
                 )
             }
@@ -3641,6 +3643,7 @@ class AppViewModel(
                     showPermanentBtn = dw.optBoolean("permanentTimetableBtn", cur.showPermanentBtn),
                     showDownloadBtn = dw.optBoolean("downloadTimetableBtn", cur.showDownloadBtn),
                     showTransit = dw.optBoolean("transit", cur.showTransit),
+                    showMeal = dw.optBoolean("meal", cur.showMeal),
                     layout = parsedLayout.ifEmpty { cur.layout }
                 )
             }

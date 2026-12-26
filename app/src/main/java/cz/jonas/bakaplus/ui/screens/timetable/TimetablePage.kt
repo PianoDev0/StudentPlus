@@ -1333,6 +1333,8 @@ fun TimetablePage(
                 onTogglePrivacyBlur = onTogglePrivacyBlur,
                 onOpenMarksTab = onOpenMarksTab,
                 onOpenHomeworksTab = onOpenHomeworksTab,
+                onOpenStrava = onOpenStrava,
+                onEnsureStravaLoaded = { viewModel.ensureStravaLoadedForWidget() },
                 onOpenTransitSheet = {
                     showTransitSheet = true
                     viewModel.loadTransitConnections()

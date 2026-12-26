@@ -1509,6 +1509,8 @@ fun PhoneCompactWidgetsBar(
     onTogglePrivacyBlur: () -> Unit,
     onOpenMarksTab: () -> Unit,
     onOpenHomeworksTab: () -> Unit,
+    onOpenStrava: () -> Unit = {},
+    onEnsureStravaLoaded: () -> Unit = {},
     onOpenTransitSheet: () -> Unit,
     onLongClickTransit: () -> Unit,
     onTogglePermanent: () -> Unit,
@@ -1524,8 +1526,18 @@ fun PhoneCompactWidgetsBar(
         uiState.transitConfig.toStop != null
     val showPermanentBtn = prefs.showPermanentBtn
     val showDownloadBtn = prefs.showDownloadBtn
+    val showMeal = prefs.showMeal
 
-    val statCount = (if (showAverage) 1 else 0) + (if (showHomeworks) 1 else 0) + (if (showTransitBanner) 1 else 0)
+    LaunchedEffect(uiState.activeAccountId, showMeal) {
+        if (showMeal) {
+            onEnsureStravaLoaded()
+        }
+    }
+
+    val topStatCount = (if (showAverage) 1 else 0) + (if (showHomeworks) 1 else 0) + (if (showTransitBanner) 1 else 0)
+    val putMealInTopRow = showMeal && topStatCount <= 2
+    val putMealInOwnRow = showMeal && topStatCount >= 3
+    val statCount = topStatCount + if (putMealInTopRow) 1 else 0
     val compactStats = statCount >= 3
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1581,7 +1593,31 @@ fun PhoneCompactWidgetsBar(
                         onLongClick = onLongClickTransit
                     )
                 }
+                if (putMealInTopRow) {
+                    MealWidgetCard(
+                        size = if (statCount == 1) DashboardWidgetSize.WIDE else DashboardWidgetSize.COMPACT,
+                        uiState = uiState,
+                        compactText = compactStats,
+                        modifier = Modifier.weight(1f).height(44.dp),
+                        onClick = {
+                            onHapticTick()
+                            onOpenStrava()
+                        }
+                    )
+                }
             }
+        }
+        if (putMealInOwnRow) {
+            MealWidgetCard(
+                size = DashboardWidgetSize.WIDE,
+                uiState = uiState,
+                compactText = false,
+                modifier = Modifier.fillMaxWidth().height(44.dp),
+                onClick = {
+                    onHapticTick()
+                    onOpenStrava()
+                }
+            )
         }
         if (showPermanentBtn || showDownloadBtn) {
             Row(
