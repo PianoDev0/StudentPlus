@@ -575,11 +575,11 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
     val datumToPickerIdx = stravaUi.third.third
 
     LaunchedEffect(data) {
-        if (data != null && uiDays.isNotEmpty() && data !== lastScrolledDataRef) {
+        if (data != null && uiDays.isNotEmpty() && lastScrolledDataRef == null) {
             lastScrolledDataRef = data
             val targetDay = uiDays.firstOrNull { !it.isPast } ?: uiDays.last()
             activeDayDatum = targetDay.datum
-            // Stay at the header when opening Strava instead of jumping down to the first cooking day.
+            // Stay at the header only on initial open; never reset scroll position after saving changes.
             listState.scrollToItem(0)
             val pickerIdx = datumToPickerIdx[targetDay.datum]
             if (pickerIdx != null) {
