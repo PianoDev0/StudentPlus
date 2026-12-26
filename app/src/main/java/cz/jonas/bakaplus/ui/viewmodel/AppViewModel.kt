@@ -2938,6 +2938,12 @@ class AppViewModel(
         }
     }
 
+    fun clearStravaChanges() {
+        if (_uiState.value.stravaChanges.isEmpty()) return
+        _uiState.update { it.copy(stravaChanges = emptyMap()) }
+        notifyToast("Neuložené změny jídelny zrušeny")
+    }
+
     fun saveStravaChanges() {
         val token = settings.sessionToken
         val changes = _uiState.value.stravaChanges

@@ -579,10 +579,8 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
             lastScrolledDataRef = data
             val targetDay = uiDays.firstOrNull { !it.isPast } ?: uiDays.last()
             activeDayDatum = targetDay.datum
-            val targetIdx = dayLazyIndexMap[targetDay.datum]
-            if (targetIdx != null) {
-                listState.scrollToItem(targetIdx)
-            }
+            // Stay at the header when opening Strava instead of jumping down to the first cooking day.
+            listState.scrollToItem(0)
             val pickerIdx = datumToPickerIdx[targetDay.datum]
             if (pickerIdx != null) {
                 pickerState.scrollToItem((pickerIdx - 1).coerceAtLeast(0))
@@ -1233,25 +1231,82 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
         }
 
         if (uiState.stravaChanges.isNotEmpty()) {
-            Box(
+            val floatingBg = if (sem.isDark) Color(0xFF141418) else Color.White
+            val floatingBorder = if (sem.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.10f)
+            val kontoColor = if (liveKonto < 0.0) sem.danger else MiuixTheme.colorScheme.onSurface
+            val kontoFormatted = String.format(Locale.US, "%.2f Kč", liveKonto).replace(".", ",")
+            Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = bottomPadding.calculateBottomPadding() + 12.dp)
+                    .padding(horizontal = 14.dp, vertical = bottomPadding.calculateBottomPadding() + 12.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(floatingBg, RoundedCornerShape(18.dp))
+                    .border(1.dp, floatingBorder, RoundedCornerShape(18.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Button(
-                    onClick = {
-                        haptic("confirm")
-                        viewModel.saveStravaChanges()
-                    },
-                    enabled = !uiState.stravaSaving,
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                    modifier = Modifier.fillMaxWidth()
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Konto potom (${uiState.stravaChanges.size})",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = kontoFormatted,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Black,
+                        color = kontoColor,
+                        maxLines = 1
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(
+                            if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f),
+                            RoundedCornerShape(11.dp)
+                        )
+                        .clickable(enabled = !uiState.stravaSaving) {
+                            haptic("tick")
+                            viewModel.clearStravaChanges()
+                        }
+                        .padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = if (uiState.stravaSaving) "Ukládám objednávky…" else "Uložit změny (${uiState.stravaChanges.size})",
+                        text = "Zrušit",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MiuixTheme.colorScheme.onSurface,
+                        maxLines = 1
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(
+                            if (uiState.stravaSaving) sem.accentBlue.copy(alpha = 0.6f) else sem.accentBlue,
+                            RoundedCornerShape(11.dp)
+                        )
+                        .clickable(enabled = !uiState.stravaSaving) {
+                            haptic("confirm")
+                            viewModel.saveStravaChanges()
+                        }
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (uiState.stravaSaving) "Ukládám…" else "Uložit",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
                         color = Color.White,
-                        fontWeight = FontWeight.Bold
+                        maxLines = 1
                     )
                 }
             }
