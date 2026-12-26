@@ -115,16 +115,42 @@ class StudentRepositoryImpl(
         api.get("/api/auth/me", SessionPayload.serializer(), token = token, callTimeoutSeconds = 8L)
     }
 
-    override suspend fun getCachedSession(): SessionPayload? = withContext(Dispatchers.IO) {
+    override suspend fun getCachedSession(userId: String): SessionPayload? = withContext(Dispatchers.IO) {
         runCatching {
+            if (userId.isNotBlank()) {
+                val scopedRaw = cache.read("session_me_$userId")
+                if (!scopedRaw.isNullOrBlank()) {
+                    return@runCatching json.decodeFromString(SessionPayload.serializer(), scopedRaw)
+                }
+            }
             val raw = cache.read("session_me") ?: return@runCatching null
-            json.decodeFromString(SessionPayload.serializer(), raw)
+            val parsed = json.decodeFromString(SessionPayload.serializer(), raw)
+            if (userId.isNotBlank() && parsed.user?.id != userId) null else parsed
         }.getOrNull()
     }
 
     override suspend fun cacheSession(payload: SessionPayload) = withContext(Dispatchers.IO) {
         runCatching {
-            cache.write("session_me", json.encodeToString(SessionPayload.serializer(), payload))
+            val encoded = json.encodeToString(SessionPayload.serializer(), payload)
+            cache.write("session_me", encoded)
+            val uid = payload.user?.id.orEmpty()
+            if (uid.isNotBlank() && !payload.isGuest) {
+                cache.write("session_me_$uid", encoded)
+            }
+        }
+        Unit
+    }
+
+    override suspend fun clearCachedSession(userId: String) = withContext(Dispatchers.IO) {
+        runCatching {
+            if (userId.isNotBlank()) cache.delete("session_me_$userId")
+            val cur = cache.read("session_me")
+            if (!cur.isNullOrBlank()) {
+                val parsed = runCatching { json.decodeFromString(SessionPayload.serializer(), cur) }.getOrNull()
+                if (userId.isBlank() || parsed?.user?.id == userId) {
+                    cache.delete("session_me")
+                }
+            }
         }
         Unit
     }

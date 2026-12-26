@@ -42,8 +42,9 @@ interface StudentRepository {
     ): Result<SessionPayload>
 
     suspend fun getSessionMe(token: String): Result<SessionPayload>
-    suspend fun getCachedSession(): SessionPayload?
+    suspend fun getCachedSession(userId: String = ""): SessionPayload?
     suspend fun cacheSession(payload: SessionPayload)
+    suspend fun clearCachedSession(userId: String)
 
     suspend fun linkSchoolAccount(
         token: String,
