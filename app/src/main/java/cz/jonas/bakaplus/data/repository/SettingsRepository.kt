@@ -122,6 +122,16 @@ data class DashboardWidgetsPrefs(
         }
     }
 
+    fun withLayout(tiles: List<DashboardWidgetTile>): DashboardWidgetsPrefs {
+        val seen = HashSet<DashboardWidgetType>()
+        val clean = tiles.mapNotNull { tile ->
+            if (!seen.add(tile.type)) return@mapNotNull null
+            val safeSize = if (tile.size in tile.type.supportedSizes) tile.size else tile.type.defaultSize
+            DashboardWidgetTile(tile.type, safeSize)
+        }
+        return copy(layout = clean)
+    }
+
     companion object {
         fun fromLayout(tiles: List<DashboardWidgetTile>): DashboardWidgetsPrefs {
             val seen = HashSet<DashboardWidgetType>()

@@ -267,7 +267,7 @@ fun DashboardWidgetEditorDialog(
                         .background(selectedBg)
                         .clickable {
                             haptic("confirm")
-                            onSave(DashboardWidgetsPrefs.fromLayout(draftTiles))
+                            onSave(uiState.widgetsPrefs.withLayout(draftTiles))
                         }
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {

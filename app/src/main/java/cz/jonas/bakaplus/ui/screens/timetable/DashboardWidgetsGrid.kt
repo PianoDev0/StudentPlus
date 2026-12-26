@@ -376,6 +376,172 @@ fun DashboardWidgetsGrid(
 }
 
 @Composable
+fun PhoneCompactWidgetsBar(
+    uiState: AppUiState,
+    nowMinute: Instant,
+    displayedBus: TransitConnection?,
+    activePinned: PinnedTransitConnection?,
+    exporting: Boolean,
+    canExportGrid: Boolean,
+    onTogglePrivacyBlur: () -> Unit,
+    onOpenMarksTab: () -> Unit,
+    onOpenHomeworksTab: () -> Unit,
+    onOpenTransitSheet: () -> Unit,
+    onLongClickTransit: () -> Unit,
+    onTogglePermanent: () -> Unit,
+    onDownloadTimetable: () -> Unit,
+    onHapticTick: () -> Unit
+) {
+    val sem = LocalStudentColors.current
+    val prefs = uiState.widgetsPrefs
+    val showAverage = prefs.showAverage
+    val showHomeworks = prefs.showHomeworks
+    val showTransitBanner = prefs.showTransit &&
+        uiState.transitConfig.enabled &&
+        uiState.transitConfig.fromStop != null &&
+        uiState.transitConfig.toStop != null
+    val showPermanentBtn = prefs.showPermanentBtn
+    val showDownloadBtn = prefs.showDownloadBtn
+
+    val statCount = (if (showAverage) 1 else 0) + (if (showHomeworks) 1 else 0) + (if (showTransitBanner) 1 else 0)
+    val compactStats = statCount >= 3
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (statCount > 0) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(if (compactStats) 6.dp else 8.dp)
+            ) {
+                if (showAverage) {
+                    AverageWidgetCard(
+                        size = DashboardWidgetSize.COMPACT,
+                        uiState = uiState,
+                        latestMarks = emptyList(),
+                        compactText = compactStats,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onHapticTick()
+                            if (uiState.isPrivacyBlurred) onTogglePrivacyBlur() else onOpenMarksTab()
+                        }
+                    )
+                }
+                if (showHomeworks) {
+                    HomeworksWidgetCard(
+                        size = DashboardWidgetSize.COMPACT,
+                        uiState = uiState,
+                        topHomeworks = emptyList(),
+                        compactText = compactStats,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onHapticTick()
+                            onOpenHomeworksTab()
+                        }
+                    )
+                }
+                if (showTransitBanner) {
+                    TransitWidgetCard(
+                        size = DashboardWidgetSize.COMPACT,
+                        uiState = uiState,
+                        nowMinute = nowMinute,
+                        displayedBus = displayedBus,
+                        activePinned = activePinned,
+                        topTransitList = emptyList(),
+                        compactText = compactStats,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onHapticTick()
+                            onOpenTransitSheet()
+                        },
+                        onLongClick = onLongClickTransit
+                    )
+                }
+            }
+        }
+        if (showPermanentBtn || showDownloadBtn) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (showPermanentBtn) {
+                    val activeBtnBg = MiuixTheme.colorScheme.onSurface
+                    val activeBtnFg = if (sem.isDark) Color.Black else Color.White
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                onHapticTick()
+                                onTogglePermanent()
+                            },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (uiState.isPermanentTimetable) activeBtnBg else MiuixTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.isPermanentTimetable) Icons.Rounded.Home else Icons.Rounded.CalendarMonth,
+                                contentDescription = null,
+                                tint = if (uiState.isPermanentTimetable) activeBtnFg else MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (uiState.isPermanentTimetable) "Aktuální týden" else "Stálý rozvrh",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (uiState.isPermanentTimetable) activeBtnFg else MiuixTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                if (showDownloadBtn) {
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = !exporting && canExportGrid) {
+                                onHapticTick()
+                                onDownloadTimetable()
+                            },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MiuixTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = null,
+                                tint = MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (exporting) "Ukládám…" else "Stáhnout rozvrh",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MiuixTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AverageWidgetCard(
     size: DashboardWidgetSize,
     uiState: AppUiState,

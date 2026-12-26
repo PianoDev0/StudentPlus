@@ -1302,38 +1302,25 @@ fun TimetablePage(
         ) {
             weekBarContent()
             gridContent(Modifier.weight(1f).fillMaxWidth())
-            if (hasAnyWidget) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 260.dp)
-                        .verticalScroll(rememberScrollState())
-                ) {
-                    DashboardWidgetsGrid(
-                        tiles = effectiveTiles,
-                        uiState = uiState,
-                        nowMinute = nowMinute,
-                        upcomingConnections = upcomingConnections,
-                        displayedBus = displayedBus,
-                        activePinned = activePinned,
-                        isCompactLayout = true,
-                        exporting = exporting,
-                        canExportGrid = grid.columns.isNotEmpty() && precomputedRows.isNotEmpty(),
-                        onTogglePrivacyBlur = onTogglePrivacyBlur,
-                        onOpenMarksTab = onOpenMarksTab,
-                        onOpenHomeworksTab = onOpenHomeworksTab,
-                        onOpenKomens = onOpenKomens,
-                        onOpenTransitSheet = {
-                            showTransitSheet = true
-                            viewModel.loadTransitConnections()
-                        },
-                        onLongClickTransit = openTransitContextMenu,
-                        onTogglePermanent = { onLoadWeek(0, !uiState.isPermanentTimetable) },
-                        onDownloadTimetable = runExportTimetable,
-                        onHapticTick = { haptic("tick") }
-                    )
-                }
-            }
+            PhoneCompactWidgetsBar(
+                uiState = uiState,
+                nowMinute = nowMinute,
+                displayedBus = displayedBus,
+                activePinned = activePinned,
+                exporting = exporting,
+                canExportGrid = grid.columns.isNotEmpty() && precomputedRows.isNotEmpty(),
+                onTogglePrivacyBlur = onTogglePrivacyBlur,
+                onOpenMarksTab = onOpenMarksTab,
+                onOpenHomeworksTab = onOpenHomeworksTab,
+                onOpenTransitSheet = {
+                    showTransitSheet = true
+                    viewModel.loadTransitConnections()
+                },
+                onLongClickTransit = openTransitContextMenu,
+                onTogglePermanent = { onLoadWeek(0, !uiState.isPermanentTimetable) },
+                onDownloadTimetable = runExportTimetable,
+                onHapticTick = { haptic("tick") }
+            )
         }
     }
 

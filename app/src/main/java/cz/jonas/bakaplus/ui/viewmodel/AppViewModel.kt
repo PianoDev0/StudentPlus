@@ -3259,17 +3259,14 @@ class AppViewModel(
                         }
                     }
                 }.getOrNull().orEmpty()
-                settings.widgetsPrefs = if (parsedLayout.isNotEmpty()) {
-                    DashboardWidgetsPrefs.fromLayout(parsedLayout)
-                } else {
-                    cur.copy(
-                        showAverage = dw["average"]?.jsonPrimitive?.booleanOrNull ?: cur.showAverage,
-                        showHomeworks = dw["homeworks"]?.jsonPrimitive?.booleanOrNull ?: cur.showHomeworks,
-                        showPermanentBtn = dw["permanentTimetableBtn"]?.jsonPrimitive?.booleanOrNull ?: cur.showPermanentBtn,
-                        showDownloadBtn = dw["downloadTimetableBtn"]?.jsonPrimitive?.booleanOrNull ?: cur.showDownloadBtn,
-                        showTransit = dw["transit"]?.jsonPrimitive?.booleanOrNull ?: cur.showTransit
-                    )
-                }
+                settings.widgetsPrefs = cur.copy(
+                    showAverage = dw["average"]?.jsonPrimitive?.booleanOrNull ?: cur.showAverage,
+                    showHomeworks = dw["homeworks"]?.jsonPrimitive?.booleanOrNull ?: cur.showHomeworks,
+                    showPermanentBtn = dw["permanentTimetableBtn"]?.jsonPrimitive?.booleanOrNull ?: cur.showPermanentBtn,
+                    showDownloadBtn = dw["downloadTimetableBtn"]?.jsonPrimitive?.booleanOrNull ?: cur.showDownloadBtn,
+                    showTransit = dw["transit"]?.jsonPrimitive?.booleanOrNull ?: cur.showTransit,
+                    layout = parsedLayout.ifEmpty { cur.layout }
+                )
             }
         }
         runCatching {
@@ -3575,17 +3572,14 @@ class AppViewModel(
             s.optJSONObject("dashboardWidgets")?.let { dw ->
                 val cur = settings.widgetsPrefs
                 val parsedLayout = dw.optJSONArray("layout")?.let { decodeWidgetLayoutJson(it.toString()) }.orEmpty()
-                settings.widgetsPrefs = if (parsedLayout.isNotEmpty()) {
-                    DashboardWidgetsPrefs.fromLayout(parsedLayout)
-                } else {
-                    cur.copy(
-                        showAverage = dw.optBoolean("average", cur.showAverage),
-                        showHomeworks = dw.optBoolean("homeworks", cur.showHomeworks),
-                        showPermanentBtn = dw.optBoolean("permanentTimetableBtn", cur.showPermanentBtn),
-                        showDownloadBtn = dw.optBoolean("downloadTimetableBtn", cur.showDownloadBtn),
-                        showTransit = dw.optBoolean("transit", cur.showTransit)
-                    )
-                }
+                settings.widgetsPrefs = cur.copy(
+                    showAverage = dw.optBoolean("average", cur.showAverage),
+                    showHomeworks = dw.optBoolean("homeworks", cur.showHomeworks),
+                    showPermanentBtn = dw.optBoolean("permanentTimetableBtn", cur.showPermanentBtn),
+                    showDownloadBtn = dw.optBoolean("downloadTimetableBtn", cur.showDownloadBtn),
+                    showTransit = dw.optBoolean("transit", cur.showTransit),
+                    layout = parsedLayout.ifEmpty { cur.layout }
+                )
             }
             s.optJSONObject("transitConfig")?.let { tcJson ->
                 runCatching {

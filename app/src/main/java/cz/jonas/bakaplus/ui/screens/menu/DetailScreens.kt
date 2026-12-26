@@ -3734,17 +3734,96 @@ fun SettingsScreen(
                     Spacer(Modifier.height(8.dp))
                 }
             }
-            item(key = "row_w_editor", contentType = "arrow") {
-                val activeCount = remember(uiState.widgetsPrefs) {
-                    uiState.widgetsPrefs.effectiveLayout().size
+            if (windowLayout.isExpandedWidth) {
+                item(key = "row_w_editor", contentType = "arrow") {
+                    val activeCount = remember(uiState.widgetsPrefs) {
+                        uiState.widgetsPrefs.effectiveLayout().size
+                    }
+                    FastArrowRow(
+                        pos = SettingCardPos.TOP,
+                        icon = Icons.Rounded.GridView,
+                        title = "Editor widgetů na Přehledu",
+                        summary = "$activeCount aktivních · přetahování a velikosti",
+                        onClick = { showWidgetEditor = true }
+                    )
                 }
-                FastArrowRow(
-                    pos = SettingCardPos.TOP,
-                    icon = Icons.Rounded.GridView,
-                    title = "Editor widgetů na Přehledu",
-                    summary = "$activeCount aktivních · pořadí a velikosti",
-                    onClick = { showWidgetEditor = true }
-                )
+            } else {
+                item(key = "row_w_avg", contentType = "switch") {
+                    FastSwitchRow(
+                        pos = SettingCardPos.TOP,
+                        icon = Icons.Rounded.BarChart,
+                        title = "Průměr na Přehledu",
+                        summary = "Dlaždice celkového průměru známek",
+                        checked = uiState.widgetsPrefs.showAverage,
+                        onCheckedChange = { next ->
+                            viewModel.setWidgetsPrefs(
+                                uiState.widgetsPrefs.copy(showAverage = next),
+                                if (next) "Widget Průměr zobrazen" else "Widget Průměr skryt"
+                            )
+                        }
+                    )
+                }
+                item(key = "row_w_hw", contentType = "switch") {
+                    FastSwitchRow(
+                        pos = SettingCardPos.MIDDLE,
+                        icon = Icons.Rounded.CheckBox,
+                        title = "Úkoly na Přehledu",
+                        summary = "Dlaždice s počtem nesplněných úkolů",
+                        checked = uiState.widgetsPrefs.showHomeworks,
+                        onCheckedChange = { next ->
+                            viewModel.setWidgetsPrefs(
+                                uiState.widgetsPrefs.copy(showHomeworks = next),
+                                if (next) "Widget Úkoly zobrazen" else "Widget Úkoly skryt"
+                            )
+                        }
+                    )
+                }
+                item(key = "row_w_perm", contentType = "switch") {
+                    FastSwitchRow(
+                        pos = SettingCardPos.MIDDLE,
+                        icon = Icons.Rounded.CalendarMonth,
+                        title = "Tlačítko „Stálý rozvrh“",
+                        summary = "Přepínání mezi aktuálním týdnem a stálým rozvrhem",
+                        checked = uiState.widgetsPrefs.showPermanentBtn,
+                        onCheckedChange = { next ->
+                            viewModel.setWidgetsPrefs(
+                                uiState.widgetsPrefs.copy(showPermanentBtn = next),
+                                if (next) "Tlačítko Stálý rozvrh zobrazeno" else "Tlačítko Stálý rozvrh skryto"
+                            )
+                        }
+                    )
+                }
+                item(key = "row_w_dl", contentType = "switch") {
+                    FastSwitchRow(
+                        pos = SettingCardPos.MIDDLE,
+                        icon = Icons.Rounded.Download,
+                        title = "Tlačítko „Stáhnout rozvrh“",
+                        summary = "Export rozvrhu jako obrázek přímo z Přehledu",
+                        checked = uiState.widgetsPrefs.showDownloadBtn,
+                        onCheckedChange = { next ->
+                            viewModel.setWidgetsPrefs(
+                                uiState.widgetsPrefs.copy(showDownloadBtn = next),
+                                if (next) "Tlačítko Stáhnout rozvrh zobrazeno" else "Tlačítko Stáhnout rozvrh skryto"
+                            )
+                        }
+                    )
+                }
+                item(key = "row_w_transit", contentType = "switch") {
+                    FastSwitchRow(
+                        pos = SettingCardPos.MIDDLE,
+                        icon = Icons.Rounded.DirectionsBus,
+                        iconTint = Color(0xFF06B6D4),
+                        title = "Widget „Spoje“",
+                        summary = "Rychlý odkaz na odjezdy pod rozvrhem",
+                        checked = uiState.widgetsPrefs.showTransit,
+                        onCheckedChange = { next ->
+                            viewModel.setWidgetsPrefs(
+                                uiState.widgetsPrefs.copy(showTransit = next),
+                                if (next) "Widget Spoje zobrazen" else "Widget Spoje skryt"
+                            )
+                        }
+                    )
+                }
             }
             item(key = "row_w_tips", contentType = "switch") {
                 FastSwitchRow(
