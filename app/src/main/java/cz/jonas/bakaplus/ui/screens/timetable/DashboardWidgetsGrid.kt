@@ -1,5 +1,7 @@
 package cz.jonas.bakaplus.ui.screens.timetable
 
+import android.os.Build
+import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -13,16 +15,20 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -49,6 +55,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -67,6 +75,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.zIndex
 import cz.jonas.bakaplus.system.LocalHaptic
 import cz.jonas.bakaplus.data.model.PinnedTransitConnection
@@ -377,8 +387,8 @@ fun DashboardWidgetsGrid(
     val highContrastFg = if (sem.isDark) Color.Black else Color.White
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Inline Control-Center edit mini-bar directly above the live widgets
-        AnimatedVisibility(visible = isEditing) {
+        // Inline Control-Center edit mini-bar directly above the live widgets (only when embedded in TimetablePage)
+        AnimatedVisibility(visible = isEditing && showEmbeddedBar) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -946,19 +956,28 @@ fun TabletWidgetEditorDialog(
     val haptic = LocalHaptic.current
     var draftTiles by remember { mutableStateOf(uiState.widgetsPrefs.effectiveLayout()) }
     var isGestureActive by remember { mutableStateOf(false) }
+    var showAddTray by remember { mutableStateOf(false) }
 
     LaunchedEffect(show) {
         if (show) {
             draftTiles = uiState.widgetsPrefs.effectiveLayout()
             isGestureActive = false
+            showAddTray = false
         }
     }
 
     val screenBg = if (sem.isDark) Color.Black else MiuixTheme.colorScheme.surface
     val selectedBg = MiuixTheme.colorScheme.onSurface
     val selectedFg = if (sem.isDark) Color.Black else Color.White
-    val subtleBorder = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
+    val neutralSurface = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
+    val cardBg = if (sem.isDark) Color.Black else Color.White
+    val subtleBorder = if (sem.isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFE2E8F0)
+    val navBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val nowMinute = remember { Instant.now() }
+    val previewGrid = remember(uiState.timetableDays) { buildTimetableGrid(uiState.timetableDays) }
+    val missingWidgets = remember(draftTiles) {
+        DashboardWidgetType.entries.filter { t -> draftTiles.none { it.type == t } }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -967,193 +986,407 @@ fun TabletWidgetEditorDialog(
             decorFitsSystemWindows = false
         )
     ) {
+        val view = LocalView.current
+        SideEffect {
+            val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+            window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val attrs = window.attributes
+                attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                window.attributes = attrs
+            }
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(screenBg)
-                .statusBarsPadding()
-                .navigationBarsPadding()
         ) {
-            // Horní lišta editoru
-            Row(
+            // Horní lišta přesně odpovídající výšce MainTopBar (statusBarsPadding + 56.dp)
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp)
-                    .padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    .background(MiuixTheme.colorScheme.surface)
+                    .statusBarsPadding()
             ) {
-                Box(
+                Row(
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .clickable {
-                            haptic("tick")
-                            onDismiss()
-                        },
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Zpět", modifier = Modifier.size(22.dp))
-                }
-                Text(
-                    text = "Editor widgetů · náhled Přehledu",
-                    fontSize = 16.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable {
-                            haptic("light")
-                            draftTiles = DashboardWidgetsPrefs.defaultLayout()
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                haptic("tick")
+                                onDismiss()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Zpět", modifier = Modifier.size(22.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Editor widgetů",
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "1:1 náhled · přetáhni kartu nebo pravý dolní roh",
+                            fontSize = 10.5.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (missingWidgets.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (showAddTray) selectedBg else neutralSurface)
+                                .clickable {
+                                    haptic("tick")
+                                    showAddTray = !showAddTray
+                                }
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Přidat widget",
+                                tint = if (showAddTray) selectedFg else MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Přidat (${missingWidgets.size})",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (showAddTray) selectedFg else MiuixTheme.colorScheme.onSurface
+                            )
                         }
-                        .padding(horizontal = 10.dp, vertical = 7.dp)
-                ) {
-                    Text(
-                        text = "Výchozí",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(selectedBg)
-                        .clickable {
-                            haptic("confirm")
-                            onSave(draftTiles)
-                        }
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Text("Uložit", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = selectedFg)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                haptic("light")
+                                draftTiles = DashboardWidgetsPrefs.defaultLayout()
+                                showAddTray = false
+                            }
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = "Výchozí",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(selectedBg)
+                            .clickable {
+                                haptic("confirm")
+                                onSave(draftTiles)
+                            }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Text("Uložit", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = selectedFg)
+                    }
                 }
             }
 
-            // 2-sloupcový layout přesně kopírující Přehled na tabletu
-            Row(
+            // Přesný 1:1 layout MainScreen + TimetablePage: 76.dp rail vlevo + rozvrh + 268/216.dp widgety
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Levý sloupec: zjednodušený živý náhled rozvrhu (pouze pro kontext)
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .alpha(0.78f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    // Lišta týdne
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MiuixTheme.colorScheme.surfaceContainer)
-                            .padding(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("‹", fontSize = 16.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                        Text(
-                            text = if (uiState.isPermanentTimetable) "Stálý rozvrh" else "Aktuální týden",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text("›", fontSize = 16.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                    }
-
-                    // Mřížka rozvrhu (skutečné dny/předměty z uiState)
-                    val previewDays = remember(uiState.timetableDays) { uiState.timetableDays.take(5) }
-                    val maxCols = remember(previewDays) {
-                        previewDays.maxOfOrNull { d -> d.hours.count { !it.isEmpty } }?.coerceIn(4, 8) ?: 6
-                    }
+                Row(modifier = Modifier.fillMaxSize()) {
+                    // Levý rail placeholder přesně kopírující MainNavigationRail (76.dp)
                     Column(
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(if (sem.isDark) Color(0xFF0A0A0D) else MiuixTheme.colorScheme.surfaceContainer)
-                            .border(1.dp, subtleBorder, RoundedCornerShape(16.dp))
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .width(76.dp)
+                            .fillMaxHeight()
+                            .background(MiuixTheme.colorScheme.surface)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                            .alpha(0.32f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
                     ) {
-                        if (previewDays.isEmpty()) {
-                            repeat(5) {
-                                Row(
-                                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    repeat(6) {
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .fillMaxHeight()
-                                                .clip(RoundedCornerShape(9.dp))
-                                                .background(if (sem.isDark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.05f))
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            previewDays.forEach { day ->
-                                Row(
-                                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = day.dayName.take(2),
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                        modifier = Modifier.width(22.dp)
+                        repeat(5) { idx ->
+                            Box(
+                                modifier = Modifier
+                                    .width(56.dp)
+                                    .height(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        if (idx == 0) MiuixTheme.colorScheme.onSurface.copy(alpha = 0.28f)
+                                        else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.10f)
                                     )
-                                    val filled = day.hours.filter { !it.isEmpty }.take(maxCols)
-                                    if (day.isHoliday || filled.isEmpty()) {
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .fillMaxHeight()
-                                                .clip(RoundedCornerShape(9.dp))
-                                                .background(if (sem.isDark) Color.White.copy(alpha = 0.04f) else Color.Black.copy(alpha = 0.04f)),
-                                            contentAlignment = Alignment.Center
+                            )
+                        }
+                    }
+
+                    // Obsahový prostor přesně odpovídající TimetablePage
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .padding(
+                                start = 12.dp,
+                                end = 12.dp,
+                                top = 8.dp,
+                                bottom = navBottomInset + 8.dp
+                            ),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        // Levý sloupec: 1:1 rozměrový náhled reálného rozvrhu (stejné 40.dp / 34.dp / 6.dp / square cell)
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .alpha(0.72f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            // Lišta týdne (přesně 40.dp jako weekBarContent)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MiuixTheme.colorScheme.surfaceContainer)
+                                    .padding(horizontal = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("‹", fontSize = 16.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                Text(
+                                    text = if (uiState.isPermanentTimetable) "Stálý rozvrh" else "Aktuální týden",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text("›", fontSize = 16.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                            }
+
+                            // Mřížka rozvrhu se stejnou geometrií jako TimetablePage.gridContent
+                            BoxWithConstraints(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .background(cardBg, RoundedCornerShape(14.dp))
+                                    .border(1.dp, subtleBorder, RoundedCornerShape(14.dp))
+                                    .padding(6.dp)
+                            ) {
+                                val rows = previewGrid.rows
+                                val cols = previewGrid.columns
+                                val rowCount = rows.size.coerceAtLeast(5)
+                                val gapDp = 6.dp
+                                val headerHeight = 34.dp
+                                val dayColWidth = 40.dp
+                                val availForRows = maxHeight - headerHeight - (gapDp * rowCount)
+                                val cellSizeDp = (availForRows / rowCount).coerceIn(48.dp, 128.dp)
+                                val dayBg = if (sem.isDark) Color(0xFF141418) else Color(0xFFF1F5F9)
+                                val hdrBg = if (sem.isDark) Color(0xFF232329) else Color(0xFFF1F5F9)
+                                val lessonBg = if (sem.isDark) Color(0xFF1A1A20) else Color(0xFFF8FAFC)
+
+                                if (cols.isEmpty() || rows.isEmpty()) {
+                                    val fallbackShorts = listOf("Po", "Út", "St", "Čt", "Pá")
+                                    Row(
+                                        modifier = Modifier.fillMaxSize().clipToBounds(),
+                                        horizontalArrangement = Arrangement.spacedBy(gapDp)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.width(dayColWidth),
+                                            verticalArrangement = Arrangement.spacedBy(gapDp)
                                         ) {
-                                            Text(
-                                                text = day.description.ifBlank { "Volno" },
-                                                fontSize = 10.5.sp,
-                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                            )
-                                        }
-                                    } else {
-                                        for (i in 0 until maxCols) {
-                                            val h = filled.getOrNull(i)
                                             Box(
                                                 modifier = Modifier
-                                                    .weight(1f)
-                                                    .fillMaxHeight()
-                                                    .clip(RoundedCornerShape(9.dp))
-                                                    .background(
-                                                        if (h != null) {
-                                                            if (sem.isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.06f)
-                                                        } else Color.Transparent
-                                                    ),
+                                                    .fillMaxWidth()
+                                                    .height(headerHeight)
+                                                    .background(hdrBg, RoundedCornerShape(8.dp))
+                                                    .border(1.dp, subtleBorder.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                                            )
+                                            fallbackShorts.forEach { short ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(cellSizeDp)
+                                                        .background(dayBg, RoundedCornerShape(10.dp))
+                                                        .border(1.dp, subtleBorder.copy(alpha = 0.8f), RoundedCornerShape(10.dp)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(short, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                                }
+                                            }
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(gapDp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().height(headerHeight),
+                                                horizontalArrangement = Arrangement.spacedBy(gapDp)
+                                            ) {
+                                                for (p in 1..6) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .width(cellSizeDp)
+                                                            .fillMaxHeight()
+                                                            .background(hdrBg, RoundedCornerShape(8.dp))
+                                                            .border(1.dp, subtleBorder.copy(alpha = 0.7f), RoundedCornerShape(8.dp)),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Text("$p.", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                                    }
+                                                }
+                                            }
+                                            repeat(5) {
+                                                Row(horizontalArrangement = Arrangement.spacedBy(gapDp)) {
+                                                    repeat(6) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(cellSizeDp)
+                                                                .background(lessonBg, RoundedCornerShape(10.dp))
+                                                                .border(1.dp, subtleBorder.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier.fillMaxSize().clipToBounds(),
+                                        horizontalArrangement = Arrangement.spacedBy(gapDp)
+                                    ) {
+                                        // Levý sloupec dní (stejných 40.dp jako TimetablePage)
+                                        Column(
+                                            modifier = Modifier.width(dayColWidth),
+                                            verticalArrangement = Arrangement.spacedBy(gapDp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(headerHeight)
+                                                    .background(hdrBg, RoundedCornerShape(8.dp))
+                                                    .border(1.dp, subtleBorder.copy(alpha = 0.7f), RoundedCornerShape(8.dp)),
                                                 contentAlignment = Alignment.Center
                                             ) {
-                                                if (h != null) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Schedule,
+                                                    contentDescription = null,
+                                                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                            rows.forEach { (day, _) ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(cellSizeDp)
+                                                        .background(dayBg, RoundedCornerShape(10.dp))
+                                                        .border(1.dp, subtleBorder.copy(alpha = 0.8f), RoundedCornerShape(10.dp)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
                                                     Text(
-                                                        text = h.subject.ifBlank { h.subjectName }.take(4),
-                                                        fontSize = 10.5.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
+                                                        text = day.dayName.take(2),
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                                                     )
+                                                }
+                                            }
+                                        }
+
+                                        // Čtvercové buňky hodin přesně jako TimetablePage (cellSizeDp × cellSizeDp)
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .horizontalScroll(rememberScrollState(), enabled = false),
+                                            verticalArrangement = Arrangement.spacedBy(gapDp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.height(headerHeight),
+                                                horizontalArrangement = Arrangement.spacedBy(gapDp)
+                                            ) {
+                                                cols.forEach { col ->
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .width(cellSizeDp)
+                                                            .fillMaxHeight()
+                                                            .background(hdrBg, RoundedCornerShape(8.dp))
+                                                            .border(1.dp, subtleBorder.copy(alpha = 0.7f), RoundedCornerShape(8.dp)),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Text(
+                                                            text = col.label,
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            rows.forEach { (day, dayCells) ->
+                                                if (day.isHoliday) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .width(cellSizeDp * cols.size + gapDp * (cols.size - 1).coerceAtLeast(0))
+                                                            .height(cellSizeDp)
+                                                            .background(lessonBg, RoundedCornerShape(10.dp))
+                                                            .border(1.dp, subtleBorder.copy(alpha = 0.55f), RoundedCornerShape(10.dp)),
+                                                        contentAlignment = Alignment.CenterStart
+                                                    ) {
+                                                        Text(
+                                                            text = day.description.ifBlank { "Volno" },
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                                            modifier = Modifier.padding(horizontal = 14.dp)
+                                                        )
+                                                    }
+                                                } else {
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(gapDp)) {
+                                                        dayCells.forEach { cell ->
+                                                            val h = cell?.firstOrNull { !it.isEmpty }
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(cellSizeDp)
+                                                                    .background(
+                                                                        if (h != null) lessonBg else Color.Transparent,
+                                                                        RoundedCornerShape(10.dp)
+                                                                    )
+                                                                    .border(
+                                                                        1.dp,
+                                                                        if (h != null) subtleBorder.copy(alpha = 0.75f)
+                                                                        else subtleBorder.copy(alpha = 0.30f),
+                                                                        RoundedCornerShape(10.dp)
+                                                                    ),
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                if (h != null) {
+                                                                    Text(
+                                                                        text = h.subject.ifBlank { h.subjectName }.take(4),
+                                                                        fontSize = 12.sp,
+                                                                        fontWeight = FontWeight.Bold,
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -1161,41 +1394,80 @@ fun TabletWidgetEditorDialog(
                                 }
                             }
                         }
+
+                        // Pravý sloupec: 1:1 Control-Center panel widgetů zarovnaný přesně na y=0 s lištou týdne
+                        Column(
+                            modifier = Modifier
+                                .width(if (isTabletWidth) 268.dp else 216.dp)
+                                .fillMaxHeight()
+                                .verticalScroll(rememberScrollState(), enabled = !isGestureActive),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            DashboardWidgetsGrid(
+                                tiles = draftTiles,
+                                uiState = uiState,
+                                nowMinute = nowMinute,
+                                upcomingConnections = uiState.transitConnections,
+                                displayedBus = uiState.pinnedTransit?.connection ?: uiState.recommendedTransit,
+                                activePinned = uiState.pinnedTransit,
+                                isCompactLayout = !isTabletWidth,
+                                exporting = false,
+                                canExportGrid = true,
+                                isEditing = true,
+                                showEmbeddedBar = false,
+                                onDraftTilesChanged = { next -> draftTiles = next },
+                                onGestureActiveChanged = { active -> isGestureActive = active },
+                                onTogglePrivacyBlur = {},
+                                onOpenMarksTab = {},
+                                onOpenHomeworksTab = {},
+                                onOpenKomens = {},
+                                onOpenTransitSheet = {},
+                                onLongClickTransit = {},
+                                onTogglePermanent = {},
+                                onDownloadTimetable = {},
+                                onHapticTick = { haptic("tick") }
+                            )
+                        }
                     }
                 }
 
-                // Pravý sloupec: skutečný živě editovatelný Control-Center panel widgetů
-                Column(
+                // Plovoucí panel pro přidání odebraných widgetů (nikdy neposouvá náhled ani widgety)
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showAddTray && missingWidgets.isNotEmpty(),
                     modifier = Modifier
-                        .width(if (isTabletWidth) 268.dp else 216.dp)
-                        .fillMaxHeight()
-                        .verticalScroll(rememberScrollState(), enabled = !isGestureActive),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .align(Alignment.TopEnd)
+                        .padding(top = 6.dp, end = 12.dp)
                 ) {
-                    DashboardWidgetsGrid(
-                        tiles = draftTiles,
-                        uiState = uiState,
-                        nowMinute = nowMinute,
-                        upcomingConnections = uiState.transitConnections,
-                        displayedBus = uiState.pinnedTransit?.connection ?: uiState.recommendedTransit,
-                        activePinned = uiState.pinnedTransit,
-                        isCompactLayout = !isTabletWidth,
-                        exporting = false,
-                        canExportGrid = true,
-                        isEditing = true,
-                        showEmbeddedBar = false,
-                        onDraftTilesChanged = { next -> draftTiles = next },
-                        onGestureActiveChanged = { active -> isGestureActive = active },
-                        onTogglePrivacyBlur = {},
-                        onOpenMarksTab = {},
-                        onOpenHomeworksTab = {},
-                        onOpenKomens = {},
-                        onOpenTransitSheet = {},
-                        onLongClickTransit = {},
-                        onTogglePermanent = {},
-                        onDownloadTimetable = {},
-                        onHapticTick = { haptic("tick") }
-                    )
+                    Column(
+                        modifier = Modifier
+                            .width(if (isTabletWidth) 268.dp else 216.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MiuixTheme.colorScheme.surfaceContainerHigh)
+                            .border(1.dp, subtleBorder, RoundedCornerShape(14.dp))
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        missingWidgets.forEach { t ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .clickable {
+                                        haptic("tick")
+                                        draftTiles = draftTiles + DashboardWidgetTile(t, t.defaultSize)
+                                        if (draftTiles.size >= DashboardWidgetType.entries.size) {
+                                            showAddTray = false
+                                        }
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(t.title, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                Icon(Icons.Rounded.Add, contentDescription = "Přidat", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
                 }
             }
         }
