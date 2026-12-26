@@ -1125,6 +1125,7 @@ class AppViewModel(
         }
         viewModelScope.launch {
             flushAccountData(nextDisplayName = target.displayName.ifBlank { target.username })
+            selectMainTabById("dashboard")
             settings.saveSession(target.token, target.userId, "", false)
             _uiState.update {
                 it.copy(
@@ -1226,6 +1227,7 @@ class AppViewModel(
         // Wipe previous account's in-memory UI state and cached data immediately so old data never flashes
         // while the newly added/logged-in account loads.
         flushAccountData(nextDisplayName = nextDisplay)
+        selectMainTabById("dashboard")
         if (isGuest || prevUserId != nextUserId) {
             withContext(Dispatchers.IO) { repo.clearAllCache() }
         }
@@ -1313,6 +1315,7 @@ class AppViewModel(
         }
         viewModelScope.launch {
             flushAccountData(nextDisplayName = target.displayName.ifBlank { target.username })
+            selectMainTabById("dashboard")
             _uiState.update { it.copy(authLoading = true, authError = null) }
             repo.getSessionMe(target.token)
                 .onSuccess { session ->
@@ -1466,6 +1469,7 @@ class AppViewModel(
         val nextName = nextAcc?.name?.ifBlank { nextAcc.username }.orEmpty()
         viewModelScope.launch {
             flushAccountData(nextDisplayName = nextName)
+            selectMainTabById("dashboard")
             settings.activeAccountId = accountId
             val weights = loadCustomWeights(accountId)
             customWeightsMap = weights.toMutableMap()
