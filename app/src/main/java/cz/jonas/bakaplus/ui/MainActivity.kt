@@ -280,7 +280,12 @@ class MainActivity : AppCompatActivity() {
                 CompositionLocalProvider(
                     LocalWindowLayout provides windowLayout,
                     LocalHaptic provides triggerHaptic,
-                    LocalSplashActive provides (!uiState.isBootstrapped || showColdStartSplash)
+                    LocalSplashActive provides (
+                        !uiState.isBootstrapped ||
+                            showColdStartSplash ||
+                            uiState.isLoading ||
+                            uiState.isTimetableLoading
+                    )
                 ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     if (uiState.isBootstrapped && uiState.isAuthenticated && !uiState.isUnlocked) {

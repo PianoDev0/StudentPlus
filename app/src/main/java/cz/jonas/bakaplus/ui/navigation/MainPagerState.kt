@@ -355,8 +355,8 @@ fun SyncSubPagerDirectionalEntry(
 }
 
 /**
- * True while the cold-start splash spinner is visible so offscreen tabs wait
- * until the splash finishes before composing on the UI thread.
+ * True while the cold-start splash spinner or initial loading shimmer is visible
+ * so offscreen tabs wait before composing on the UI thread and never drop frames.
  */
 val LocalSplashActive = compositionLocalOf { false }
 
@@ -368,10 +368,10 @@ fun rememberStagedBeyondPageCount(maxBeyond: Int, stepDelayMs: Long = 160L): Int
 
     LaunchedEffect(transitionRunning, splashActive, maxBeyond) {
         if (!transitionRunning && !splashActive && count.intValue < maxBeyond) {
-            // Wait a frame after splash/transition settles, then warm up ONE tab at a time
-            // so heavy screens never stall the spinner or block a single frame together.
+            // Wait for splash/loading shimmer to finish and settle, then warm up ONE tab at a time
+            // so heavy screens never stall animations or block a single frame together.
             while (count.intValue < maxBeyond) {
-                delay(if (count.intValue == 0) 60L else stepDelayMs)
+                delay(if (count.intValue == 0) 120L else stepDelayMs)
                 withFrameNanos { }
                 count.intValue += 1
             }

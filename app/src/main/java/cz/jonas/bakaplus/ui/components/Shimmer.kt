@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -74,8 +75,11 @@ fun ShimmerBox(
 ) {
     val sem = LocalStudentColors.current
     val baseColor = if (sem.isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.055f)
-    val highlightArgb = (if (sem.isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.65f)).toArgb()
+    val highlightColor = if (sem.isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.65f)
     val baseArgb = baseColor.toArgb()
+    // Pre-composite peak over base so a single CLAMP LinearGradient draw matches 2-pass SRC_OVER identically
+    // with half the GPU fill-rate and draw calls per box.
+    val peakArgb = highlightColor.compositeOver(baseColor).toArgb()
     val density = LocalDensity.current
     val screenWidthPx = with(density) { LocalConfiguration.current.screenWidthDp.dp.toPx() }.coerceAtLeast(360f)
     val posX = remember { floatArrayOf(0f) }
@@ -88,18 +92,14 @@ fun ShimmerBox(
             .drawWithCache {
                 val crPx = cornerRadius.toPx()
                 val bandWidth = (screenWidthPx * 0.75f).coerceAtLeast(240f)
-                val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = baseArgb
-                    style = Paint.Style.FILL
-                }
                 val shader = LinearGradient(
                     0f, 0f, bandWidth, 0f,
-                    intArrayOf(0x00000000, highlightArgb, 0x00000000),
+                    intArrayOf(baseArgb, peakArgb, baseArgb),
                     floatArrayOf(0f, 0.5f, 1f),
                     Shader.TileMode.CLAMP
                 )
                 val matrix = Matrix()
-                val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     this.shader = shader
                     style = Paint.Style.FILL
                 }
@@ -109,9 +109,7 @@ fun ShimmerBox(
                     matrix.setTranslate(sweepX, 0f)
                     shader.setLocalMatrix(matrix)
                     drawIntoCanvas { canvas ->
-                        val nc = canvas.nativeCanvas
-                        nc.drawRoundRect(0f, 0f, size.width, size.height, crPx, crPx, basePaint)
-                        nc.drawRoundRect(0f, 0f, size.width, size.height, crPx, crPx, sheenPaint)
+                        canvas.nativeCanvas.drawRoundRect(0f, 0f, size.width, size.height, crPx, crPx, paint)
                     }
                 }
             }
@@ -175,7 +173,7 @@ fun TimetableSkeleton(bottomPadding: PaddingValues = PaddingValues(0.dp)) {
                 .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
                 .padding(6.dp)
         ) {
-            TimetableGridSkeleton()
+            TimetableGridSkeleton(alphaState = alpha)
         }
 
         Row(
@@ -196,51 +194,80 @@ fun TimetableSkeleton(bottomPadding: PaddingValues = PaddingValues(0.dp)) {
 }
 
 @Composable
-fun TimetableGridSkeleton(modifier: Modifier = Modifier) {
-    val alpha = rememberShimmerAlphaState()
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val rowCount = 5
-        val gapDp = 6.dp
-        val headerHeight = 34.dp
-        val availForRows = maxHeight - headerHeight - (gapDp * rowCount)
-        val cellSizeDp = (availForRows / rowCount).coerceIn(48.dp, 128.dp)
-        val availColsWidth = (maxWidth - 40.dp - gapDp).coerceAtLeast(cellSizeDp)
-        val colCount = ((availColsWidth + gapDp) / (cellSizeDp + gapDp)).toInt().coerceIn(4, 9)
+fun TimetableGridSkeleton(
+    modifier: Modifier = Modifier,
+    alphaState: State<Float> = rememberShimmerAlphaState()
+) {
+    val sem = LocalStudentColors.current
+    val baseColor = if (sem.isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.055f)
+    val highlightColor = if (sem.isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.65f)
+    val baseArgb = baseColor.toArgb()
+    val peakArgb = highlightColor.compositeOver(baseColor).toArgb()
 
-        Row(
-            modifier = Modifier.fillMaxSize(),
-            horizontalArrangement = Arrangement.spacedBy(gapDp)
-        ) {
-            Column(
-                modifier = Modifier.width(40.dp),
-                verticalArrangement = Arrangement.spacedBy(gapDp)
-            ) {
-                ShimmerBox(Modifier.fillMaxWidth().height(headerHeight), 8.dp, alpha)
-                repeat(rowCount) {
-                    ShimmerBox(Modifier.fillMaxWidth().height(cellSizeDp), 12.dp, alpha)
+    // Draw the entire skeleton grid inside a single draw node with one LinearGradient shader
+    // and one setLocalMatrix update per frame instead of ~45 separate ShimmerBox nodes/shaders.
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val rowCount = 5
+                val gapPx = 6.dp.toPx()
+                val headerHeightPx = 34.dp.toPx()
+                val dayColWidthPx = 40.dp.toPx()
+                val headerRadiusPx = 8.dp.toPx()
+                val cellRadiusPx = 12.dp.toPx()
+                val availForRows = (size.height - headerHeightPx - gapPx * rowCount).coerceAtLeast(48.dp.toPx() * rowCount)
+                val cellSizePx = (availForRows / rowCount).coerceIn(48.dp.toPx(), 128.dp.toPx())
+                val availColsWidth = (size.width - dayColWidthPx - gapPx).coerceAtLeast(cellSizePx)
+                val colCount = ((availColsWidth + gapPx) / (cellSizePx + gapPx)).toInt().coerceIn(4, 9)
+                val gridRightPx = size.width
+
+                val bandWidth = (size.width * 0.75f).coerceAtLeast(240f)
+                val shader = LinearGradient(
+                    0f, 0f, bandWidth, 0f,
+                    intArrayOf(baseArgb, peakArgb, baseArgb),
+                    floatArrayOf(0f, 0.5f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                val matrix = Matrix()
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.shader = shader
+                    style = Paint.Style.FILL
                 }
-            }
+                val startX = dayColWidthPx + gapPx
+                val rowStartY = headerHeightPx + gapPx
 
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(8.dp)),
-                horizontalArrangement = Arrangement.spacedBy(gapDp)
-            ) {
-                repeat(colCount) {
-                    Column(
-                        modifier = Modifier.width(cellSizeDp),
-                        verticalArrangement = Arrangement.spacedBy(gapDp)
-                    ) {
-                        ShimmerBox(Modifier.width(cellSizeDp).height(headerHeight), 8.dp, alpha)
-                        repeat(rowCount) {
-                            ShimmerBox(Modifier.size(cellSizeDp), 12.dp, alpha)
+                onDrawBehind {
+                    val p = alphaState.value
+                    val sweepX = (-bandWidth) + p * (size.width + bandWidth)
+                    matrix.setTranslate(sweepX, 0f)
+                    shader.setLocalMatrix(matrix)
+
+                    drawIntoCanvas { canvas ->
+                        val nc = canvas.nativeCanvas
+                        // Day column header & rows
+                        nc.drawRoundRect(0f, 0f, dayColWidthPx, headerHeightPx, headerRadiusPx, headerRadiusPx, paint)
+                        for (r in 0 until rowCount) {
+                            val top = rowStartY + r * (cellSizePx + gapPx)
+                            nc.drawRoundRect(0f, top, dayColWidthPx, top + cellSizePx, cellRadiusPx, cellRadiusPx, paint)
                         }
+                        // Lesson columns (clipped cleanly at the grid right edge)
+                        nc.save()
+                        nc.clipRect(startX, 0f, gridRightPx, size.height)
+                        for (c in 0 until colCount) {
+                            val left = startX + c * (cellSizePx + gapPx)
+                            val right = left + cellSizePx
+                            nc.drawRoundRect(left, 0f, right, headerHeightPx, headerRadiusPx, headerRadiusPx, paint)
+                            for (r in 0 until rowCount) {
+                                val top = rowStartY + r * (cellSizePx + gapPx)
+                                nc.drawRoundRect(left, top, right, top + cellSizePx, cellRadiusPx, cellRadiusPx, paint)
+                            }
+                        }
+                        nc.restore()
                     }
                 }
             }
-        }
-    }
+    )
 }
 
 @Composable
