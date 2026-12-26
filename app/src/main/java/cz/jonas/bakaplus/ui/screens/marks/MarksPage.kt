@@ -1627,6 +1627,7 @@ internal fun CertificateDetailBottomSheet(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .overScrollVertical()
                     .verticalScroll(rememberScrollState(), overscrollEffect = null)
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
