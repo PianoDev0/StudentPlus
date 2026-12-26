@@ -454,6 +454,7 @@ fun MainScreen(
                                             },
                                             onOpenTransit = { openMenuSectionFromAnywhere(MenuSection.TRANSIT) },
                                             onOpenKomens = { openMenuSectionFromAnywhere(MenuSection.KOMENS) },
+                                            onOpenStrava = { openMenuSectionFromAnywhere(MenuSection.STRAVA) },
                                             onTogglePrivacyBlur = viewModel::togglePrivacyBlurPeek,
                                             onToast = viewModel::notifyToast
                                         )

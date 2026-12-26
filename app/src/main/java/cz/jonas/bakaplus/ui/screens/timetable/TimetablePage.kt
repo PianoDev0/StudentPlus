@@ -203,6 +203,7 @@ fun TimetablePage(
     onOpenHomeworksTab: () -> Unit,
     onOpenTransit: () -> Unit = {},
     onOpenKomens: () -> Unit = {},
+    onOpenStrava: () -> Unit = {},
     onTogglePrivacyBlur: () -> Unit = {},
     onToast: (String, Boolean) -> Unit = { _, _ -> }
 ) {
@@ -1293,6 +1294,8 @@ fun TimetablePage(
                         onOpenMarksTab = onOpenMarksTab,
                         onOpenHomeworksTab = onOpenHomeworksTab,
                         onOpenKomens = onOpenKomens,
+                        onOpenStrava = onOpenStrava,
+                        onEnsureStravaLoaded = { viewModel.ensureStravaLoadedForWidget() },
                         onOpenTransitSheet = {
                             showTransitSheet = true
                             viewModel.loadTransitConnections()

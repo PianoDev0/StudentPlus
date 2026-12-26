@@ -2886,6 +2886,14 @@ class AppViewModel(
         }
     }
 
+    fun ensureStravaLoadedForWidget() {
+        val st = _uiState.value
+        if (st.stravaData != null || st.stravaLoading) return
+        val activeProvider = st.linkedAccounts.firstOrNull { it.id == st.activeAccountId }?.provider ?: "bakalari"
+        if (!st.stravaSummary.isLinked && activeProvider != "edupage") return
+        loadStravaMenu()
+    }
+
     fun loadStravaMenu(preferEdupage: Boolean = false, showFeedback: Boolean = false) {
         val token = settings.sessionToken
         val accountId = _uiState.value.activeAccountId

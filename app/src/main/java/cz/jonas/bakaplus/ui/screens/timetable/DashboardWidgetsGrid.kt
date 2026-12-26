@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -88,6 +89,8 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.zIndex
 import cz.jonas.bakaplus.system.LocalHaptic
 import cz.jonas.bakaplus.data.model.PinnedTransitConnection
+import cz.jonas.bakaplus.data.model.StravaDayGroup
+import cz.jonas.bakaplus.data.model.StravaMealItem
 import cz.jonas.bakaplus.data.model.TimetableHour
 import cz.jonas.bakaplus.data.model.TransitConnection
 import cz.jonas.bakaplus.data.model.connectionKey
@@ -274,6 +277,8 @@ fun DashboardWidgetsGrid(
     onOpenMarksTab: () -> Unit,
     onOpenHomeworksTab: () -> Unit,
     onOpenKomens: () -> Unit,
+    onOpenStrava: () -> Unit = {},
+    onEnsureStravaLoaded: () -> Unit = {},
     onOpenTransitSheet: () -> Unit,
     onLongClickTransit: () -> Unit,
     onTogglePermanent: () -> Unit,
@@ -298,6 +303,12 @@ fun DashboardWidgetsGrid(
     val renderTiles = remember(isEditing, draftTiles, tiles, transitConfigured) {
         val source = if (isEditing) draftTiles else tiles
         if (isEditing) source else source.filter { it.type != DashboardWidgetType.TRANSIT || transitConfigured }
+    }
+    val hasMealTile = remember(renderTiles) { renderTiles.any { it.type == DashboardWidgetType.MEAL } }
+    LaunchedEffect(uiState.activeAccountId, hasMealTile, isEditing) {
+        if (!isEditing && hasMealTile) {
+            onEnsureStravaLoaded()
+        }
     }
 
     val latestMarks = remember(uiState.subjects) {
@@ -850,6 +861,16 @@ fun DashboardWidgetsGrid(
                                         onClick = if (isEditing) noop else ({
                                             onHapticTick()
                                             onOpenKomens()
+                                        })
+                                    )
+                                    DashboardWidgetType.MEAL -> MealWidgetCard(
+                                        size = tile.size,
+                                        uiState = uiState,
+                                        compactText = compactCard,
+                                        modifier = tileFill,
+                                        onClick = if (isEditing) noop else ({
+                                            onHapticTick()
+                                            onOpenStrava()
                                         })
                                     )
                                     DashboardWidgetType.PERMANENT_BTN -> ActionWidgetCard(
@@ -2142,6 +2163,270 @@ private fun KomensWidgetCard(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+private fun parseMealLocalDate(raw: String): LocalDate? {
+    val clean = raw.trim().take(10)
+    if (clean.isEmpty()) return null
+    runCatching { return LocalDate.parse(clean) }
+    val parts = clean.split(".")
+    if (parts.size >= 3) {
+        val d = parts[0].trim().toIntOrNull()
+        val m = parts[1].trim().toIntOrNull()
+        val y = parts[2].trim().take(4).toIntOrNull()
+        if (d != null && m != null && y != null) {
+            return runCatching { LocalDate.of(y, m, d) }.getOrNull()
+        }
+    }
+    return null
+}
+
+private data class MealWidgetSnapshot(
+    val dayLabel: String,
+    val orderedMeals: List<StravaMealItem>,
+    val fallbackMeal: StravaMealItem?,
+    val creditText: String?,
+    val isLinkedOrEdupage: Boolean
+)
+
+@Composable
+private fun MealWidgetCard(
+    size: DashboardWidgetSize,
+    uiState: AppUiState,
+    compactText: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
+    val isTall = size.rowSpan >= 2
+    val isNarrow = size.colSpan == 1
+    val activeProvider = uiState.linkedAccounts.firstOrNull { it.id == uiState.activeAccountId }?.provider ?: "bakalari"
+    val isLinkedOrEdupage = uiState.stravaSummary.isLinked ||
+        uiState.stravaData?.linked == true ||
+        uiState.stravaData?.available == true ||
+        activeProvider == "edupage"
+
+    val snapshot = remember(uiState.stravaData, isLinkedOrEdupage) {
+        val data = uiState.stravaData
+        val credit = if (data != null && data.hasKonto) "${Math.round(data.credit)} Kč" else null
+        if (data == null || data.days.isEmpty()) {
+            return@remember MealWidgetSnapshot("Oběd", emptyList(), null, credit, isLinkedOrEdupage)
+        }
+        val today = LocalDate.now(ZoneId.systemDefault())
+        val parsedDays = data.days.map { it to parseMealLocalDate(it.datum) }
+        val upcoming = parsedDays.filter { (_, ld) -> ld == null || !ld.isBefore(today) }
+        val todayPair = parsedDays.firstOrNull { (_, ld) -> ld == today }
+        val bestPair: Pair<StravaDayGroup, LocalDate?>? = when {
+            todayPair != null && todayPair.first.meals.any { it.orderedCount > 0 } -> todayPair
+            upcoming.any { (g, _) -> g.meals.any { it.orderedCount > 0 } } -> upcoming.first { (g, _) -> g.meals.any { it.orderedCount > 0 } }
+            todayPair != null -> todayPair
+            else -> upcoming.firstOrNull() ?: parsedDays.firstOrNull()
+        }
+        val bestDay = bestPair?.first
+        val bestDate = bestPair?.second
+        val dayLabel = when {
+            bestDate == null -> "Oběd"
+            bestDate == today -> "Dnes"
+            bestDate == today.plusDays(1) -> "Zítra"
+            else -> "${bestDate.dayOfMonth}. ${bestDate.monthValue}."
+        }
+        val ordered = bestDay?.meals?.filter { it.orderedCount > 0 }.orEmpty()
+        val fallback = bestDay?.meals?.firstOrNull { !it.kind.contains("polévk", ignoreCase = true) } ?: bestDay?.meals?.firstOrNull()
+        MealWidgetSnapshot(dayLabel, ordered, fallback, credit, isLinkedOrEdupage)
+    }
+
+    val primaryMeal = snapshot.orderedMeals.firstOrNull { !it.kind.contains("polévk", ignoreCase = true) }
+        ?: snapshot.orderedMeals.firstOrNull()
+    val hasOrdered = primaryMeal != null
+    val mealTitleText = remember(primaryMeal, snapshot.fallbackMeal) {
+        val m = primaryMeal ?: snapshot.fallbackMeal ?: return@remember ""
+        m.description.ifBlank { m.name }.trim()
+    }
+    val shortMealText = remember(primaryMeal) {
+        val raw = primaryMeal?.let { it.description.ifBlank { it.name } }.orEmpty().trim()
+        if (raw.isEmpty()) "" else raw.split(",", ";").firstOrNull()?.trim().orEmpty().ifBlank { raw }
+    }
+
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        color = MiuixTheme.colorScheme.surfaceContainer
+    ) {
+        if (uiState.stravaLoading && uiState.stravaData == null) {
+            Row(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Icon(Icons.Rounded.Restaurant, contentDescription = null, tint = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.size(15.dp))
+                ShimmerBox(Modifier.width(if (isNarrow) 46.dp else 96.dp).height(14.dp), 5.dp)
+            }
+        } else if (!snapshot.isLinkedOrEdupage) {
+            Row(
+                modifier = Modifier.fillMaxSize().padding(horizontal = if (isNarrow) 10.dp else 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Restaurant, contentDescription = null, tint = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.size(14.dp))
+                    Text("Jídelna", fontSize = if (compactText) 11.5.sp else 12.5.sp, fontWeight = FontWeight.SemiBold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1)
+                }
+                if (!isNarrow) {
+                    Text("Připojit", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1)
+                }
+            }
+        } else if (!isTall && isNarrow) {
+            // 1x1: kompaktní oběd + krátký název nebo stav
+            Column(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.Center
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Restaurant, contentDescription = null, tint = if (hasOrdered) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.size(12.dp))
+                    Text(snapshot.dayLabel, fontSize = 10.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1)
+                }
+                Text(
+                    text = when {
+                        hasOrdered -> shortMealText.ifBlank { primaryMeal.name.ifBlank { "Objednáno" } }
+                        uiState.stravaData == null -> "Jídelna"
+                        else -> "Neobj."
+                    },
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (hasOrdered) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        } else if (!isTall) {
+            // 2x1: přehledný řádek s dnešním obědem a kreditem
+            Row(
+                modifier = Modifier.fillMaxSize().padding(horizontal = if (compactText) 10.dp else 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Restaurant,
+                        contentDescription = null,
+                        tint = if (hasOrdered) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Column {
+                        Text(
+                            text = if (hasOrdered) "Oběd · ${snapshot.dayLabel.lowercase()}" else "Jídelna",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = when {
+                                hasOrdered -> mealTitleText.ifBlank { primaryMeal?.name ?: "Objednáno" }
+                                uiState.stravaData == null -> "Otevřít jídelníček"
+                                else -> "Nic neobjednáno (${snapshot.dayLabel.lowercase()})"
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (hasOrdered) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                val rightBadge = snapshot.creditText ?: if (hasOrdered) (primaryMeal.kind.takeIf { it.length <= 10 } ?: "Obj.") else null
+                if (!rightBadge.isNullOrBlank()) {
+                    Text(
+                        text = rightBadge,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 1
+                    )
+                }
+            }
+        } else {
+            // 1x2 & 2x2: plný detail oběda + případné další objednané položky + kredit
+            Column(
+                modifier = Modifier.fillMaxSize().padding(11.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Restaurant,
+                            contentDescription = null,
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = if (isNarrow) snapshot.dayLabel else "Jídelna · ${snapshot.dayLabel}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            maxLines = 1
+                        )
+                    }
+                    if (!isNarrow && !snapshot.creditText.isNullOrBlank()) {
+                        Text(
+                            text = snapshot.creditText,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MiuixTheme.colorScheme.onSurface,
+                            maxLines = 1
+                        )
+                    }
+                }
+                if (hasOrdered) {
+                    Text(
+                        text = mealTitleText.ifBlank { primaryMeal.name.ifBlank { "Objednáno" } },
+                        fontSize = if (isNarrow) 11.5.sp else 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = if (isNarrow) 3 else 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!isNarrow && snapshot.orderedMeals.size > 1) {
+                        val extra = snapshot.orderedMeals.firstOrNull { it != primaryMeal }
+                        if (extra != null) {
+                            Text(
+                                text = "+ ${extra.description.ifBlank { extra.name }}",
+                                fontSize = 10.5.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = if (uiState.stravaData == null) "Klepni pro načtení jídelníčku" else "Na ${snapshot.dayLabel.lowercase()} nic neobjednáno",
+                        fontSize = 11.5.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (isNarrow && !snapshot.creditText.isNullOrBlank()) {
+                    Text(
+                        text = snapshot.creditText,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 1
+                    )
                 }
             }
         }

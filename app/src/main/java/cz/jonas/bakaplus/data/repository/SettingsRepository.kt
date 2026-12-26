@@ -55,6 +55,7 @@ enum class DashboardWidgetType(
     TRANSIT("transit", "Spoje", "Nejbližší odjezdy a linky", DashboardWidgetSize.ALL, DashboardWidgetSize.WIDE),
     NEXT_LESSON("next_lesson", "Aktuální hodina", "Probíhající nebo další hodina", DashboardWidgetSize.ALL, DashboardWidgetSize.WIDE),
     KOMENS("komens", "Komens", "Nepřečtené zprávy ze školy", DashboardWidgetSize.ALL, DashboardWidgetSize.COMPACT),
+    MEAL("meal", "Jídelna", "Objednaný oběd a kredit", DashboardWidgetSize.ALL, DashboardWidgetSize.WIDE),
     PERMANENT_BTN("permanent_btn", "Stálý rozvrh", "Přepínač stálého rozvrhu", DashboardWidgetSize.ALL, DashboardWidgetSize.COMPACT),
     DOWNLOAD_BTN("download_btn", "Stáhnout rozvrh", "Export rozvrhu jako PNG", DashboardWidgetSize.ALL, DashboardWidgetSize.COMPACT);
 
