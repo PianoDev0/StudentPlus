@@ -1,6 +1,10 @@
-**Student+ v3.1.1:**
+**Student+ v3.2.0:**
+
+**Přidáno:**
+- Grafické upravování widgetů na tabletech
+- Widget Jídelny
+- Informace o prázdném chatu v Qeru
 
 **Opraveno:**
-- Status psaní v QeroChatu
-- Stránka s jídelnou
-- Cloud sync nastavení
+- Widget autobusu
+- Další maličkosti
