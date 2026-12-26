@@ -4337,7 +4337,6 @@ fun SettingsScreen(
                         onClick = {
                             haptic("medium")
                             viewModel.clearLocalCache()
-                            viewModel.refreshAll(silent = false)
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {

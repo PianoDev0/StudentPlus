@@ -136,14 +136,14 @@ fun UpdateReleaseSheet(
             Box(
                 modifier = Modifier
                     .size(52.dp)
-                    .background(sem.accentBlue.copy(alpha = 0.14f), RoundedCornerShape(16.dp))
-                    .border(1.dp, sem.accentBlue.copy(alpha = 0.28f), RoundedCornerShape(16.dp)),
+                    .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                    .border(1.dp, MiuixTheme.colorScheme.onSurface.copy(alpha = 0.16f), RoundedCornerShape(16.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.SystemUpdate,
                     contentDescription = null,
-                    tint = sem.accentBlue,
+                    tint = MiuixTheme.colorScheme.onSurface,
                     modifier = Modifier.size(26.dp)
                 )
             }
@@ -183,7 +183,7 @@ fun UpdateReleaseSheet(
                                         text = entry.text.uppercase(),
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Black,
-                                        color = sem.accentBlue,
+                                        color = MiuixTheme.colorScheme.onSurface,
                                         modifier = Modifier.padding(top = 4.dp)
                                     )
                                 }
@@ -196,7 +196,7 @@ fun UpdateReleaseSheet(
                                             modifier = Modifier
                                                 .padding(top = 6.dp)
                                                 .size(6.dp)
-                                                .background(sem.accentBlue, CircleShape)
+                                                .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f), CircleShape)
                                         )
                                         Text(
                                             text = entry.text,
@@ -260,7 +260,7 @@ fun UpdateReleaseSheet(
                             text = "Stahování aktualizace…",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = sem.accentBlue
+                            color = MiuixTheme.colorScheme.onSurface
                         )
                         Text(
                             text = "$pct %",
@@ -280,7 +280,7 @@ fun UpdateReleaseSheet(
                                 .fillMaxHeight()
                                 .fillMaxWidth((pct / 100f).coerceIn(0.02f, 1f))
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(sem.accentBlue)
+                                .background(MiuixTheme.colorScheme.onSurface)
                         )
                     }
                     Spacer(Modifier.height(2.dp))

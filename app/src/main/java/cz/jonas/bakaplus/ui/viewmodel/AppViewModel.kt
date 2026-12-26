@@ -2244,6 +2244,32 @@ class AppViewModel(
         return upcoming.ifEmpty { list }
     }
 
+    fun pickBestTransitConnection(
+        connections: List<TransitConnection>,
+        cutoff: Instant = Instant.now().minusSeconds(60)
+    ): TransitConnection? {
+        if (connections.isEmpty()) return null
+        val upcoming = connections.filter { c ->
+            val iso = c.firstBoardTime.ifBlank { c.startTime }
+            val ts = runCatching { Instant.parse(iso) }.getOrNull()
+            ts == null || !ts.isBefore(cutoff)
+        }.ifEmpty { connections }
+
+        fun hasWalk(c: TransitConnection): Boolean =
+            c.legs.any { it.isWalk || it.mode.equals("WALK", ignoreCase = true) }
+
+        fun nonWalkLegCount(c: TransitConnection): Int =
+            c.legs.count { !it.isWalk && !it.mode.equals("WALK", ignoreCase = true) }
+
+        fun isDirect(c: TransitConnection): Boolean =
+            c.transfers == 0 && nonWalkLegCount(c) <= 1
+
+        return upcoming.firstOrNull { isDirect(it) && !hasWalk(it) }
+            ?: upcoming.firstOrNull { isDirect(it) }
+            ?: upcoming.filter { !hasWalk(it) }.minByOrNull { it.transfers }
+            ?: upcoming.firstOrNull()
+    }
+
     suspend fun searchTransitStops(query: String): List<TransitStop> {
         if (query.trim().length < 2) return emptyList()
         return repo.searchTransitStops(settings.sessionToken.takeIf { it.isNotBlank() }, query).getOrDefault(emptyList())
@@ -2391,11 +2417,11 @@ class AppViewModel(
                         return !ts.isBefore(cutoff)
                     }
                     val nextRecommended = if (!prepend && !append && timeIso == null) {
-                        merged.firstOrNull { isStillUpcoming(it) } ?: merged.firstOrNull()
+                        pickBestTransitConnection(merged, cutoff)
                     } else if (isStillUpcoming(state.recommendedTransit)) {
                         state.recommendedTransit
                     } else {
-                        merged.firstOrNull { isStillUpcoming(it) } ?: merged.firstOrNull()
+                        pickBestTransitConnection(merged, cutoff)
                     }
                     val userId = _uiState.value.centralUser?.id ?: settings.activeUserId
                     val curPinned = state.pinnedTransit

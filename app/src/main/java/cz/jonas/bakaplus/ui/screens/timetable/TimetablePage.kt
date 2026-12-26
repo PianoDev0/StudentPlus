@@ -1197,7 +1197,7 @@ fun TimetablePage(
 
     val nowMinute = rememberCurrentMinute()
     val upcomingConnections = remember(uiState.transitConnections, nowMinute) { viewModel.getUpcomingTransitConnections() }
-    val nextBus = upcomingConnections.firstOrNull()
+    val nextBus = remember(upcomingConnections) { viewModel.pickBestTransitConnection(upcomingConnections) }
     val recommendedBus = remember(uiState.recommendedTransit, nextBus, nowMinute) {
         val rec = uiState.recommendedTransit
         val recIso = rec?.let { it.firstBoardTime.ifBlank { it.startTime } }
@@ -1308,43 +1308,73 @@ fun TimetablePage(
             shape = RoundedCornerShape(12.dp),
             color = MiuixTheme.colorScheme.surfaceContainer
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = if (compactStats && !windowLayout.isExpandedWidth) 10.dp else 14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            val lineLabel = remember(displayedBus) {
+                displayedBus?.let { c ->
+                    c.summaryLines.firstOrNull { it.isNotBlank() }
+                        ?: c.legs.firstOrNull { !it.isWalk && !it.mode.equals("WALK", ignoreCase = true) && it.line.isNotBlank() }?.line
+                }?.trim()
+            }
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val showLineBadge = maxWidth >= 145.dp && !lineLabel.isNullOrBlank()
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = if (compactStats && !windowLayout.isExpandedWidth) 10.dp else 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (isPinnedTile) {
-                        Icon(
-                            imageVector = Icons.Rounded.PushPin,
-                            contentDescription = "Vybraný spoj",
-                            tint = Color(0xFF38BDF8),
-                            modifier = Modifier.size(12.dp)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isPinnedTile) {
+                            Icon(
+                                imageVector = Icons.Rounded.PushPin,
+                                contentDescription = "Vybraný spoj",
+                                tint = Color(0xFF38BDF8),
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                        Text(
+                            text = if ((activePinned?.mode ?: uiState.transitMode) == "morning") "Ráno" else "Domů",
+                            fontSize = if (compactStats && !windowLayout.isExpandedWidth) 11.5.sp else 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            maxLines = 1
                         )
                     }
-                    Text(
-                        text = if ((activePinned?.mode ?: uiState.transitMode) == "morning") "Ráno" else "Domů",
-                        fontSize = if (compactStats && !windowLayout.isExpandedWidth) 11.5.sp else 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        maxLines = 1
-                    )
-                }
-                if (uiState.transitLoading && displayedBus == null) {
-                    ShimmerBox(Modifier.width(38.dp).height(16.dp), 5.dp)
-                } else {
-                    Text(
-                        text = displayedBus?.let { formatBusClock(it.firstBoardTime.ifBlank { it.startTime }) } ?: "--:--",
-                        fontSize = if (compactStats && !windowLayout.isExpandedWidth) 14.5.sp else 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF38BDF8),
-                        maxLines = 1
-                    )
+                    if (uiState.transitLoading && displayedBus == null) {
+                        ShimmerBox(Modifier.width(38.dp).height(16.dp), 5.dp)
+                    } else {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (showLineBadge && lineLabel != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .background(Color(0xFF38BDF8).copy(alpha = 0.14f), RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = lineLabel,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF38BDF8),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Text(
+                                text = displayedBus?.let { formatBusClock(it.firstBoardTime.ifBlank { it.startTime }) } ?: "--:--",
+                                fontSize = if (compactStats && !windowLayout.isExpandedWidth) 14.5.sp else 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF38BDF8),
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
         }
