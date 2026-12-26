@@ -84,7 +84,7 @@ private fun StudentToastPill(
     var visible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { visible = true }
 
-    val progress by animateFloatAsState(
+    val progressState = animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioLowBouncy),
         label = "toastEnter"
@@ -118,9 +118,10 @@ private fun StudentToastPill(
         modifier = Modifier
             .widthIn(max = 360.dp)
             .graphicsLayer {
-                alpha = progress.coerceIn(0f, 1f)
-                translationY = (1f - progress) * -28f
-                val s = 0.92f + 0.08f * progress
+                val p = progressState.value
+                alpha = p.coerceIn(0f, 1f)
+                translationY = (1f - p) * -28f
+                val s = 0.92f + 0.08f * p
                 scaleX = s
                 scaleY = s
             }

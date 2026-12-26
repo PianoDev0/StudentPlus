@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -122,6 +123,7 @@ import top.yukonga.miuix.kmp.blur.BlurColors
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
 import kotlin.math.abs
 
 private enum class NavSlot(val id: String, val label: String, val icon: ImageVector) {
@@ -243,8 +245,10 @@ fun MainScreen(
         val baseFling = PagerDefaults.flingBehavior(
             state = pagerState,
             pagerSnapDistance = PagerSnapDistance.atMost(1),
-            snapPositionalThreshold = 0.26f
+            snapPositionalThreshold = 0.28f,
+            snapAnimationSpec = PagerNavigationSpringSpec
         )
+        val beyondPageCount = rememberStagedBeyondPageCount((visibleSlots.size - 1).coerceAtLeast(1))
         val minDeliberateVelocityPx = remember(density) { with(density) { 260.dp.toPx() } }
         val deliberateFling = remember(baseFling, pagerState, minDeliberateVelocityPx) {
             object : TargetedFlingBehavior {
@@ -311,7 +315,7 @@ fun MainScreen(
                 topBar = {
                     if (!isFullscreenChatThread) {
                         val barTitle = if (isInMenuSubview) uiState.activeMenuSection.title else activeSlot.label
-                        val spinAngle = if (isAnyRefreshing) {
+                        val spinAngleState = if (isAnyRefreshing) {
                             val inf = rememberInfiniteTransition(label = "refresh_spin")
                             inf.animateFloat(
                                 initialValue = 0f,
@@ -321,8 +325,11 @@ fun MainScreen(
                                     repeatMode = RepeatMode.Restart
                                 ),
                                 label = "refresh_angle"
-                            ).value
-                        } else 0f
+                            )
+                        } else null
+                        val spinAngleProvider = remember(spinAngleState) {
+                            { spinAngleState?.value ?: 0f }
+                        }
                         val topBarName = if (uiState.isGuest) {
                             uiState.studentDisplayName
                         } else {
@@ -338,7 +345,7 @@ fun MainScreen(
                             customDisplayName = uiState.customDisplayName,
                             isGuest = uiState.isGuest,
                             isAnyRefreshing = isAnyRefreshing,
-                            spinAngle = spinAngle,
+                            spinAngle = spinAngleProvider,
                             blurBackdrop = blurBackdrop,
                             onBack = {
                                 haptic("tick")
@@ -415,11 +422,12 @@ fun MainScreen(
                             HorizontalPager(
                                 state = pagerState,
                                 userScrollEnabled = !isInMenuSubview && !isFullscreenChatThread && (!isTouchingTimetable || pagerState.isScrollInProgress),
+                                overscrollEffect = null,
                                 flingBehavior = deliberateFling,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .padding(top = if (isFullscreenChatThread) 0.dp else innerPadding.calculateTopPadding()),
-                                beyondViewportPageCount = 1
+                                beyondViewportPageCount = beyondPageCount
                             ) { page ->
                                 CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
                                     when (visibleSlots[page]) {
@@ -505,22 +513,24 @@ private fun MenuSlotContainer(
     bottomPadding: PaddingValues
 ) {
     val activeSection = uiState.activeMenuSection
-    val progress by animateFloatAsState(
+    val progressState = animateFloatAsState(
         targetValue = if (activeSection == MenuSection.MAIN) 0f else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "menu_subview_transition"
     )
+    val showMenuMain by remember { derivedStateOf { progressState.value < 0.99f } }
     val density = LocalDensity.current
     val slidePx = remember(density) { with(density) { 42.dp.toPx() } }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        if (progress < 0.99f) {
+        if (showMenuMain) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        translationX = -slidePx * 0.45f * progress
-                        alpha = 1f - progress
+                        val p = progressState.value
+                        translationX = -slidePx * 0.45f * p
+                        alpha = 1f - p
                     }
             ) {
                 MenuPage(
@@ -537,8 +547,9 @@ private fun MenuSlotContainer(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        translationX = slidePx * (1f - progress)
-                        alpha = progress
+                        val p = progressState.value
+                        translationX = slidePx * (1f - p)
+                        alpha = p
                     }
             ) {
                 when (activeSection) {
@@ -625,9 +636,10 @@ private fun MainNavigationRail(
     unreadChatCount: Int,
     topPadding: androidx.compose.ui.unit.Dp
 ) {
-    val activeTint = MiuixTheme.colorScheme.primary
+    val sem = LocalStudentColors.current
+    val activeTint = MiuixTheme.colorScheme.onSurface
     val inactiveTint = MiuixTheme.colorScheme.onSurfaceVariantSummary
-    val activeBg = activeTint.copy(alpha = 0.14f)
+    val activeBg = activeTint.copy(alpha = if (sem.isDark) 0.12f else 0.08f)
 
     Row(modifier = Modifier.fillMaxHeight()) {
         Column(
@@ -711,7 +723,7 @@ private fun MainTopBar(
     customDisplayName: String,
     isGuest: Boolean,
     isAnyRefreshing: Boolean,
-    spinAngle: Float,
+    spinAngle: () -> Float,
     blurBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop?,
     onBack: () -> Unit,
     onOpenAccountSwitcher: () -> Unit,
@@ -848,7 +860,7 @@ private fun MainTopBar(
                     contentDescription = "Obnovit",
                     modifier = Modifier
                         .size(20.dp)
-                        .graphicsLayer { rotationZ = spinAngle }
+                        .graphicsLayer { rotationZ = spinAngle() }
                 )
             }
         }

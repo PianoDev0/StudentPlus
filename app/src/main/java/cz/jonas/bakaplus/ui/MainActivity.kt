@@ -60,6 +60,7 @@ import cz.jonas.bakaplus.system.DeviceSupport
 import cz.jonas.bakaplus.system.LocalHaptic
 import cz.jonas.bakaplus.ui.components.LocalWindowLayout
 import cz.jonas.bakaplus.ui.components.StudentLoadingScreen
+import cz.jonas.bakaplus.ui.navigation.LocalSplashActive
 import cz.jonas.bakaplus.ui.components.ResetPasswordLinkSheet
 import cz.jonas.bakaplus.ui.components.StudentToastHost
 import cz.jonas.bakaplus.ui.components.ToastTone
@@ -278,7 +279,8 @@ class MainActivity : AppCompatActivity() {
             StudentNativeTheme(themeMode = uiState.themeMode) {
                 CompositionLocalProvider(
                     LocalWindowLayout provides windowLayout,
-                    LocalHaptic provides triggerHaptic
+                    LocalHaptic provides triggerHaptic,
+                    LocalSplashActive provides (!uiState.isBootstrapped || showColdStartSplash)
                 ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     if (uiState.isBootstrapped && uiState.isAuthenticated && !uiState.isUnlocked) {

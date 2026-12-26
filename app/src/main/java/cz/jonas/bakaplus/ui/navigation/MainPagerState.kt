@@ -1,12 +1,11 @@
 package cz.jonas.bakaplus.ui.navigation
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,20 +69,7 @@ class MainPagerState(
             val myJob = coroutineContext.job
             try {
                 if (animatePageChanges()) {
-                    // For multi-page jumps, snap adjacent first so skipped heavy tabs aren't composed mid-animation
-                    val cur = pagerState.currentPage
-                    val isMultiPage = abs(targetIndex - cur) > 1
-                    if (isMultiPage) {
-                        val stepFrom = if (targetIndex > cur) targetIndex - 1 else targetIndex + 1
-                        pagerState.scrollToPage(stepFrom)
-                    }
-                    pagerState.animateScrollToPage(
-                        page = targetIndex,
-                        animationSpec = tween(
-                            durationMillis = if (isMultiPage) 150 else 190,
-                            easing = FastOutSlowInEasing
-                        )
-                    )
+                    pagerState.springAnimateToPage(targetIndex)
                 } else {
                     pagerState.scrollToPage(targetIndex)
                 }
@@ -368,19 +354,26 @@ fun SyncSubPagerDirectionalEntry(
     }
 }
 
+/**
+ * True while the cold-start splash spinner is visible so offscreen tabs wait
+ * until the splash finishes before composing on the UI thread.
+ */
+val LocalSplashActive = compositionLocalOf { false }
+
 @Composable
-fun rememberStagedBeyondPageCount(maxBeyond: Int): Int {
+fun rememberStagedBeyondPageCount(maxBeyond: Int, stepDelayMs: Long = 160L): Int {
     val transitionRunning = LocalNavTransitionScope.current.isRunning
+    val splashActive = LocalSplashActive.current
     val count = remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(transitionRunning) {
-        if (!transitionRunning && count.intValue < maxBeyond) {
-            withFrameNanos { }
-            count.intValue = 1.coerceAtMost(maxBeyond)
-            if (maxBeyond > 1) {
-                delay(120)
+    LaunchedEffect(transitionRunning, splashActive, maxBeyond) {
+        if (!transitionRunning && !splashActive && count.intValue < maxBeyond) {
+            // Wait a frame after splash/transition settles, then warm up ONE tab at a time
+            // so heavy screens never stall the spinner or block a single frame together.
+            while (count.intValue < maxBeyond) {
+                delay(if (count.intValue == 0) 60L else stepDelayMs)
                 withFrameNanos { }
-                count.intValue = maxBeyond
+                count.intValue += 1
             }
         }
     }

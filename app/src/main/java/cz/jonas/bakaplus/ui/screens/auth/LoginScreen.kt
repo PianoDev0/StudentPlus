@@ -401,14 +401,14 @@ fun LoginScreen(
                         ) {
                             val halfW = maxWidth / 2
                             val halfWPx = with(LocalDensity.current) { halfW.toPx() }
-                            val slide by animateFloatAsState(
+                            val slideState = animateFloatAsState(
                                 targetValue = if (mode == 1) 1f else 0f,
                                 animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
                                 label = "loginTabSlide"
                             )
                             Box(
                                 modifier = Modifier
-                                    .graphicsLayer { translationX = slide * halfWPx }
+                                    .graphicsLayer { translationX = slideState.value * halfWPx }
                                     .width(halfW)
                                     .height(38.dp)
                                     .background(Color(0xFF2563EB), RoundedCornerShape(9.dp))
