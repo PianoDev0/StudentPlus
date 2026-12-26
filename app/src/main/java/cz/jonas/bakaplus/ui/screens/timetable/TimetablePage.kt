@@ -536,6 +536,8 @@ fun TimetablePage(
                 }
 
                 val isCurrentWeek = uiState.weekOffset == 0
+                val backToCurrentBg = if (sem.isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.05f)
+                val backToCurrentBorder = if (sem.isDark) Color.White.copy(alpha = 0.42f) else Color.Black.copy(alpha = 0.28f)
                 Surface(
                     modifier = Modifier
                         .weight(1f)
@@ -549,7 +551,7 @@ fun TimetablePage(
                     color = if (isCurrentWeek) {
                         if (sem.isDark) Color.White.copy(alpha = 0.05f) else Color.White
                     } else {
-                        sem.accentBlue.copy(alpha = 0.16f)
+                        backToCurrentBg
                     }
                 ) {
                     Row(
@@ -558,7 +560,7 @@ fun TimetablePage(
                             .border(
                                 1.dp,
                                 if (isCurrentWeek) MiuixTheme.colorScheme.outline.copy(alpha = 0.2f)
-                                else sem.accentBlue.copy(alpha = 0.35f),
+                                else backToCurrentBorder,
                                 RoundedCornerShape(12.dp)
                             )
                             .padding(horizontal = 10.dp),
@@ -569,14 +571,18 @@ fun TimetablePage(
                             text = if (isCurrentWeek) "Tento týden" else "Zpět na aktuální",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isCurrentWeek) MiuixTheme.colorScheme.onSurface else sem.accentBlue,
+                            color = MiuixTheme.colorScheme.onSurface,
                             maxLines = 1
                         )
                         if (weekRangeLabel.isNotEmpty()) {
                             Text(
                                 text = " • $weekRangeLabel",
                                 fontSize = 12.sp,
-                                color = if (isCurrentWeek) MiuixTheme.colorScheme.onSurfaceVariantSummary else sem.accentBlue.copy(alpha = 0.8f),
+                                color = if (isCurrentWeek) {
+                                    MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                } else {
+                                    MiuixTheme.colorScheme.onSurface.copy(alpha = 0.78f)
+                                },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

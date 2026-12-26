@@ -1,8 +1,12 @@
-**Student+ v3.0.0:**
+**Student+ v3.1.0:**
 
-- Kompletně přepsaná aplikace
-- Mnohem lepší výkon a rychlejší spouštění
+**Přidáno:**
+- Nový vzhled některých tabů
 
-Přidáno:
-- Vyhledání spojů nezávisle na školních spojích
-- Blur ve spodním panelu
+**Vylepšeno:**
+- Chování v Qero Chatu
+- Rychlost aplikace
+- Rychlost načtení rozvrhu
+
+**Opraveno:**
+- Chování při přepínání mezi více účty
