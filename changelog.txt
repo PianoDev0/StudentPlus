@@ -1,10 +1,4 @@
-**Student+ v3.2.0:**
-
-**Přidáno:**
-- Grafické upravování widgetů na tabletech
-- Widget Jídelny
-- Informace o prázdném chatu v Qeru
+**Student+ v3.2.1:**
 
 **Opraveno:**
-- Widget autobusu
-- Další maličkosti
+- Chyby z 3.2.0
