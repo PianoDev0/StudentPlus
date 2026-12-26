@@ -248,7 +248,11 @@ fun MainScreen(
             snapPositionalThreshold = 0.28f,
             snapAnimationSpec = PagerNavigationSpringSpec
         )
-        val beyondPageCount = rememberStagedBeyondPageCount((visibleSlots.size - 1).coerceAtLeast(1))
+        val beyondPageCount = rememberStagedBeyondPageCount(
+            maxBeyond = (visibleSlots.size - 1).coerceAtLeast(1),
+            paused = mainPagerState.isNavigating || pagerState.isScrollInProgress
+        )
+        mainPagerState.precomposedBeyondCount = beyondPageCount
         val minDeliberateVelocityPx = remember(density) { with(density) { 260.dp.toPx() } }
         val deliberateFling = remember(baseFling, pagerState, minDeliberateVelocityPx) {
             object : TargetedFlingBehavior {

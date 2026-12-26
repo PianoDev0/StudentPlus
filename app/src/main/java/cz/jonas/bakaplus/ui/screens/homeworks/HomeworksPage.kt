@@ -75,6 +75,7 @@ import cz.jonas.bakaplus.ui.components.StudentSearchBar
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.matchesSearch
+import cz.jonas.bakaplus.ui.navigation.LocalMainPagerState
 import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
 import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
 import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
@@ -115,7 +116,13 @@ fun HomeworksPage(
     var contextMenuState by remember { mutableStateOf<ContextMenuState?>(null) }
     val pagerState = rememberPagerState(initialPage = 1, pageCount = { 4 })
     val subPagerCtrl = rememberSyncedPagerController(pagerState)
-    val beyondCount = rememberStagedBeyondPageCount(3)
+    val outerPager = LocalMainPagerState.current
+    val beyondCount = rememberStagedBeyondPageCount(
+        maxBeyond = 3,
+        paused = outerPager.isNavigating ||
+            outerPager.pagerState.isScrollInProgress ||
+            outerPager.pagerState.settledPage != mainPageIndex
+    )
 
     val openHomeworkContextMenu: (UiHomework, Boolean) -> Unit = { hw, isArchive ->
         haptic("medium")

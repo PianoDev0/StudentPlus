@@ -51,6 +51,8 @@ class MainPagerState(
     var lastChangeWasProgrammatic by mutableStateOf(false)
         private set
 
+    var precomposedBeyondCount by mutableIntStateOf(Int.MAX_VALUE)
+
     private var navJob: Job? = null
 
     fun markUserScrollStarted() {
@@ -68,9 +70,13 @@ class MainPagerState(
         navJob = coroutineScope.launch {
             val myJob = coroutineContext.job
             try {
-                if (animatePageChanges()) {
+                val distance = abs(targetIndex - pagerState.currentPage)
+                val coversTarget = distance <= 1 || distance <= precomposedBeyondCount
+                if (animatePageChanges() && coversTarget) {
                     pagerState.springAnimateToPage(targetIndex)
                 } else {
+                    // Skip uncomposed intermediate tabs (e.g. Marks/Chat when jumping 0 -> 3 right after load)
+                    // so spring animation never stalls compiling multiple heavy screens mid-flight.
                     pagerState.scrollToPage(targetIndex)
                 }
             } finally {
@@ -361,14 +367,18 @@ fun SyncSubPagerDirectionalEntry(
 val LocalSplashActive = compositionLocalOf { false }
 
 @Composable
-fun rememberStagedBeyondPageCount(maxBeyond: Int, stepDelayMs: Long = 160L): Int {
+fun rememberStagedBeyondPageCount(
+    maxBeyond: Int,
+    stepDelayMs: Long = 160L,
+    paused: Boolean = false
+): Int {
     val transitionRunning = LocalNavTransitionScope.current.isRunning
     val splashActive = LocalSplashActive.current
     val count = remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(transitionRunning, splashActive, maxBeyond) {
-        if (!transitionRunning && !splashActive && count.intValue < maxBeyond) {
-            // Wait for splash/loading shimmer to finish and settle, then warm up ONE tab at a time
+    LaunchedEffect(transitionRunning, splashActive, paused, maxBeyond) {
+        if (!transitionRunning && !splashActive && !paused && count.intValue < maxBeyond) {
+            // Wait for splash/loading shimmer and active swipes to settle, then warm up ONE tab at a time
             // so heavy screens never stall animations or block a single frame together.
             while (count.intValue < maxBeyond) {
                 delay(if (count.intValue == 0) 120L else stepDelayMs)

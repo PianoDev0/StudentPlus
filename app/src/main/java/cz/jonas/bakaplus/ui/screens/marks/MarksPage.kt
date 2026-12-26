@@ -99,6 +99,7 @@ import cz.jonas.bakaplus.ui.components.MarksSubjectsSkeleton
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.matchesSearch
+import cz.jonas.bakaplus.ui.navigation.LocalMainPagerState
 import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
 import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
 import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
@@ -209,7 +210,13 @@ fun MarksPage(
     val pagerState = rememberPagerState(initialPage = initialSubTab, pageCount = { 3 })
     val subPagerCtrl = rememberSyncedPagerController(pagerState)
     val subjectsListState = rememberLazyListState()
-    val beyondCount = rememberStagedBeyondPageCount(2)
+    val outerPager = LocalMainPagerState.current
+    val beyondCount = rememberStagedBeyondPageCount(
+        maxBeyond = 2,
+        paused = outerPager.isNavigating ||
+            outerPager.pagerState.isScrollInProgress ||
+            outerPager.pagerState.settledPage != mainPageIndex
+    )
     var expandedSubject by remember { mutableStateOf<String?>(null) }
     var selectedMark by remember { mutableStateOf<Pair<String, UiMarkEntry>?>(null) }
     var selectedCertificate by remember { mutableStateOf<CertificateTerm?>(null) }
