@@ -55,8 +55,8 @@ data class SubNavItem(
 )
 
 /**
- * Plovoucí podnavigace s viditelným pozadím, držením/posouváním prstu (scrubbing)
- * přes záložky a zámkem swipu pro rodičovský HorizontalPager.
+ * Floating sub-navigation bar with a visible background, touch-drag scrubbing
+ * across tabs, and swipe lock for the parent HorizontalPager.
  */
 @Composable
 fun SubNavPillBar(

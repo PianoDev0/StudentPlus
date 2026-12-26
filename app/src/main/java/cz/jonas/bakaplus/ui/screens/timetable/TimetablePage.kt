@@ -775,7 +775,7 @@ fun TimetablePage(
                                 ),
                             horizontalArrangement = Arrangement.spacedBy(gapDp)
                         ) {
-                            // Levý sloupec dní (stejný styl jako u běžného rozvrhu)
+                            // Left day column (matches regular timetable styling)
                             Column(
                                 modifier = Modifier.width(40.dp),
                                 verticalArrangement = Arrangement.spacedBy(gapDp)
@@ -850,7 +850,7 @@ fun TimetablePage(
                                 }
                             }
 
-                            // Pravá část mřížky: tlumená hlavička hodin a prázdné dny s popisem (jako u volného dne)
+                            // Right grid section: muted period header and empty days with description (free day style)
                             Column(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(gapDp)
@@ -936,7 +936,7 @@ fun TimetablePage(
                             ),
                         horizontalArrangement = Arrangement.spacedBy(gapDp)
                     ) {
-                        // Levý sloupec dní (pevně připnutý)
+                        // Pinned left day column
                         Column(
                             modifier = Modifier.width(40.dp),
                             verticalArrangement = Arrangement.spacedBy(gapDp)
@@ -1011,7 +1011,7 @@ fun TimetablePage(
                             }
                         }
 
-                        // Pravá horizontálně posuvná mřížka — nativní MiuixOverscrollEffect na fling i drag!
+                        // Horizontally scrollable right grid — native MiuixOverscrollEffect on fling and drag
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -1047,7 +1047,7 @@ fun TimetablePage(
                                     },
                                 verticalArrangement = Arrangement.spacedBy(gapDp)
                             ) {
-                                // Hlavička hodin (čísla a časy)
+                                // Period header (numbers and times)
                                 Row(horizontalArrangement = Arrangement.spacedBy(gapDp)) {
                                     val hBg = if (sem.isDark) Color(0xFF232329) else Color(0xFFF1F5F9)
                                     val hBorder = cardBorder.copy(alpha = 0.7f)
@@ -1081,7 +1081,7 @@ fun TimetablePage(
                                     }
                                 }
 
-                                // Řádky dní (včetně prázdninových/ředitelských uvnitř horizontalScroll)
+                                // Day rows (including holiday / director days inside horizontalScroll)
                                 precomputedRows.forEach { row ->
                                     if (row.isFreeDay) {
                                         val todayFg = if (sem.isDark) Color.White else Color(0xFF111827)
@@ -1264,7 +1264,7 @@ fun TimetablePage(
     }
 
     if (windowLayout.isExpandedWidth) {
-        // Landscape / tablet 2-column layout s plně přizpůsobitelným Control-Center panelem widgetů
+        // Landscape / tablet 2-column layout with customizable Control-Center widget panel
         Row(
             modifier = Modifier
                 .fillMaxSize()
@@ -1590,13 +1590,13 @@ fun TimetablePage(
         }
     }
 
-    // Sdílený kontextový list pro podržení na hodině nebo widgetu spojů
+    // Shared context menu sheet for long-press on a lesson or transit widget
     StudentContextMenuSheet(
         state = contextMenuState,
         onDismiss = { contextMenuState = null }
     )
 
-    // Plnohodnotný modal spojů 1:1 podle TransitCard.svelte
+    // Full transit modal 1:1 with TransitCard.svelte
     TransitBottomSheet(
         show = showTransitSheet,
         uiState = uiState,
@@ -1731,7 +1731,7 @@ private fun TransitBottomSheet(
                 }
             }
 
-            // Segmented mode pills (Do školy / Po škole / Teď)
+            // Segmented mode pills (Morning / After school / Now)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2074,7 +2074,7 @@ private fun TransitBottomSheet(
                 }
             }
 
-            // Footer actions (Aktualizovat + Nastavit zastávky + icon-only IDOS/cp.sk link)
+            // Footer actions (Refresh + Configure stops + icon-only IDOS/cp.sk link)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

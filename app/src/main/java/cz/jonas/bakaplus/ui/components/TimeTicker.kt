@@ -15,8 +15,8 @@ import java.time.Instant
 import java.time.temporal.ChronoUnit
 
 /**
- * Vrací aktuální čas zaokrouhlený na minutu a automaticky se aktualizuje
- * přesně na přelomu každé minuty a okamžitě při návratu aplikace do popředí (ON_RESUME).
+ * Returns the current time rounded to the minute and automatically updates
+ * right at each minute boundary and immediately on app resume (ON_RESUME).
  */
 @Composable
 fun rememberCurrentMinute(): Instant {

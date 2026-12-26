@@ -50,7 +50,7 @@ data class ToastMessage(
 )
 
 /**
- * Vlastní pilulkové toasty podle Toasts.svelte s GPU graphicsLayer animací.
+ * Custom pill-style toasts matching Toasts.svelte with GPU graphicsLayer animation.
  */
 @Composable
 fun StudentToastHost(

@@ -785,7 +785,7 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
             }
         } else if (data != null) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Horní posuvný výběr dnů (1:1 se StravaView.svelte)
+                // Top scrollable day picker (1:1 with StravaView.svelte)
                 if (uiDays.isNotEmpty()) {
                     Box(
                         modifier = Modifier
@@ -905,7 +905,7 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
                         }
                     }
 
-                    // Hlavička jídelny
+                    // Canteen header
                     item(key = "strava_header") {
                         FastCard(Modifier.fillMaxWidth()) {
                             Row(
@@ -1036,7 +1036,7 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     verticalAlignment = Alignment.Top
                                 ) {
-                                    // Levý kruh dne (1:1 se StravaView.svelte)
+                                    // Left day circle (1:1 with StravaView.svelte)
                                     Box(modifier = Modifier.padding(top = 4.dp).size(44.dp)) {
                                         Column(
                                             modifier = Modifier
@@ -1077,7 +1077,7 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
                                         }
                                     }
 
-                                    // Karty jídel pro daný den
+                                    // Meal cards for the selected day
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         day.meals.forEach { uiMeal ->
                                             val meal = uiMeal.raw
@@ -1813,7 +1813,7 @@ fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding:
                             }
                         }
                     } else if (activeTab == 0) {
-                        // Neřešené dny k rychlému předvyplnění
+                        // Unexcused days for quick pre-fill
                         if (unsolvedDays.isNotEmpty()) {
                             item(key = "unsolved_quick_pick") {
                                 Column(
@@ -1883,7 +1883,7 @@ fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding:
                             }
                         }
 
-                        // Příjemce (třídní učitel / výběr ze seznamu)
+                        // Recipient (homeroom teacher / picker)
                         item(key = "excuse_recipient") {
                             Box(modifier = Modifier.fillMaxWidth()) {
                                 Row(
@@ -1970,7 +1970,7 @@ fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding:
                             }
                         }
 
-                        // Hlavní formulář
+                        // Main form
                         item(key = "excuse_form") {
                             Column(
                                 modifier = Modifier
@@ -1981,7 +1981,7 @@ fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding:
                                     .padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                // Přepínač: Celý den / Vyučovací hodiny
+                                // Mode toggle: Full day / Lessons
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -2016,7 +2016,7 @@ fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding:
                                     }
                                 }
 
-                                // Rychlý výběr dne
+                                // Quick day picker
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -2264,7 +2264,7 @@ fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding:
                                     }
                                 }
 
-                                // Důvod omluvenky
+                                // Excuse reason
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(
                                         text = "Rychlý důvod",
@@ -2443,7 +2443,7 @@ fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding:
                             )
                         }
                     } else {
-                        // Tab 1: Odeslané omluvenky + přehled absence po dnech
+                        // Tab 1: Sent excuses + daily absence summary
                         item(key = "history_sent_header") {
                             Text(
                                 text = "Odeslané omluvenky",
@@ -3183,7 +3183,7 @@ fun SettingsScreen(
     val activeSchool = uiState.linkedAccounts.firstOrNull { it.id == uiState.activeAccountId }
         ?: uiState.linkedAccounts.firstOrNull()
 
-    // Inline states for Centrální účet (edit profile, verify e-mail, delete account)
+    // Inline states for central account (edit profile, verify e-mail, delete account)
     var showEditProfile by remember { mutableStateOf(false) }
     var editDisplayName by remember { mutableStateOf("") }
     var editUsername by remember { mutableStateOf("") }
@@ -3269,7 +3269,7 @@ fun SettingsScreen(
                 bottom = innerPadding.calculateBottomPadding() + 28.dp
             )
         ) {
-            // 1. Centrální účet Student+ / Jednorázový režim
+            // 1. Central Student+ account / One-time mode
             item(key = "hdr_central", contentType = "header") {
                 Column {
                     SettingsSectionHeader(
@@ -3625,7 +3625,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. Vzhled a chování
+            // 2. Appearance and behavior
             item(key = "hdr_appearance", contentType = "header") {
                 Column {
                     Spacer(sectionGap)
@@ -3726,7 +3726,7 @@ fun SettingsScreen(
                 )
             }
 
-            // 3. Widgety a prvky na stránce
+            // 3. Dashboard widgets and elements
             item(key = "hdr_widgets", contentType = "header") {
                 Column {
                     Spacer(sectionGap)
@@ -3851,7 +3851,7 @@ fun SettingsScreen(
                 )
             }
 
-            // 4. Výpočty a Simulátor
+            // 4. Calculations and simulator
             item(key = "hdr_calc", contentType = "header") {
                 Column {
                     Spacer(sectionGap)
@@ -3882,7 +3882,7 @@ fun SettingsScreen(
                 )
             }
 
-            // 5. Soukromí a zabezpečení
+            // 5. Privacy and security
             item(key = "hdr_privacy", contentType = "header") {
                 Column {
                     Spacer(sectionGap)
@@ -3950,7 +3950,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 6. Notifikace účtu na tomto zařízení
+            // 6. Account notifications on this device
             if (!uiState.isGuest) {
                 item(key = "hdr_notif", contentType = "header") {
                     Column {
@@ -4333,7 +4333,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 8. Data a Záloha
+            // 8. Data and backup
             item(key = "sec_backup", contentType = "card") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Spacer(sectionGap)

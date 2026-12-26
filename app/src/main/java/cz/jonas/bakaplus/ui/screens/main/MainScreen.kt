@@ -149,7 +149,7 @@ fun MainScreen(
 
     val visibleSlots = remember(showChatInNavbar) {
         if (showChatInNavbar) {
-            // Chat uprostřed (stejně jako Svelte: dashboard, marks, chat, homeworks, menu)
+            // Chat centered in bottom bar (matches Svelte: dashboard, marks, chat, homeworks, menu)
             listOf(NavSlot.TIMETABLE, NavSlot.MARKS, NavSlot.CHAT, NavSlot.HOMEWORKS, NavSlot.MENU)
         } else {
             listOf(NavSlot.TIMETABLE, NavSlot.MARKS, NavSlot.HOMEWORKS, NavSlot.MENU)
@@ -211,7 +211,7 @@ fun MainScreen(
                         }
                         viewModel.selectMainPage(mapped)
                     }
-                    // Při odchodu z Menu se podsekce resetuje, takže návrat na Menu neotevře starý tab
+                    // Reset subsection when leaving Menu so returning to Menu doesn't reopen a stale sub-tab
                     val activeDeepTab = viewModel.uiState.value.pendingDeepLink?.targetTab
                     val deepLinkTargetsMenu = activeDeepTab == "komens" || activeDeepTab == "absence" || activeDeepTab == "transit" || activeDeepTab == "chat"
                     if (page == menuIdx) {
@@ -494,7 +494,7 @@ fun MainScreen(
                     }
                 }
 
-                // Account Switcher Bottom Sheet hostován přímo v MainScreen Scaffoldu (černý modal!)
+                // Account Switcher Bottom Sheet hosted directly inside MainScreen Scaffold
                 AccountSwitcherSheet(
                     uiState = uiState,
                     viewModel = viewModel,

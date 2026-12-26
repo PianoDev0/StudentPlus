@@ -1002,13 +1002,13 @@ private fun TransitIdosPlannerTab(
                             }
                         }
 
-                        // Odjezd/Příjezd + Datum + Čas row
+                        // Departure/Arrival + Date + Time row
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // Segmented Odjezd / Příjezd pill
+                            // Segmented Departure / Arrival pill
                             Row(
                                 modifier = Modifier
                                     .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(9.dp))
@@ -2449,7 +2449,7 @@ private fun TransitSettingsTab(
             }
         }
 
-        // Výchozí chování na Přehledu
+        // Default behavior on Dashboard
         item {
             FastCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2509,7 +2509,7 @@ private fun TransitSettingsTab(
             }
         }
 
-        // Ranní spoje do školy
+        // Morning connections to school
         item {
             FastCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(bottom = if (cfg.morningEnabled) 12.dp else 0.dp)) {
@@ -2569,7 +2569,7 @@ private fun TransitSettingsTab(
             }
         }
 
-        // Konec vyučování a oběd
+        // End of school and lunch buffer
         item {
             FastCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(bottom = 12.dp)) {
@@ -2718,7 +2718,7 @@ private fun TransitSettingsTab(
             }
         }
 
-        // Filtry a zobrazení spojů
+        // Connection filters and display options
         item {
             FastCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

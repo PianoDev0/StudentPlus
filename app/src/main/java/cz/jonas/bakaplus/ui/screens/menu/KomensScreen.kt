@@ -423,7 +423,7 @@ fun KomensScreen(
         )
     }
 
-    // Fullscreen detail zprávy — přehledné čtení přes celou obrazovku s výběrem textu a přílohami
+    // Fullscreen message detail — readable view with text selection and attachments
     val openMsg = selectedMessage
     if (openMsg != null) {
         val m = openMsg
@@ -444,7 +444,7 @@ fun KomensScreen(
                     .statusBarsPadding()
                     .navigationBarsPadding()
             ) {
-                // Horní lišta s návratem a kopírováním
+                // Top bar with back and copy actions
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -518,7 +518,7 @@ fun KomensScreen(
                         .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f))
                 )
 
-                // Scrollovatelný obsah přes celou zbývající výšku
+                // Scrollable content filling remaining height
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -646,7 +646,7 @@ fun KomensScreen(
         }
     }
 
-    // Nová zpráva sheet
+    // New message sheet
     KomensComposeSheet(
         show = showComposeSheet,
         uiState = uiState,
@@ -689,7 +689,7 @@ private fun KomensMessageCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.Top
         ) {
-            // Ikonka / avatar s rohovým odznakem (jako MenuKomens.svelte)
+            // Icon / avatar with corner status badge (matches MenuKomens.svelte)
             Box(modifier = Modifier.size(44.dp)) {
                 Box(
                     modifier = Modifier
@@ -714,7 +714,7 @@ private fun KomensMessageCard(
                     }
                 }
 
-                // Rohový status odznak
+                // Corner status badge
                 when {
                     needsConfirm -> {
                         Box(
@@ -939,7 +939,7 @@ private fun KomensComposeSheet(
                 .imePadding()
                 .navigationBarsPadding()
         ) {
-            // Minimalistický Gmail-like horní bar se šipkou zpět a tlačítkem Odeslat přímo vpravo
+            // Minimalist Gmail-like top bar with back arrow and Send action on the right
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1005,7 +1005,7 @@ private fun KomensComposeSheet(
 
             Box(Modifier.fillMaxWidth().height(0.6.dp).background(dividerCol))
 
-            // Scrollovatelné čisté řádky bez šedých krabiček (Gmail styl)
+            // Scrollable clean rows without gray cards (Gmail style)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1055,7 +1055,7 @@ private fun KomensComposeSheet(
                     Box(Modifier.fillMaxWidth().height(0.6.dp).background(dividerCol))
                 }
 
-                // Řádek "Komu" s vybranými příjemci jako čipy + dropdown
+                // "To" row with selected recipients as chips + dropdown
                 Box(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
@@ -1251,7 +1251,7 @@ private fun KomensComposeSheet(
 
                 Box(Modifier.fillMaxWidth().height(0.6.dp).background(dividerCol))
 
-                // Předmět přímo na pozadí bez krabičky
+                // Subject field directly on background without card chrome
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1281,7 +1281,7 @@ private fun KomensComposeSheet(
 
                 Box(Modifier.fillMaxWidth().height(0.6.dp).background(dividerCol))
 
-                // Tělo zprávy přes celou zbývající obrazovku
+                // Message body filling the remaining screen height
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1309,7 +1309,7 @@ private fun KomensComposeSheet(
                 }
             }
 
-            // Nenápadná spodní lišta s počtem znaků a smazáním konceptu (jen pokud je něco napsané)
+            // Subtle bottom bar with character count and discard draft action (shown only when text is entered)
             if (title.isNotEmpty() || body.isNotEmpty()) {
                 Box(Modifier.fillMaxWidth().height(0.6.dp).background(dividerCol))
                 Row(

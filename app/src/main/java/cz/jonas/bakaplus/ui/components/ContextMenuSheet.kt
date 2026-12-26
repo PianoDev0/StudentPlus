@@ -50,7 +50,7 @@ data class ContextMenuState(
 )
 
 /**
- * Sdílený spodní kontextový list pro dlouhé podržení (1:1 s ContextMenuModal.svelte).
+ * Shared bottom context menu sheet for long-press actions (1:1 with ContextMenuModal.svelte).
  */
 @Composable
 fun StudentContextMenuSheet(

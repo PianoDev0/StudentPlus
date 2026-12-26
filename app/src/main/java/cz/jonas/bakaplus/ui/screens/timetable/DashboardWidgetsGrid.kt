@@ -1052,7 +1052,7 @@ fun TabletWidgetEditorDialog(
                 .fillMaxSize()
                 .background(screenBg)
         ) {
-            // Horní lišta přesně odpovídající výšce MainTopBar (statusBarsPadding + 56.dp)
+            // Top bar matching exact MainTopBar height (statusBarsPadding + 56.dp)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1154,14 +1154,14 @@ fun TabletWidgetEditorDialog(
                 }
             }
 
-            // Přesný 1:1 layout MainScreen + TimetablePage: 76.dp rail vlevo + rozvrh + 268/216.dp widgety
+            // Exact 1:1 MainScreen + TimetablePage layout: 76.dp left rail + timetable + 268/216.dp widgets
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
             ) {
                 Row(modifier = Modifier.fillMaxSize()) {
-                    // Levý rail placeholder přesně kopírující MainNavigationRail (76.dp)
+                    // Left rail placeholder matching MainNavigationRail (76.dp)
                     Column(
                         modifier = Modifier
                             .width(76.dp)
@@ -1187,7 +1187,7 @@ fun TabletWidgetEditorDialog(
                         }
                     }
 
-                    // Obsahový prostor přesně odpovídající TimetablePage
+                    // Content area matching TimetablePage
                     Row(
                         modifier = Modifier
                             .weight(1f)
@@ -1200,7 +1200,7 @@ fun TabletWidgetEditorDialog(
                             ),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // Levý sloupec: 1:1 rozměrový náhled reálného rozvrhu (stejné 40.dp / 34.dp / 6.dp / square cell)
+                        // Left column: 1:1 sized preview of the real timetable (same 40.dp / 34.dp / 6.dp / square cell)
                         Column(
                             modifier = Modifier
                                 .weight(1f)
@@ -1208,7 +1208,7 @@ fun TabletWidgetEditorDialog(
                                 .alpha(0.72f),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            // Lišta týdne (přesně 40.dp jako weekBarContent)
+                            // Week bar (exact 40.dp matching weekBarContent)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1228,7 +1228,7 @@ fun TabletWidgetEditorDialog(
                                 Text("›", fontSize = 16.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                             }
 
-                            // Mřížka rozvrhu se stejnou geometrií jako TimetablePage.gridContent
+                            // Timetable grid using the same geometry as TimetablePage.gridContent
                             BoxWithConstraints(
                                 modifier = Modifier
                                     .weight(1f)
@@ -1319,7 +1319,7 @@ fun TabletWidgetEditorDialog(
                                         modifier = Modifier.fillMaxSize().clipToBounds(),
                                         horizontalArrangement = Arrangement.spacedBy(gapDp)
                                     ) {
-                                        // Levý sloupec dní (stejných 40.dp jako TimetablePage)
+                                        // Left day column (same 40.dp as TimetablePage)
                                         Column(
                                             modifier = Modifier.width(dayColWidth),
                                             verticalArrangement = Arrangement.spacedBy(gapDp)
@@ -1358,7 +1358,7 @@ fun TabletWidgetEditorDialog(
                                             }
                                         }
 
-                                        // Čtvercové buňky hodin přesně jako TimetablePage (cellSizeDp × cellSizeDp)
+                                        // Square lesson cells matching TimetablePage (cellSizeDp × cellSizeDp)
                                         Column(
                                             modifier = Modifier
                                                 .weight(1f)
@@ -1445,7 +1445,7 @@ fun TabletWidgetEditorDialog(
                             }
                         }
 
-                        // Pravý sloupec: 1:1 Control-Center panel widgetů zarovnaný přesně na y=0 s lištou týdne
+                        // Right column: 1:1 Control-Center widget panel aligned at y=0 with the week bar
                         Column(
                             modifier = Modifier
                                 .width(if (isTabletWidth) 268.dp else 216.dp)
@@ -1481,7 +1481,7 @@ fun TabletWidgetEditorDialog(
                     }
                 }
 
-                // Plovoucí panel pro přidání odebraných widgetů (nikdy neposouvá náhled ani widgety)
+                // Floating tray for adding removed widgets (never shifts preview or widgets)
                 androidx.compose.animation.AnimatedVisibility(
                     visible = showAddTray && missingWidgets.isNotEmpty(),
                     modifier = Modifier
@@ -2379,7 +2379,7 @@ private fun MealWidgetCard(
                 }
             }
         } else if (!isTall && isNarrow) {
-            // 1x1: kompaktní oběd + krátký název nebo stav
+            // 1x1: compact lunch + short name or status
             Column(
                 modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.Center
@@ -2402,7 +2402,7 @@ private fun MealWidgetCard(
                 )
             }
         } else if (!isTall) {
-            // 2x1: přehledný řádek s dnešním obědem a kreditem
+            // 2x1: clean row with today's lunch and credit
             Row(
                 modifier = Modifier.fillMaxSize().padding(horizontal = if (compactText) 10.dp else 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -2453,7 +2453,7 @@ private fun MealWidgetCard(
                 }
             }
         } else {
-            // 1x2 & 2x2: plný detail oběda + případné další objednané položky + kredit
+            // 1x2 & 2x2: full lunch detail + extra ordered items + credit
             Column(
                 modifier = Modifier.fillMaxSize().padding(11.dp),
                 verticalArrangement = Arrangement.SpaceBetween

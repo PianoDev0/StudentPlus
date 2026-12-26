@@ -497,7 +497,7 @@ fun AccountSwitcherSheet(
                     }
                 }
 
-                // 2-column summary grid: Škola + Strava.cz
+                // 2-column summary grid: School + Strava.cz
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)

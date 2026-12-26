@@ -218,7 +218,7 @@ fun AbsenceScreen(
                         }
                     }
                 } else if (activeTab == 0) {
-                    // 2x2 Summary Cards (stejné jako MenuAbsence.svelte)
+                    // 2x2 Summary Cards (matches MenuAbsence.svelte)
                     item(key = "absence_totals") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -232,7 +232,7 @@ fun AbsenceScreen(
                         }
                     }
 
-                    // Varovný banner pro neřešené hodiny + tlačítko Omluvit (pokud canExcuse)
+                    // Warning banner for unexcused lessons + Excuse button (when canExcuse)
                     if (totals[2] > 0) {
                         item(key = "absence_unsolved_banner") {
                             Row(
@@ -348,7 +348,7 @@ fun AbsenceScreen(
                                         }
                                     }
 
-                                    // Horizontální řada čtvercových dlaždic hodin (jako MenuAbsence.svelte)
+                                    // Horizontal row of square lesson tiles (matches MenuAbsence.svelte)
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -403,7 +403,7 @@ fun AbsenceScreen(
                                         }
                                     }
 
-                                    // Inline detail vybrané hodiny
+                                    // Inline detail for selected lesson
                                     val selectedLesson = tiles.withIndex().firstOrNull { (idx, les) ->
                                         selectedTileKey == "${detail.date}_${idx}_${les.hourCaption}"
                                     }?.value
@@ -448,7 +448,7 @@ fun AbsenceScreen(
                         }
                     }
                 } else {
-                    // Tab Předměty (ikona předmětu, %, >25% badge, progress bar, 3 sloupce Chyběl / Pozdě / Celkem)
+                    // Subjects tab (subject icon, %, >25% badge, progress bar, 3 columns: Absent / Late / Total)
                     val thresholdPct = (absence.percentageThreshold * 100.0).roundToInt().coerceAtLeast(1)
                     if (absence.absencesPerSubject.isEmpty()) {
                         item {

@@ -86,8 +86,8 @@ internal object RemoteImageCache {
 }
 
 /**
- * Lehký bez-závislostní loader obrázků (profilovky, bannery v Qeru) nad existujícím OkHttpClientem + LRU cache.
- * Používá ImageDecoder (API 31+) pro automatickou korekci EXIF orientace a podporu WebP/HEIF/AVIF.
+ * Lightweight dependency-free image loader (avatars, Qero banners) on top of the existing OkHttpClient + LRU cache.
+ * Uses ImageDecoder (API 31+) for automatic EXIF orientation correction and WebP/HEIF/AVIF support.
  */
 @Composable
 fun RemoteImage(

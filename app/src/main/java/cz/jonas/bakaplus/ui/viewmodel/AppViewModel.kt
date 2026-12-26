@@ -897,7 +897,7 @@ class AppViewModel(
 
             val targetUserId = settings.activeUserId
 
-            // Rychlý offline start z cache bez čekání na síť nebo Qero
+            // Fast offline boot from cache without waiting for network or Qero
             if (!studentApp.networkMonitor.checkOnlineNow()) {
                 bootedOffline = true
                 val cachedSession = repo.getCachedSession(targetUserId)
@@ -918,8 +918,8 @@ class AppViewModel(
                 return@launch
             }
 
-            // Paralelní start: getSessionMe + fetchDashboard + fetchTimetable běží současně (šetří 1 celý RTT).
-            // SWR jen pro dashboard (známky, úkoly, Komens); rozvrh zůstává přísně network-first (emptyList až do odpovědi sítě).
+            // Parallel startup: getSessionMe + fetchDashboard + fetchTimetable run concurrently (saves 1 full RTT).
+            // SWR for dashboard only (marks, homeworks, Komens); timetable stays strictly network-first (emptyList until network responds).
             val cachedSessionHint = repo.getCachedSession(targetUserId)
             val hintedAccId = if (cachedSessionHint != null) resolveAccountId(cachedSessionHint, settings.activeAccountId) else ""
             if (cachedSessionHint != null && hintedAccId.isNotBlank()) {
@@ -950,7 +950,7 @@ class AppViewModel(
                         if (accId.isNotBlank()) {
                             registerPushIfPossible(token, accId)
                             if (parallelDataAllowed && accId == hintedAccId && earlyDashDef != null && earlyTtDef != null) {
-                                // Progresivní publikace výsledků z paralelního startu — rozvrh hned, jak dorazí ze sítě
+                                // Progressive publish from parallel startup — render timetable as soon as it arrives from network
                                 var liveDash = rawDashboard
                                 var liveTt = _uiState.value.timetableDays
                                 val ttJob = launch {
@@ -1623,7 +1623,7 @@ class AppViewModel(
                 var hadError = false
                 var dashSucceeded = false
 
-                // Progresivní publikace — rozvrh se vykreslí hned po příchodu, nečeká na pomalejší dashboard
+                // Progressive publish — render timetable immediately on arrival without waiting for slower dashboard
                 val ttPublishJob = launch {
                     val ttRes = ttDef.await()
                     if (_uiState.value.activeAccountId != accountId) return@launch
@@ -1743,7 +1743,7 @@ class AppViewModel(
             val type = if (permanent) "permanent" else "actual"
             val cacheKey = if (permanent) "permanent" else (dateIso ?: "actual")
 
-            // Network-first — lokální cache se použije jen jako fallback při chybě/offline
+            // Network-first — local cache is used only as a fallback on error/offline
             repo.fetchTimetable(token, accountId, type, dateIso)
                 .onSuccess { days ->
                     if (_uiState.value.activeAccountId != accountId) return@onSuccess

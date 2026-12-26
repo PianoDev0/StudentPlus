@@ -390,7 +390,7 @@ fun LoginScreen(
                         }
                     }
                 } else {
-                    // Sliding pill tab switcher (Přihlášení | Registrace) or back header
+                    // Sliding pill tab switcher (Login | Register) or back header
                     if (mode == 0 || mode == 1) {
                         BoxWithConstraints(
                             modifier = Modifier
@@ -848,7 +848,7 @@ fun LoginScreen(
                     }
                 }
 
-                // Footer: Centrální účet & zabezpečení · Jak to funguje?
+                // Footer: central account & security info · How it works?
                 Box(
                     modifier = Modifier
                         .padding(top = 6.dp)

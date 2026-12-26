@@ -141,7 +141,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            // Zpracování App Links (/reset-password, /verify-email) nezávisle na stavu přihlášení
+            // Handle App Links (/reset-password, /verify-email) regardless of auth state
             LaunchedEffect(activeIntent, uiState.isBootstrapped) {
                 if (uiState.isBootstrapped && activeIntent != null) {
                     val i = activeIntent!!
@@ -155,7 +155,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            // Spolehlivý direct z notifikace (cold-start i warm-start) až po dokončení bootstrapu a přihlášení
+            // Reliable notification deep-link routing (cold-start and warm-start) once bootstrapped and authenticated
             LaunchedEffect(activeIntent, uiState.isBootstrapped, uiState.isAuthenticated) {
                 if (uiState.isBootstrapped && uiState.isAuthenticated && activeIntent != null) {
                     val i = activeIntent!!
@@ -382,7 +382,7 @@ class MainActivity : AppCompatActivity() {
                         onDismiss = viewModel::dismissUpdateModal
                     )
 
-                    // Vlastní pilulkové toasty přes celou aplikaci (místo Android Toast)
+                    // Custom pill-style toast host across the whole app (replaces Android Toast)
                     StudentToastHost(
                         toasts = toasts,
                         onDismiss = viewModel::dismissToast,

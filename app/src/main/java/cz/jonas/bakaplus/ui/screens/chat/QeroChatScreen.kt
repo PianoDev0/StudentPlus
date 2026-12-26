@@ -2365,7 +2365,7 @@ private fun QeroThreadView(
             }
     }
 
-    // Počáteční skok dolů + kotvení při prepend starších zpráv + scroll na novou zprávu
+    // Initial scroll to bottom + anchor on older-message prepend + scroll to new message
     LaunchedEffect(chatId, messages.size, messages.firstOrNull()?.id, messages.lastOrNull()?.id, qero.loadingMessagesByChat[chatId], hasMore) {
         val newest = messages.lastOrNull()
         val oldest = messages.firstOrNull()
@@ -2391,7 +2391,7 @@ private fun QeroThreadView(
             return@LaunchedEffect
         }
 
-        // Během programatického skoku (citace / první zpráva) nesmíme kotvit zpět dolů
+        // Do not anchor back to bottom during programmatic jumps (reply quote / first message)
         if (isJumpingToMessage) {
             prevFirstMsgId = oldest?.id
             prevMsgCount = messages.size
@@ -2399,7 +2399,7 @@ private fun QeroThreadView(
             return@LaunchedEffect
         }
 
-        // Prepend starších zpráv — udrž uživatele na stejné zprávě včetně odstranění loader položky
+        // Older messages prepended — keep user anchored on the same message even when loader row disappears
         if (messages.size > prevMsgCount && oldest?.id != prevFirstMsgId && newest?.id == lastNewestMsgId && prevMsgCount > 0) {
             val added = messages.size - prevMsgCount
             val headerDelta = if (prevHasMore && !hasMore) -1 else if (!prevHasMore && hasMore) 1 else 0
@@ -2412,7 +2412,7 @@ private fun QeroThreadView(
             return@LaunchedEffect
         }
 
-        // Nová zpráva na konci
+        // New message at the end
         if (newest != null && newest.id != lastNewestMsgId) {
             lastNewestMsgId = newest.id
             val isOwn = newest.authorId == myId
@@ -2437,7 +2437,7 @@ private fun QeroThreadView(
         }
     }
 
-    // Při otevření klávesnice posuň na poslední zprávu (izolovaný composable, aby IME nerekomponoval celý chat!)
+    // Scroll to the latest message when the keyboard opens (isolated composable so IME does not recompose the whole chat)
     val imeTargetIdx = if (messages.isNotEmpty()) {
         messages.lastIndex + (if (hasMore) 1 else 0) + (if (typingUsers.isNotEmpty()) 1 else 0)
     } else -1
@@ -2478,7 +2478,7 @@ private fun QeroThreadView(
             .background(threadBg)
             .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
     ) {
-        // Messages list pod průsvitným blur panelem nahoře i dole
+        // Messages list beneath the translucent blur panels at top and bottom
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -2894,7 +2894,7 @@ private fun QeroThreadView(
                 }
             }
 
-        // Horní panel (s volitelným frosted blur efektem jako spodní lišta)
+        // Top panel (with optional frosted blur matching the bottom bar)
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -2943,7 +2943,7 @@ private fun QeroThreadView(
                     )
                     Spacer(Modifier.width(4.dp))
                 }
-                // Název kontaktu + Android DropdownMenu kanálů s ikonami
+                // Contact name + Android channel DropdownMenu with icons
                 Box(modifier = Modifier.weight(1f)) {
                     Column(
                         modifier = Modifier
@@ -3154,7 +3154,7 @@ private fun QeroThreadView(
                     }
                 }
 
-                // 3 tečky — Android overflow menu
+                // 3-dot Android overflow menu
                 Box {
                     Box(
                         modifier = Modifier
@@ -3280,7 +3280,7 @@ private fun QeroThreadView(
             Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(barBorder))
         }
 
-        // Spodní panel (reply/edit náhled + composer s volitelným frosted blur efektem)
+        // Bottom panel (reply/edit preview + composer with optional frosted blur)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -3345,7 +3345,7 @@ private fun QeroThreadView(
                 }
             }
 
-            // Composer (1:1 se Svelte, vždy nad klávesnicí)
+            // Composer (1:1 with Svelte, always above keyboard)
             if (contact?.isDisabled == true) {
                 Box(
                     modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -3595,7 +3595,7 @@ private fun QeroContactProfileSheet(
                 }
             }
 
-            // Odznaky uživatele (stejně jako QeroContactModal.svelte)
+            // User badges (matches QeroContactModal.svelte)
             if (!c.deleted && c.badges.isNotEmpty()) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -3624,7 +3624,7 @@ private fun QeroContactProfileSheet(
                 }
             }
 
-            // Stavová zpráva + Na Qero od
+            // Status text + member-since date
             if (hasStatusText || memberSinceLabel.isNotBlank()) {
                 Column(
                     modifier = Modifier
@@ -3671,7 +3671,7 @@ private fun QeroContactProfileSheet(
                 }
             }
 
-            // Kanály s uživatelem včetně ikon, počtu nepřečtených a tlačítka + Kanál / úpravy
+            // User channels with icons, unread counts, and + Channel / edit actions
             if (chats.isNotEmpty() || !c.isDisabled) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
