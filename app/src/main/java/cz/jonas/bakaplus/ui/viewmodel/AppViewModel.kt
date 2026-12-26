@@ -318,7 +318,6 @@ data class AppUiState(
     val includePointMarks: Boolean = false,
     val defaultSimWeight: Int = 1,
     val widgetsPrefs: DashboardWidgetsPrefs = DashboardWidgetsPrefs(),
-    val widgetEditRequested: Boolean = false,
     val notifConfig: AccountNotifConfig = AccountNotifConfig(),
     val latestRelease: LatestReleaseInfo? = null,
     val showUpdateModal: Boolean = false,
@@ -3384,15 +3383,6 @@ class AppViewModel(
         _uiState.update { it.copy(widgetsPrefs = prefs) }
         if (!toastMessage.isNullOrBlank()) notifyToast(toastMessage)
         scheduleCloudSettingsSync()
-    }
-
-    fun requestWidgetEditMode() {
-        _uiState.update { it.copy(activeMenuSection = MenuSection.MAIN, widgetEditRequested = true) }
-        selectMainTabById("dashboard")
-    }
-
-    fun consumeWidgetEditRequest() {
-        _uiState.update { it.copy(widgetEditRequested = false) }
     }
 
     fun updateNotifConfig(cfg: AccountNotifConfig, toastMessage: String? = null) {

@@ -132,6 +132,7 @@ import cz.jonas.bakaplus.system.LocalHaptic
 import cz.jonas.bakaplus.system.findFragmentActivity
 import cz.jonas.bakaplus.ui.components.CardListSkeleton
 import cz.jonas.bakaplus.ui.components.FastCard
+import cz.jonas.bakaplus.ui.screens.timetable.TabletWidgetEditorDialog
 import cz.jonas.bakaplus.ui.components.HistorySkeleton
 import cz.jonas.bakaplus.ui.components.LocalWindowLayout
 import cz.jonas.bakaplus.ui.components.MeasuresSkeleton
@@ -3193,6 +3194,7 @@ fun SettingsScreen(
 
     var verifyCodeInput by remember { mutableStateOf("") }
     var isVerifyingEmail by remember { mutableStateOf(false) }
+    var showWidgetEditor by remember { mutableStateOf(false) }
     var verifyEmailError by remember { mutableStateOf<String?>(null) }
     var resendCooldown by remember { mutableIntStateOf(0) }
 
@@ -3740,9 +3742,9 @@ fun SettingsScreen(
                     FastArrowRow(
                         pos = SettingCardPos.TOP,
                         icon = Icons.Rounded.GridView,
-                        title = "Upravit widgety na Přehledu",
-                        summary = "$activeCount aktivních · přetahování přímo vedle rozvrhu",
-                        onClick = { viewModel.requestWidgetEditMode() }
+                        title = "Editor widgetů na Přehledu",
+                        summary = "$activeCount aktivních · náhled vedle rozvrhu",
+                        onClick = { showWidgetEditor = true }
                     )
                 }
             } else {
@@ -4504,6 +4506,17 @@ fun SettingsScreen(
             }
         }
     }
+
+    TabletWidgetEditorDialog(
+        show = showWidgetEditor,
+        uiState = uiState,
+        isTabletWidth = windowLayout.isTabletWidth,
+        onSave = { updated ->
+            viewModel.setWidgetsPrefs(uiState.widgetsPrefs.withLayout(updated), "Rozložení widgetů uloženo")
+            showWidgetEditor = false
+        },
+        onDismiss = { showWidgetEditor = false }
+    )
 
     val sheetBg = if (sem.isDark) Color.Black else Color.White
 

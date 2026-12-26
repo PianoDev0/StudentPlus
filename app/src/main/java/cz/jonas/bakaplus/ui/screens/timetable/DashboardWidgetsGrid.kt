@@ -23,13 +23,18 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
@@ -43,6 +48,7 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +57,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -66,7 +73,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
+import cz.jonas.bakaplus.system.LocalHaptic
 import cz.jonas.bakaplus.data.model.PinnedTransitConnection
 import cz.jonas.bakaplus.data.model.TimetableHour
 import cz.jonas.bakaplus.data.model.TransitConnection
@@ -243,6 +253,8 @@ fun DashboardWidgetsGrid(
     exporting: Boolean,
     canExportGrid: Boolean,
     isEditing: Boolean = false,
+    showEmbeddedBar: Boolean = true,
+    onDraftTilesChanged: ((List<DashboardWidgetTile>) -> Unit)? = null,
     onEnterEditMode: () -> Unit = {},
     onExitEditMode: (List<DashboardWidgetTile>) -> Unit = {},
     onCancelEditMode: () -> Unit = {},
@@ -263,8 +275,12 @@ fun DashboardWidgetsGrid(
         uiState.transitConfig.fromStop != null &&
         uiState.transitConfig.toStop != null
 
-    // Local draft list while editing live right next to the timetable
+    // Local draft list while editing (kept in sync with external callback if hosted inside Settings dialog)
     var draftTiles by remember(isEditing, tiles) { mutableStateOf(tiles) }
+    val updateDraft: (List<DashboardWidgetTile>) -> Unit = { next ->
+        draftTiles = next
+        onDraftTilesChanged?.invoke(next)
+    }
     var showAddTray by remember(isEditing) { mutableStateOf(false) }
     var activeGesture by remember { mutableStateOf<ActiveWidgetGesture?>(null) }
 
@@ -385,36 +401,40 @@ fun DashboardWidgetsGrid(
                             Icon(Icons.Rounded.Add, contentDescription = "Přidat widget", modifier = Modifier.size(14.dp))
                             Text("Přidat", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                         }
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(neutralSurface)
-                                .clickable {
-                                    onHapticTick()
-                                    draftTiles = DashboardWidgetsPrefs.defaultLayout()
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Výchozí", modifier = Modifier.size(14.dp))
+                        if (showEmbeddedBar) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(neutralSurface)
+                                    .clickable {
+                                        onHapticTick()
+                                        updateDraft(DashboardWidgetsPrefs.defaultLayout())
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = "Výchozí", modifier = Modifier.size(14.dp))
+                            }
                         }
                     }
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(highContrastBg)
-                            .clickable {
-                                onHapticTick()
-                                activeGesture = null
-                                onGestureActiveChanged(false)
-                                onExitEditMode(draftTiles)
-                            }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Icon(Icons.Rounded.Check, contentDescription = null, tint = highContrastFg, modifier = Modifier.size(13.dp))
-                        Text("Hotovo", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = highContrastFg)
+                    if (showEmbeddedBar) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(highContrastBg)
+                                .clickable {
+                                    onHapticTick()
+                                    activeGesture = null
+                                    onGestureActiveChanged(false)
+                                    onExitEditMode(draftTiles)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, tint = highContrastFg, modifier = Modifier.size(13.dp))
+                            Text("Hotovo", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = highContrastFg)
+                        }
                     }
                 }
                 Text(
@@ -442,7 +462,7 @@ fun DashboardWidgetsGrid(
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable {
                                         onHapticTick()
-                                        draftTiles = draftTiles + DashboardWidgetTile(t, t.defaultSize)
+                                        updateDraft(draftTiles + DashboardWidgetTile(t, t.defaultSize))
                                     }
                                     .padding(horizontal = 8.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -516,7 +536,7 @@ fun DashboardWidgetsGrid(
                                 upSeen = true
                                 if (upSeen && !moved) {
                                     latestHaptic()
-                                    draftTiles = latestDraft.filterNot { it.type == removeHit.tile.type }
+                                    updateDraft(latestDraft.filterNot { it.type == removeHit.tile.type })
                                 }
                                 return@awaitEachGesture
                             }
@@ -571,9 +591,9 @@ fun DashboardWidgetsGrid(
                                         }
                                         val nextSize = sizeFromSpans(targetCols, targetRows)
                                         if (nextSize != curTile.size) {
-                                            draftTiles = latestDraft.map {
+                                            updateDraft(latestDraft.map {
                                                 if (it.type == rType) it.copy(size = nextSize) else it
-                                            }
+                                            })
                                             latestHaptic()
                                         }
                                     }
@@ -583,9 +603,9 @@ fun DashboardWidgetsGrid(
                                         if (curTile != null) {
                                             val all = DashboardWidgetSize.ALL
                                             val next = all[(all.indexOf(curTile.size) + 1) % all.size]
-                                            draftTiles = latestDraft.map {
+                                            updateDraft(latestDraft.map {
                                                 if (it.type == rType) it.copy(size = next) else it
-                                            }
+                                            })
                                             latestHaptic()
                                         }
                                     }
@@ -638,7 +658,7 @@ fun DashboardWidgetsGrid(
                                         if (fromIdx != -1 && fromIdx != toIdx) {
                                             val item = curList.removeAt(fromIdx)
                                             curList.add(toIdx, item)
-                                            draftTiles = curList
+                                            updateDraft(curList)
                                             lastSwappedWith = target.tile.type
                                             latestHaptic()
                                         }
@@ -906,34 +926,277 @@ fun DashboardWidgetsGrid(
                 }
             }
         }
+    }
+}
 
-        // Subtle "Upravit widgety" trigger at bottom of tablet sidebar when not editing
-        if (!isEditing) {
+/**
+ * Fullscreen tablet widget editor opened from Settings that visually mimics the real
+ * 2-column timetable layout (read-only timetable preview left + live editable sidebar right).
+ */
+@Composable
+fun TabletWidgetEditorDialog(
+    show: Boolean,
+    uiState: AppUiState,
+    isTabletWidth: Boolean,
+    onSave: (List<DashboardWidgetTile>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    if (!show) return
+    val sem = LocalStudentColors.current
+    val haptic = LocalHaptic.current
+    var draftTiles by remember { mutableStateOf(uiState.widgetsPrefs.effectiveLayout()) }
+    var isGestureActive by remember { mutableStateOf(false) }
+
+    LaunchedEffect(show) {
+        if (show) {
+            draftTiles = uiState.widgetsPrefs.effectiveLayout()
+            isGestureActive = false
+        }
+    }
+
+    val screenBg = if (sem.isDark) Color.Black else MiuixTheme.colorScheme.surface
+    val selectedBg = MiuixTheme.colorScheme.onSurface
+    val selectedFg = if (sem.isDark) Color.Black else Color.White
+    val subtleBorder = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
+    val nowMinute = remember { Instant.now() }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(screenBg)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            // Horní lišta editoru
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable {
-                        onHapticTick()
-                        onEnterEditMode()
-                    }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
+                    .height(54.dp)
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Edit,
-                    contentDescription = null,
-                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.72f),
-                    modifier = Modifier.size(13.dp)
-                )
-                Spacer(Modifier.width(5.dp))
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            haptic("tick")
+                            onDismiss()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Zpět", modifier = Modifier.size(22.dp))
+                }
                 Text(
-                    text = "Upravit widgety",
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.72f)
+                    text = "Editor widgetů · náhled Přehledu",
+                    fontSize = 16.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            haptic("light")
+                            draftTiles = DashboardWidgetsPrefs.defaultLayout()
+                        }
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = "Výchozí",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(selectedBg)
+                        .clickable {
+                            haptic("confirm")
+                            onSave(draftTiles)
+                        }
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Text("Uložit", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = selectedFg)
+                }
+            }
+
+            // 2-sloupcový layout přesně kopírující Přehled na tabletu
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Levý sloupec: zjednodušený živý náhled rozvrhu (pouze pro kontext)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .alpha(0.78f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Lišta týdne
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MiuixTheme.colorScheme.surfaceContainer)
+                            .padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("‹", fontSize = 16.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        Text(
+                            text = if (uiState.isPermanentTimetable) "Stálý rozvrh" else "Aktuální týden",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text("›", fontSize = 16.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    }
+
+                    // Mřížka rozvrhu (skutečné dny/předměty z uiState)
+                    val previewDays = remember(uiState.timetableDays) { uiState.timetableDays.take(5) }
+                    val maxCols = remember(previewDays) {
+                        previewDays.maxOfOrNull { d -> d.hours.count { !it.isEmpty } }?.coerceIn(4, 8) ?: 6
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (sem.isDark) Color(0xFF0A0A0D) else MiuixTheme.colorScheme.surfaceContainer)
+                            .border(1.dp, subtleBorder, RoundedCornerShape(16.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (previewDays.isEmpty()) {
+                            repeat(5) {
+                                Row(
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    repeat(6) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                                .clip(RoundedCornerShape(9.dp))
+                                                .background(if (sem.isDark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.05f))
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            previewDays.forEach { day ->
+                                Row(
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = day.dayName.take(2),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        modifier = Modifier.width(22.dp)
+                                    )
+                                    val filled = day.hours.filter { !it.isEmpty }.take(maxCols)
+                                    if (day.isHoliday || filled.isEmpty()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                                .clip(RoundedCornerShape(9.dp))
+                                                .background(if (sem.isDark) Color.White.copy(alpha = 0.04f) else Color.Black.copy(alpha = 0.04f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = day.description.ifBlank { "Volno" },
+                                                fontSize = 10.5.sp,
+                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                            )
+                                        }
+                                    } else {
+                                        for (i in 0 until maxCols) {
+                                            val h = filled.getOrNull(i)
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .fillMaxHeight()
+                                                    .clip(RoundedCornerShape(9.dp))
+                                                    .background(
+                                                        if (h != null) {
+                                                            if (sem.isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.06f)
+                                                        } else Color.Transparent
+                                                    ),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (h != null) {
+                                                    Text(
+                                                        text = h.subject.ifBlank { h.subjectName }.take(4),
+                                                        fontSize = 10.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Pravý sloupec: skutečný živě editovatelný Control-Center panel widgetů
+                Column(
+                    modifier = Modifier
+                        .width(if (isTabletWidth) 268.dp else 216.dp)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState(), enabled = !isGestureActive),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DashboardWidgetsGrid(
+                        tiles = draftTiles,
+                        uiState = uiState,
+                        nowMinute = nowMinute,
+                        upcomingConnections = uiState.transitConnections,
+                        displayedBus = uiState.pinnedTransit?.connection ?: uiState.recommendedTransit,
+                        activePinned = uiState.pinnedTransit,
+                        isCompactLayout = !isTabletWidth,
+                        exporting = false,
+                        canExportGrid = true,
+                        isEditing = true,
+                        showEmbeddedBar = false,
+                        onDraftTilesChanged = { next -> draftTiles = next },
+                        onGestureActiveChanged = { active -> isGestureActive = active },
+                        onTogglePrivacyBlur = {},
+                        onOpenMarksTab = {},
+                        onOpenHomeworksTab = {},
+                        onOpenKomens = {},
+                        onOpenTransitSheet = {},
+                        onLongClickTransit = {},
+                        onTogglePermanent = {},
+                        onDownloadTimetable = {},
+                        onHapticTick = { haptic("tick") }
+                    )
+                }
             }
         }
     }
