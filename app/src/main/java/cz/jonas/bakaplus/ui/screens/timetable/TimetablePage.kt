@@ -605,22 +605,24 @@ fun TimetablePage(
                     }
                 }
             } else {
+                val permBg = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
+                val permBorder = if (sem.isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.12f)
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     shape = RoundedCornerShape(12.dp),
-                    color = sem.accentBlue.copy(alpha = 0.14f)
+                    color = permBg
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .border(1.dp, sem.accentBlue.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+                            .border(1.dp, permBorder, RoundedCornerShape(12.dp)),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.CalendarMonth,
                             contentDescription = null,
-                            tint = sem.accentBlue,
+                            tint = MiuixTheme.colorScheme.onSurface,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(6.dp))
@@ -628,7 +630,7 @@ fun TimetablePage(
                             text = "Stálý rozvrh",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = sem.accentBlue
+                            color = MiuixTheme.colorScheme.onSurface
                         )
                     }
                 }
@@ -1343,6 +1345,8 @@ fun TimetablePage(
     }
 
     val permanentBtn: @Composable (Modifier) -> Unit = { m ->
+        val activeBtnBg = MiuixTheme.colorScheme.onSurface
+        val activeBtnFg = if (sem.isDark) Color.Black else Color.White
         Surface(
             modifier = m
                 .height(42.dp)
@@ -1352,7 +1356,7 @@ fun TimetablePage(
                     onLoadWeek(0, !uiState.isPermanentTimetable)
                 },
             shape = RoundedCornerShape(12.dp),
-            color = if (uiState.isPermanentTimetable) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh
+            color = if (uiState.isPermanentTimetable) activeBtnBg else MiuixTheme.colorScheme.surfaceContainerHigh
         ) {
             Row(
                 modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
@@ -1362,7 +1366,7 @@ fun TimetablePage(
                 Icon(
                     imageVector = if (uiState.isPermanentTimetable) Icons.Rounded.Home else Icons.Rounded.CalendarMonth,
                     contentDescription = null,
-                    tint = if (uiState.isPermanentTimetable) Color.White else MiuixTheme.colorScheme.onSurface,
+                    tint = if (uiState.isPermanentTimetable) activeBtnFg else MiuixTheme.colorScheme.onSurface,
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(Modifier.width(6.dp))
@@ -1370,7 +1374,7 @@ fun TimetablePage(
                     text = if (uiState.isPermanentTimetable) "Aktuální týden" else "Stálý rozvrh",
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (uiState.isPermanentTimetable) Color.White else MiuixTheme.colorScheme.onSurface,
+                    color = if (uiState.isPermanentTimetable) activeBtnFg else MiuixTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
