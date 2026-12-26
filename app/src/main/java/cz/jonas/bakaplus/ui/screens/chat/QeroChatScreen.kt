@@ -2144,8 +2144,19 @@ private fun QeroImeAutoScrollEffect(
 ) {
     val density = LocalDensity.current
     val imeBottom = WindowInsets.ime.getBottom(density)
+    val prevImeBottom = remember { mutableIntStateOf(imeBottom) }
+    val wasPinnedRef = remember { mutableStateOf(true) }
+
     LaunchedEffect(imeBottom, targetIdx) {
-        if (imeBottom > 0 && targetIdx >= 0 && shouldAutoScroll()) {
+        val prev = prevImeBottom.intValue
+        prevImeBottom.intValue = imeBottom
+        val imeResized = imeBottom != prev
+        if (imeBottom == 0 && prev > 0) {
+            wasPinnedRef.value = shouldAutoScroll()
+        }
+        val shouldStick = shouldAutoScroll() || (imeResized && wasPinnedRef.value)
+        if (targetIdx >= 0 && imeBottom > 0 && shouldStick) {
+            androidx.compose.runtime.withFrameNanos { }
             listState.scrollToItem(targetIdx)
         }
     }
@@ -2351,12 +2362,18 @@ private fun QeroThreadView(
     }
 
     // Seamless infinite scroll — automatically load older pages when scrolling near the top
+    // Guarded by layoutInfo.totalItemsCount > 0 and lastVisible > 0 so an unmeasured list at index 0
+    // after resume/keyboard restore never prematurely prepends older pages and jumps to the top.
     LaunchedEffect(chatId, hasMore, isLoadingOlder, initialScrolledChatId, isJumpingToMessage) {
         if (initialScrolledChatId != chatId || !hasMore || isLoadingOlder || isJumpingToMessage) return@LaunchedEffect
-        snapshotFlow { listState.firstVisibleItemIndex }
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val lastVis = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            Triple(listState.firstVisibleItemIndex, info.totalItemsCount, lastVis)
+        }
             .distinctUntilChanged()
-            .collect { firstIdx ->
-                if (firstIdx <= 5 && hasMore && !isLoadingOlder && !isJumpingToMessage) {
+            .collect { (firstIdx, total, lastVis) ->
+                if (total > 0 && lastVis >= 0 && firstIdx <= 5 && hasMore && !isLoadingOlder && !isJumpingToMessage) {
                     manager.loadOlderMessages(chatId)
                 }
             }
@@ -2372,6 +2389,11 @@ private fun QeroThreadView(
             if (messages.isNotEmpty()) {
                 val targetIdx = messages.lastIndex + (if (hasMore) 1 else 0)
                 listState.scrollToItem(targetIdx)
+                androidx.compose.runtime.withFrameNanos { }
+                // Re-anchor once after IME / viewport height settles on resume
+                if (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index?.let { it < targetIdx - 1 } == true) {
+                    listState.scrollToItem(targetIdx)
+                }
             }
             if (!loadingInitial) {
                 initialScrolledChatId = chatId
@@ -2416,18 +2438,6 @@ private fun QeroThreadView(
         prevFirstMsgId = oldest?.id
         prevMsgCount = messages.size
         prevHasMore = hasMore
-    }
-
-    // Automatické načítání starších zpráv při doscrollování nahoru
-    LaunchedEffect(listState, chatId, hasMore, isLoadingOlder, initialScrolledChatId) {
-        if (initialScrolledChatId != chatId || !hasMore) return@LaunchedEffect
-        snapshotFlow { listState.firstVisibleItemIndex }
-            .distinctUntilChanged()
-            .collect { firstIdx ->
-                if (firstIdx <= 1 && hasMore && !isLoadingOlder && messages.isNotEmpty()) {
-                    manager.loadOlderMessages(chatId)
-                }
-            }
     }
 
     // Při otevření klávesnice posuň na poslední zprávu (izolovaný composable, aby IME nerekomponoval celý chat!)
