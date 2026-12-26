@@ -655,6 +655,12 @@ class AppViewModel(
             MenuSection.ABSENCE -> {
                 if (_uiState.value.absence?.dailyDetails.isNullOrEmpty()) loadAbsenceDetails()
             }
+            MenuSection.OMLUVENKY -> {
+                if (_uiState.value.komensMessageTypes.isEmpty()) loadKomensMessageTypes()
+                if (_uiState.value.absence == null && !_uiState.value.isLoading && !_uiState.value.isRefreshing) {
+                    refreshAll(silent = true)
+                }
+            }
             MenuSection.HISTORY -> if (_uiState.value.historySubjects.isEmpty()) loadHistory()
             MenuSection.STRAVA -> if (_uiState.value.stravaData == null) loadStravaMenu()
             MenuSection.TRANSIT -> {
@@ -1894,9 +1900,16 @@ class AppViewModel(
             _uiState.update { it.copy(komensMessageTypesLoading = true) }
             repo.fetchKomensMessageTypes(token, accountId)
                 .onSuccess { types ->
+                    val hasExcuseType = types.any { mt ->
+                        val code = mt.effectiveCode().uppercase()
+                        val ab = mt.abbreviation.uppercase()
+                        val nm = mt.name.lowercase()
+                        code.contains("OMLUV") || ab.contains("OMLUV") || nm.contains("omluv")
+                    }
                     _uiState.update {
                         it.copy(
                             komensMessageTypes = if (types.isNotEmpty()) types else it.komensMessageTypes,
+                            canExcuse = it.canExcuse || hasExcuseType,
                             komensMessageTypesLoading = false
                         )
                     }
@@ -2993,17 +3006,45 @@ class AppViewModel(
         }
     }
 
-    fun submitExcuse(dateFrom: String, dateTo: String, text: String, onSuccess: () -> Unit = {}) {
+    fun submitExcuse(
+        dateFrom: String,
+        dateTo: String,
+        text: String,
+        messageType: String = "",
+        recipientType: String = "",
+        recipients: List<String> = emptyList(),
+        periodFrom: Int? = null,
+        periodTo: Int? = null,
+        onSuccess: () -> Unit = {}
+    ) {
         val token = settings.sessionToken
         val accountId = _uiState.value.activeAccountId
         if (token.isBlank() || accountId.isBlank()) return
-        if (dateFrom.isBlank() || dateTo.isBlank() || text.isBlank()) {
+        val fromClean = dateFrom.trim()
+        val toClean = dateTo.trim()
+        val textClean = text.trim()
+        if (fromClean.isBlank() || toClean.isBlank() || textClean.isBlank()) {
             notifyToast("Vyplň datum i důvod omluvenky.", true)
+            return
+        }
+        if (fromClean.length >= 10 && toClean.length >= 10 && toClean.take(10) < fromClean.take(10)) {
+            notifyToast("Koncové datum nemůže být před počátečním.", true)
             return
         }
         viewModelScope.launch {
             _uiState.update { it.copy(excuseSubmitting = true) }
-            repo.submitAbsenceExcuse(token, accountId, dateFrom.trim(), dateTo.trim(), text.trim())
+            repo.submitAbsenceExcuse(
+                token = token,
+                accountId = accountId,
+                dateFrom = fromClean,
+                dateTo = toClean,
+                text = textClean,
+                messageType = messageType,
+                recipientType = recipientType,
+                recipients = recipients,
+                periodFrom = periodFrom,
+                periodTo = periodTo
+            )
                 .onSuccess {
                     _uiState.update { it.copy(excuseSubmitting = false) }
                     notifyToast("Omluvenka odeslána")
@@ -3711,10 +3752,14 @@ class AppViewModel(
             val unreadCount = received.count { it.raw.unread || (it.raw.canConfirm && !it.raw.confirmed) }
             val resolvedCanExcuse = dash?.canExcuse ?: (
                 (dash?.messageTypes ?: emptyList()).any { mt ->
+                    val eff = mt.effectiveCode().uppercase()
                     val ab = mt.abbrev.uppercase()
+                    val abbr = mt.abbreviation.uppercase()
+                    val cd = mt.code.uppercase()
                     val nm = mt.name.lowercase()
                     val id = mt.id.uppercase()
-                    ab.contains("OMLUV") || id.contains("OMLUV") || nm.contains("omluv")
+                    eff.contains("OMLUV") || ab.contains("OMLUV") || abbr.contains("OMLUV") ||
+                        cd.contains("OMLUV") || id.contains("OMLUV") || nm.contains("omluv")
                 } || dash?.user?.userType.equals("parents", ignoreCase = true)
             )
 

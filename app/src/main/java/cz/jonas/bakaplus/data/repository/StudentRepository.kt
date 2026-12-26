@@ -132,7 +132,18 @@ interface StudentRepository {
 
     fun streamHistory(token: String, accountId: String): Flow<HistorySubjectGroup>
     suspend fun fetchHistory(token: String, accountId: String): Result<List<HistorySubjectGroup>>
-    suspend fun submitAbsenceExcuse(token: String, accountId: String, dateFrom: String, dateTo: String, text: String): Result<Unit>
+    suspend fun submitAbsenceExcuse(
+        token: String,
+        accountId: String,
+        dateFrom: String,
+        dateTo: String,
+        text: String,
+        messageType: String = "",
+        recipientType: String = "",
+        recipients: List<String> = emptyList(),
+        periodFrom: Int? = null,
+        periodTo: Int? = null
+    ): Result<Unit>
 
     suspend fun registerPushDevice(token: String, accountId: String, fcmToken: String, deviceId: String)
     suspend fun checkLatestRelease(): Result<LatestReleaseInfo>

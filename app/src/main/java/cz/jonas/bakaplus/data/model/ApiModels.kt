@@ -184,6 +184,9 @@ data class KomensMessage(
     val unread: Boolean = false,
     val canConfirm: Boolean = false,
     val confirmed: Boolean = false,
+    val dateFrom: String? = null,
+    val dateTo: String? = null,
+    val recipient: String = "",
     val attachments: List<MessageAttachment> = emptyList()
 )
 
@@ -278,7 +281,8 @@ data class KomensRecipientRaw(
     @SerialName("DisplayName") val displayName: String = "",
     @SerialName("Name") val name: String = "",
     @SerialName("Id") val id: String = "",
-    @SerialName("Type") val type: String = ""
+    @SerialName("Type") val type: String = "",
+    @SerialName("IsDefault") val isDefault: Boolean = false
 )
 
 @Immutable

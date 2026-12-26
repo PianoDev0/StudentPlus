@@ -687,14 +687,27 @@ class StudentRepositoryImpl(
         accountId: String,
         dateFrom: String,
         dateTo: String,
-        text: String
+        text: String,
+        messageType: String,
+        recipientType: String,
+        recipients: List<String>,
+        periodFrom: Int?,
+        periodTo: Int?
     ): Result<Unit> = runCatching {
-        val body = JSONObject()
+        val bodyObj = JSONObject()
             .put("DateFrom", dateFrom)
             .put("DateTo", dateTo)
             .put("Text", text.trim())
-            .toString()
-        api.postJson("/api/absence/excuse", body, SessionPayload.serializer(), token = token, accountId = accountId)
+        if (messageType.isNotBlank()) bodyObj.put("MessageType", messageType.trim())
+        if (recipientType.isNotBlank()) bodyObj.put("RecipientType", recipientType.trim())
+        if (recipients.isNotEmpty()) {
+            val arr = JSONArray()
+            recipients.filter { it.isNotBlank() }.forEach { arr.put(it.trim()) }
+            if (arr.length() > 0) bodyObj.put("Recipients", arr)
+        }
+        if (periodFrom != null) bodyObj.put("periodfrom", periodFrom.toString())
+        if (periodTo != null) bodyObj.put("periodto", periodTo.toString())
+        api.postJson("/api/absence/excuse", bodyObj.toString(), SessionPayload.serializer(), token = token, accountId = accountId)
         Unit
     }
 

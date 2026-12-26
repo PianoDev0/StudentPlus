@@ -1,5 +1,6 @@
 package cz.jonas.bakaplus.ui.screens.menu
 
+import android.app.DatePickerDialog
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -70,6 +71,7 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LunchDining
@@ -77,6 +79,7 @@ import androidx.compose.material.icons.rounded.MoveToInbox
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Percent
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Restaurant
@@ -89,6 +92,7 @@ import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -190,6 +194,7 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.springAnimateToPage
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import java.time.temporal.WeekFields
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -1464,42 +1469,281 @@ fun HistoryScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: P
     }
 }
 
+private fun czechDayShort(dow: DayOfWeek?): String = when (dow) {
+    DayOfWeek.MONDAY -> "Po"
+    DayOfWeek.TUESDAY -> "Út"
+    DayOfWeek.WEDNESDAY -> "St"
+    DayOfWeek.THURSDAY -> "Čt"
+    DayOfWeek.FRIDAY -> "Pá"
+    DayOfWeek.SATURDAY -> "So"
+    DayOfWeek.SUNDAY -> "Ne"
+    null -> ""
+}
+
+private fun formatCzechExcuseDate(raw: String?, withWeekday: Boolean = true, withYear: Boolean = true): String {
+    val clean = raw?.trim().orEmpty()
+    if (clean.isEmpty()) return "—"
+    val parsed = runCatching { LocalDate.parse(clean.take(10)) }.getOrNull() ?: return clean.take(10)
+    val prefix = if (withWeekday) "${czechDayShort(parsed.dayOfWeek)} " else ""
+    return if (withYear) "$prefix${parsed.dayOfMonth}. ${parsed.monthValue}. ${parsed.year}"
+    else "$prefix${parsed.dayOfMonth}. ${parsed.monthValue}."
+}
+
+private fun extractTimeHm(raw: String?): String? {
+    val s = raw?.trim().orEmpty()
+    val tIdx = s.indexOf('T')
+    if (tIdx < 0 || s.length < tIdx + 6) return null
+    val hm = s.substring(tIdx + 1, tIdx + 6)
+    return if (hm.matches(Regex("\\d{2}:\\d{2}"))) hm else null
+}
+
+private fun isWholeDayExcuseRange(rawFrom: String?, rawTo: String?): Boolean {
+    val tFrom = extractTimeHm(rawFrom)
+    val tTo = extractTimeHm(rawTo)
+    if (tFrom == null && tTo == null) return true
+    val start = tFrom ?: "00:00"
+    val end = tTo ?: "23:59"
+    return start == "00:00" && (end == "00:00" || end == "23:59")
+}
+
+private fun excuseDurationLabel(from: LocalDate, to: LocalDate): String {
+    val days = (ChronoUnit.DAYS.between(from, to) + 1).coerceAtLeast(1)
+    return when {
+        days == 1L -> "1 den"
+        days in 2L..4L -> "$days dny"
+        else -> "$days dní"
+    }
+}
+
+private fun defaultLessonTimes(hour: Int): Pair<String, String> = when (hour) {
+    0 -> "07:10" to "07:55"
+    1 -> "08:00" to "08:45"
+    2 -> "08:55" to "09:40"
+    3 -> "10:00" to "10:45"
+    4 -> "10:55" to "11:40"
+    5 -> "11:50" to "12:35"
+    6 -> "12:45" to "13:30"
+    7 -> "13:40" to "14:25"
+    8 -> "14:35" to "15:20"
+    9 -> "15:30" to "16:15"
+    10 -> "16:20" to "17:05"
+    else -> {
+        val h = (7 + hour).coerceAtMost(23).toString().padStart(2, '0')
+        "$h:00" to "$h:45"
+    }
+}
+
+private fun resolveExcuseLessonTimes(
+    timetableDays: List<cz.jonas.bakaplus.data.model.TimetableDay>,
+    dateIso: String,
+    hour: Int
+): Pair<String, String> {
+    val dayMatch = timetableDays.firstOrNull { it.date?.take(10) == dateIso }
+        ?.hours?.firstOrNull { it.hour == hour || it.caption == hour.toString() }
+    if (dayMatch != null && dayMatch.beginTime.isNotBlank() && dayMatch.endTime.isNotBlank()) {
+        return dayMatch.beginTime.take(5) to dayMatch.endTime.take(5)
+    }
+    val anyMatch = timetableDays.asSequence()
+        .flatMap { it.hours.asSequence() }
+        .firstOrNull { (it.hour == hour || it.caption == hour.toString()) && it.beginTime.isNotBlank() && it.endTime.isNotBlank() }
+    if (anyMatch != null) return anyMatch.beginTime.take(5) to anyMatch.endTime.take(5)
+    return defaultLessonTimes(hour)
+}
+
+private fun padHhMm(raw: String): String {
+    val parts = raw.trim().split(":")
+    val h = parts.getOrNull(0)?.padStart(2, '0')?.take(2) ?: "08"
+    val m = parts.getOrNull(1)?.padStart(2, '0')?.take(2) ?: "00"
+    return "$h:$m"
+}
+
+private fun normalizeExcusePlainText(raw: String): String {
+    if (raw.isBlank()) return ""
+    return if (raw.contains('<') && raw.contains('>')) {
+        HtmlCompat.fromHtml(raw, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim()
+    } else raw.trim()
+}
+
+private data class ExcuseRecipientOption(
+    val code: String,
+    val recipientType: String,
+    val displayName: String,
+    val isDefault: Boolean
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: PaddingValues) {
     val sem = LocalStudentColors.current
+    val context = LocalContext.current
+    val haptic = LocalHaptic.current
+    val scope = rememberCoroutineScope()
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
     val subPagerCtrl = rememberSyncedPagerController(pagerState)
-    val todayIso = remember { LocalDate.now().toString() }
-    var dateFrom by remember { mutableStateOf(todayIso) }
-    var dateTo by remember { mutableStateOf(todayIso) }
-    var reason by remember { mutableStateOf("") }
 
-    val subItems = remember {
-        listOf(
-            SubNavItem("new", "Nová", Icons.Rounded.AddBox),
-            SubNavItem("archive", "Archiv", Icons.Rounded.History)
+    val today = remember { LocalDate.now() }
+    var wholeDayMode by remember { mutableStateOf(true) }
+    var dateFrom by remember { mutableStateOf(today) }
+    var dateTo by remember { mutableStateOf(today) }
+    var singleDate by remember { mutableStateOf(today) }
+    var hourFrom by remember { mutableIntStateOf(1) }
+    var hourTo by remember { mutableIntStateOf(1) }
+    var reason by remember { mutableStateOf("") }
+    var selectedRecipientKey by remember { mutableStateOf<String?>(null) }
+    var recipientDropdownOpen by remember { mutableStateOf(false) }
+    var hourFromDropdownOpen by remember { mutableStateOf(false) }
+    var hourToDropdownOpen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        if (uiState.komensMessageTypes.isEmpty()) {
+            viewModel.loadKomensMessageTypes()
+        }
+    }
+
+    val excuseType = remember(uiState.komensMessageTypes) {
+        uiState.komensMessageTypes.firstOrNull { mt ->
+            val eff = mt.effectiveCode().uppercase()
+            val ab = mt.abbreviation.uppercase()
+            val cd = mt.code.uppercase()
+            val nm = mt.name.lowercase()
+            eff.contains("OMLUV") || ab.contains("OMLUV") || cd.contains("OMLUV") || nm.contains("omluv")
+        }
+    }
+
+    val recipientOptions = remember(excuseType) {
+        if (excuseType == null) return@remember emptyList()
+        val recTypes = excuseType.recipientsTypes
+        val preferredGroup =
+            recTypes.firstOrNull { it.code == "U" && it.recipients.isNotEmpty() }
+                ?: recTypes.firstOrNull { it.recipients.isNotEmpty() }
+        val collected = LinkedHashMap<String, ExcuseRecipientOption>()
+        fun addGroup(typeCode: String, list: List<cz.jonas.bakaplus.data.model.KomensRecipientRaw>) {
+            val fallbackType = typeCode.ifBlank { "U" }
+            list.forEach { rec ->
+                val code = rec.code.ifBlank { rec.id }
+                val name = rec.displayName.ifBlank { rec.name }.ifBlank { rec.abbrev }
+                if (code.isNotBlank() && name.isNotBlank() && !collected.containsKey(code)) {
+                    collected[code] = ExcuseRecipientOption(
+                        code = code,
+                        recipientType = rec.type.ifBlank { fallbackType },
+                        displayName = name,
+                        isDefault = rec.isDefault
+                    )
+                }
+            }
+        }
+        if (preferredGroup != null) {
+            addGroup(preferredGroup.code, preferredGroup.recipients)
+        }
+        excuseType.recipientsTypes.forEach { rt -> addGroup(rt.code, rt.recipients) }
+        addGroup("U", excuseType.recipientsUpper)
+        addGroup("U", excuseType.recipients)
+        collected.values.sortedWith(
+            compareByDescending<ExcuseRecipientOption> { it.isDefault }
+                .thenBy { it.displayName.lowercase(Locale("cs", "CZ")) }
         )
     }
 
-    val unsolvedDays = remember(uiState.absence) {
-        uiState.absence?.absences.orEmpty().filter { it.unsolved > 0 }
+    val selectedRecipient = remember(recipientOptions, selectedRecipientKey) {
+        recipientOptions.firstOrNull { it.code == selectedRecipientKey }
+            ?: recipientOptions.firstOrNull { it.isDefault }
+            ?: recipientOptions.firstOrNull()
     }
 
+    val unsolvedDays = remember(uiState.absence) {
+        uiState.absence?.absences.orEmpty()
+            .filter { it.unsolved > 0 && !it.date.isNullOrBlank() }
+            .sortedByDescending { it.date.orEmpty() }
+    }
+
+    val sentExcuses = remember(uiState.sentMessages) {
+        uiState.sentMessages.filter { msg ->
+            msg.raw.type.uppercase().contains("OMLUV") ||
+                msg.raw.subject.uppercase().contains("OMLUV")
+        }
+    }
+
+    val allAbsenceDays = remember(uiState.absence) {
+        uiState.absence?.absences.orEmpty()
+            .filter { !it.date.isNullOrBlank() }
+            .sortedByDescending { it.date.orEmpty() }
+    }
+
+    val singleDateIso = singleDate.toString()
+    val selectedDayLessons = remember(uiState.timetableDays, singleDateIso) {
+        uiState.timetableDays
+            .firstOrNull { it.date?.take(10) == singleDateIso }
+            ?.hours.orEmpty()
+            .filter { !it.isEmpty && it.hour >= 0 }
+            .sortedBy { it.hour }
+    }
+
+    val hourOptions = remember { (0..10).toList() }
+    val safeHourFrom = hourFrom.coerceIn(0, 10)
+    val safeHourTo = hourTo.coerceIn(safeHourFrom, 10)
+    val lessonTimeFrom = remember(uiState.timetableDays, singleDateIso, safeHourFrom) {
+        padHhMm(resolveExcuseLessonTimes(uiState.timetableDays, singleDateIso, safeHourFrom).first)
+    }
+    val lessonTimeTo = remember(uiState.timetableDays, singleDateIso, safeHourTo) {
+        padHhMm(resolveExcuseLessonTimes(uiState.timetableDays, singleDateIso, safeHourTo).second)
+    }
+    val lessonRangeSummary = if (safeHourFrom == safeHourTo) {
+        "$safeHourFrom. hodina · $lessonTimeFrom – $lessonTimeTo"
+    } else {
+        "$safeHourFrom.–$safeHourTo. hodina · $lessonTimeFrom – $lessonTimeTo"
+    }
+
+    val quickReasons = remember {
+        listOf("Nemoc", "Návštěva lékaře", "Rodinné důvody", "Zpoždění dopravy", "Sportovní akce")
+    }
+
+    val openDatePicker: (LocalDate, LocalDate?, (LocalDate) -> Unit) -> Unit = { initial, minDate, onPicked ->
+        val dlg = DatePickerDialog(
+            context,
+            { _, year, monthZero, day ->
+                onPicked(LocalDate.of(year, monthZero + 1, day))
+            },
+            initial.year,
+            initial.monthValue - 1,
+            initial.dayOfMonth
+        )
+        if (minDate != null) {
+            val minMillis = minDate.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            dlg.datePicker.minDate = minMillis
+        }
+        dlg.show()
+    }
+
+    val subItems = remember(sentExcuses.size) {
+        listOf(
+            SubNavItem("new", "Nová", Icons.Rounded.AddBox),
+            SubNavItem("archive", if (sentExcuses.isNotEmpty()) "Historie (${sentExcuses.size})" else "Historie", Icons.Rounded.History)
+        )
+    }
+
+    val cardBg = if (sem.isDark) Color(0xFF0E0E10) else MiuixTheme.colorScheme.surfaceContainer
+    val subtleBorder = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
+    val chipNeutralBg = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.055f)
+    val selectedBg = if (sem.isDark) Color.White else Color.Black
+    val selectedFg = if (sem.isDark) Color.Black else Color.White
     val innerPadding = bottomPadding
     val windowLayout = LocalWindowLayout.current
-    run {
-        Box(modifier = Modifier.fillMaxSize()) {
-            HorizontalPager(
-                state = pagerState,
-                userScrollEnabled = true,
-                flingBehavior = PagerDefaults.flingBehavior(state = pagerState, snapPositionalThreshold = 0.30f),
-                beyondViewportPageCount = 1,
-                modifier = Modifier.fillMaxSize()
-            ) { activeTab ->
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
-                ) {
+
+    val canSubmit = uiState.canExcuse && !uiState.excuseSubmitting && reason.isNotBlank() &&
+        (wholeDayMode && dateTo >= dateFrom || !wholeDayMode)
+
+    Box(modifier = Modifier.fillMaxSize().imePadding()) {
+        HorizontalPager(
+            state = pagerState,
+            userScrollEnabled = true,
+            flingBehavior = PagerDefaults.flingBehavior(state = pagerState, snapPositionalThreshold = 0.30f),
+            beyondViewportPageCount = 1,
+            modifier = Modifier.fillMaxSize()
+        ) { activeTab ->
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
+            ) {
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1510,53 +1754,126 @@ fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding:
                         start = 12.dp,
                         end = 12.dp,
                         top = 8.dp,
-                        bottom = innerPadding.calculateBottomPadding() + 86.dp
+                        bottom = innerPadding.calculateBottomPadding() + 92.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (activeTab == 0 && !uiState.canExcuse) {
-                        item {
-                            FastCard(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("Omluvenky nejsou pro tento účet povolené", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        item(key = "excuse_unavailable") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(cardBg)
+                                    .border(1.dp, subtleBorder, RoundedCornerShape(18.dp))
+                                    .padding(horizontal = 22.dp, vertical = 28.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(Color(0xFFF59E0B).copy(alpha = 0.14f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (uiState.komensMessageTypesLoading) {
+                                            CircularProgressIndicator(size = 20.dp, strokeWidth = 2.dp)
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ErrorOutline,
+                                                contentDescription = null,
+                                                tint = Color(0xFFF59E0B),
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        }
+                                    }
                                     Text(
-                                        "Školní server nepovoluje odesílání elektronických omluvenek z tohoto účtu. Zameškané hodiny lze omluvit přes účet rodiče.",
+                                        text = if (uiState.komensMessageTypesLoading) "Ověřuji oprávnění…" else "Omlouvání absence není dostupné",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.5.sp,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = if (uiState.komensMessageTypesLoading) {
+                                            "Načítám oprávnění ze školního systému."
+                                        } else {
+                                            "Omluvenky mohou podle školního řádu odesílat pouze zákonní zástupci (rodiče) nebo oprávněné účty."
+                                        },
                                         fontSize = 12.5.sp,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                        lineHeight = 18.sp,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        textAlign = TextAlign.Center
                                     )
                                 }
                             }
                         }
                     } else if (activeTab == 0) {
+                        // Neřešené dny k rychlému předvyplnění
                         if (unsolvedDays.isNotEmpty()) {
-                            item {
-                                FastCard(Modifier.fillMaxWidth()) {
-                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text("Neomluvené dny (klepnutím vyber)", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                                        LazyRow(
-                                            modifier = Modifier.fillMaxWidth().blockPagerHorizontalDrag().overScrollHorizontal(),
-                                            overscrollEffect = null,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            items(unsolvedDays) { day ->
-                                                val iso = day.date?.take(10).orEmpty()
-                                                if (iso.isNotBlank()) {
-                                                    Surface(
-                                                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
-                                                            dateFrom = iso
-                                                            dateTo = iso
-                                                        },
-                                                        shape = RoundedCornerShape(8.dp),
-                                                        color = sem.danger.copy(alpha = 0.14f)
-                                                    ) {
-                                                        Text(
-                                                            "$iso (${day.unsolved} h)",
-                                                            fontSize = 11.5.sp,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            color = sem.danger,
-                                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                            item(key = "unsolved_quick_pick") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color(0xFFF59E0B).copy(alpha = if (sem.isDark) 0.10f else 0.08f))
+                                        .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.25f), RoundedCornerShape(16.dp))
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Neřešená absence (klepnutím vyber)",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.5.sp,
+                                        color = if (sem.isDark) Color(0xFFFCD34D) else Color(0xFFB45309)
+                                    )
+                                    LazyRow(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .blockPagerHorizontalDrag()
+                                            .overScrollHorizontal(),
+                                        overscrollEffect = null,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        items(unsolvedDays, key = { it.date.orEmpty() }) { day ->
+                                            val iso = day.date?.take(10).orEmpty()
+                                            val parsed = runCatching { LocalDate.parse(iso) }.getOrNull()
+                                            if (parsed != null) {
+                                                val isActive = if (wholeDayMode) {
+                                                    dateFrom == parsed && dateTo == parsed
+                                                } else {
+                                                    singleDate == parsed
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(
+                                                            if (isActive) Color(0xFFF59E0B)
+                                                            else if (sem.isDark) Color.Black.copy(alpha = 0.45f)
+                                                            else Color.White
                                                         )
-                                                    }
+                                                        .border(
+                                                            1.dp,
+                                                            Color(0xFFF59E0B).copy(alpha = if (isActive) 0.9f else 0.35f),
+                                                            RoundedCornerShape(10.dp)
+                                                        )
+                                                        .clickable {
+                                                            haptic("light")
+                                                            dateFrom = parsed
+                                                            dateTo = parsed
+                                                            singleDate = parsed
+                                                        }
+                                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "${formatCzechExcuseDate(iso, withWeekday = true, withYear = false)} · ${day.unsolved} h",
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = if (isActive) Color.Black else MiuixTheme.colorScheme.onSurface
+                                                    )
                                                 }
                                             }
                                         }
@@ -1565,100 +1882,889 @@ fun OmluvenkyScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding:
                             }
                         }
 
-                        item {
-                            FastCard(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text("Odeslat elektronickou omluvenku", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        TextField(
-                                            value = dateFrom,
-                                            onValueChange = { dateFrom = it },
-                                            label = "Od (RRRR-MM-DD)",
-                                            modifier = Modifier.weight(1f)
+                        // Příjemce (třídní učitel / výběr ze seznamu)
+                        item(key = "excuse_recipient") {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(cardBg)
+                                        .border(1.dp, subtleBorder, RoundedCornerShape(16.dp))
+                                        .clickable(enabled = recipientOptions.size > 1) {
+                                            recipientDropdownOpen = true
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .background(chipNeutralBg),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (uiState.komensMessageTypesLoading && selectedRecipient == null) {
+                                            CircularProgressIndicator(size = 16.dp, strokeWidth = 2.dp)
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Person,
+                                                contentDescription = null,
+                                                tint = MiuixTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                        Text(
+                                            text = if (selectedRecipient?.isDefault == true) "Příjemce (Třídní učitel)" else "Příjemce",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                                         )
-                                        TextField(
-                                            value = dateTo,
-                                            onValueChange = { dateTo = it },
-                                            label = "Do (RRRR-MM-DD)",
-                                            modifier = Modifier.weight(1f)
+                                        Text(
+                                            text = selectedRecipient?.displayName
+                                                ?: if (uiState.komensMessageTypesLoading) "Načítám učitele…" else "Třídní učitel (automaticky)",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    TextField(
-                                        value = reason,
-                                        onValueChange = { reason = it },
-                                        label = "Důvod absence (např. Lékař, Nemoc…)",
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    Button(
-                                        onClick = {
-                                            viewModel.submitExcuse(dateFrom, dateTo, reason) {
-                                                reason = ""
-                                            }
-                                        },
-                                        enabled = !uiState.excuseSubmitting,
-                                        colors = ButtonDefaults.buttonColorsPrimary(),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            if (uiState.excuseSubmitting) "Odesílám…" else "Odeslat omluvenku",
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Bold
+                                    if (recipientOptions.size > 1) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            contentDescription = "Vybrat příjemce",
+                                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                            modifier = Modifier.size(20.dp)
                                         )
+                                    }
+                                }
+
+                                if (recipientOptions.size > 1) {
+                                    WindowListPopup(
+                                        show = recipientDropdownOpen,
+                                        alignment = PopupPositionProvider.Align.End,
+                                        onDismissRequest = { recipientDropdownOpen = false }
+                                    ) {
+                                        ListPopupColumn {
+                                            recipientOptions.forEachIndexed { idx, opt ->
+                                                val label = if (opt.isDefault) "${opt.displayName} (třídní)" else opt.displayName
+                                                DropdownImpl(
+                                                    text = label,
+                                                    optionSize = recipientOptions.size,
+                                                    isSelected = opt.code == selectedRecipient?.code,
+                                                    index = idx,
+                                                    onSelectedIndexChange = {
+                                                        haptic("light")
+                                                        selectedRecipientKey = opt.code
+                                                        recipientDropdownOpen = false
+                                                    }
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
-                    } else {
-                        val allDays = uiState.absence?.absences.orEmpty().sortedByDescending { it.date.orEmpty() }
-                        if (allDays.isEmpty()) {
-                            item {
-                                FastCard(Modifier.fillMaxWidth()) {
-                                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                                        Text("Žádné historické záznamy", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+
+                        // Hlavní formulář
+                        item(key = "excuse_form") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(cardBg)
+                                    .border(1.dp, subtleBorder, RoundedCornerShape(18.dp))
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                // Přepínač: Celý den / Vyučovací hodiny
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(chipNeutralBg)
+                                        .padding(3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    listOf(true to "Celý den", false to "Vyučovací hodiny").forEach { (isWhole, label) ->
+                                        val active = wholeDayMode == isWhole
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(9.dp))
+                                                .background(if (active) selectedBg else Color.Transparent)
+                                                .clickable {
+                                                    if (wholeDayMode != isWhole) {
+                                                        haptic("light")
+                                                        wholeDayMode = isWhole
+                                                    }
+                                                }
+                                                .padding(vertical = 9.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (active) selectedFg else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                            )
+                                        }
                                     }
                                 }
-                            }
-                        } else {
-                            items(allDays) { day ->
-                                FastCard(Modifier.fillMaxWidth()) {
+
+                                // Rychlý výběr dne
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(
+                                        "Včera" to today.minusDays(1),
+                                        "Dnes" to today,
+                                        "Zítra" to today.plusDays(1)
+                                    ).forEach { (label, targetDate) ->
+                                        val isPicked = if (wholeDayMode) {
+                                            dateFrom == targetDate && dateTo == targetDate
+                                        } else {
+                                            singleDate == targetDate
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(if (isPicked) selectedBg else chipNeutralBg)
+                                                .clickable {
+                                                    haptic("light")
+                                                    dateFrom = targetDate
+                                                    dateTo = targetDate
+                                                    singleDate = targetDate
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (isPicked) selectedFg else MiuixTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (wholeDayMode) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        ExcuseDatePickerBox(
+                                            label = "Od",
+                                            dateText = formatCzechExcuseDate(dateFrom.toString(), withWeekday = true, withYear = true),
+                                            bg = chipNeutralBg,
+                                            border = subtleBorder,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = {
+                                                openDatePicker(dateFrom, null) { picked ->
+                                                    dateFrom = picked
+                                                    if (dateTo < picked) dateTo = picked
+                                                }
+                                            }
+                                        )
+                                        ExcuseDatePickerBox(
+                                            label = "Do",
+                                            dateText = formatCzechExcuseDate(dateTo.toString(), withWeekday = true, withYear = true),
+                                            bg = chipNeutralBg,
+                                            border = subtleBorder,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = {
+                                                openDatePicker(dateTo, dateFrom) { picked ->
+                                                    dateTo = picked
+                                                }
+                                            }
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .background(chipNeutralBg)
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(day.date?.take(10) ?: "—", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                        val statusText = when {
-                                            day.unsolved > 0 -> "Neomluveno (${day.unsolved} h)"
-                                            day.ok > 0 -> "Omluveno (${day.ok} h)"
-                                            day.school > 0 -> "Školní akce (${day.school} h)"
-                                            else -> "Záznam"
+                                        Text(
+                                            text = "Rozsah absence",
+                                            fontSize = 12.sp,
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                        )
+                                        Text(
+                                            text = excuseDurationLabel(dateFrom, dateTo),
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                } else {
+                                    ExcuseDatePickerBox(
+                                        label = "Datum absence",
+                                        dateText = formatCzechExcuseDate(singleDateIso, withWeekday = true, withYear = true),
+                                        bg = chipNeutralBg,
+                                        border = subtleBorder,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        onClick = {
+                                            openDatePicker(singleDate, null) { picked ->
+                                                singleDate = picked
+                                            }
                                         }
-                                        val statusColor = when {
-                                            day.unsolved > 0 -> sem.danger
-                                            day.ok > 0 -> sem.positive
-                                            else -> sem.accentBlue
+                                    )
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            val fromTimes = resolveExcuseLessonTimes(uiState.timetableDays, singleDateIso, safeHourFrom)
+                                            ExcuseSelectBox(
+                                                label = "Od hodiny",
+                                                value = "$safeHourFrom. hod (${fromTimes.first.take(5)})",
+                                                bg = chipNeutralBg,
+                                                border = subtleBorder,
+                                                onClick = { hourFromDropdownOpen = true }
+                                            )
+                                            WindowListPopup(
+                                                show = hourFromDropdownOpen,
+                                                alignment = PopupPositionProvider.Align.Start,
+                                                onDismissRequest = { hourFromDropdownOpen = false }
+                                            ) {
+                                                ListPopupColumn {
+                                                    hourOptions.forEachIndexed { idx, h ->
+                                                        val t = resolveExcuseLessonTimes(uiState.timetableDays, singleDateIso, h)
+                                                        DropdownImpl(
+                                                            text = "$h. hodina (${t.first.take(5)})",
+                                                            optionSize = hourOptions.size,
+                                                            isSelected = h == safeHourFrom,
+                                                            index = idx,
+                                                            onSelectedIndexChange = {
+                                                                haptic("light")
+                                                                hourFrom = h
+                                                                if (hourTo < h) hourTo = h
+                                                                hourFromDropdownOpen = false
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
-                                        Text(statusText, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = statusColor)
+
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            val toOptions = remember(safeHourFrom) { (safeHourFrom..10).toList() }
+                                            val toTimes = resolveExcuseLessonTimes(uiState.timetableDays, singleDateIso, safeHourTo)
+                                            ExcuseSelectBox(
+                                                label = "Do hodiny",
+                                                value = "$safeHourTo. hod (${toTimes.second.take(5)})",
+                                                bg = chipNeutralBg,
+                                                border = subtleBorder,
+                                                onClick = { hourToDropdownOpen = true }
+                                            )
+                                            WindowListPopup(
+                                                show = hourToDropdownOpen,
+                                                alignment = PopupPositionProvider.Align.End,
+                                                onDismissRequest = { hourToDropdownOpen = false }
+                                            ) {
+                                                ListPopupColumn {
+                                                    toOptions.forEachIndexed { idx, h ->
+                                                        val t = resolveExcuseLessonTimes(uiState.timetableDays, singleDateIso, h)
+                                                        DropdownImpl(
+                                                            text = "$h. hodina (${t.second.take(5)})",
+                                                            optionSize = toOptions.size,
+                                                            isSelected = h == safeHourTo,
+                                                            index = idx,
+                                                            onSelectedIndexChange = {
+                                                                haptic("light")
+                                                                hourTo = h
+                                                                hourToDropdownOpen = false
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .background(chipNeutralBg)
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Schedule,
+                                                contentDescription = null,
+                                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = "Časový rozsah",
+                                                fontSize = 12.sp,
+                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                            )
+                                        }
+                                        Text(
+                                            text = lessonRangeSummary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+
+                                    if (selectedDayLessons.isNotEmpty()) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                text = "Hodiny z rozvrhu",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                            )
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                selectedDayLessons.forEach { lesson ->
+                                                    val h = lesson.hour
+                                                    val selected = h in safeHourFrom..safeHourTo
+                                                    val subjLabel = lesson.subject.ifBlank { lesson.subjectName }.ifBlank { "Hodina" }
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(9.dp))
+                                                            .background(if (selected) selectedBg else chipNeutralBg)
+                                                            .clickable {
+                                                                haptic("light")
+                                                                hourFrom = h
+                                                                hourTo = h
+                                                            }
+                                                            .padding(horizontal = 9.dp, vertical = 6.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "$h. $subjLabel",
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = if (selected) selectedFg else MiuixTheme.colorScheme.onSurface
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Důvod omluvenky
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = "Rychlý důvod",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        quickReasons.forEach { chipText ->
+                                            val isSelected = reason.trim().equals(chipText, ignoreCase = true)
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(if (isSelected) selectedBg else chipNeutralBg)
+                                                    .clickable {
+                                                        haptic("light")
+                                                        reason = chipText
+                                                    }
+                                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                            ) {
+                                                Text(
+                                                    text = chipText,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (isSelected) selectedFg else MiuixTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Důvod absence",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                        )
+                                        if (reason.isNotEmpty()) {
+                                            Text(
+                                                text = "Vymazat",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .clickable { reason = "" }
+                                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(13.dp))
+                                            .background(chipNeutralBg)
+                                            .border(1.dp, subtleBorder, RoundedCornerShape(13.dp))
+                                            .padding(horizontal = 13.dp, vertical = 12.dp)
+                                    ) {
+                                        if (reason.isEmpty()) {
+                                            Text(
+                                                text = "Např. Nemoc, lékařská kontrola, rodinné důvody…",
+                                                fontSize = 14.sp,
+                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.7f)
+                                            )
+                                        }
+                                        BasicTextField(
+                                            value = reason,
+                                            onValueChange = { reason = it },
+                                            minLines = 3,
+                                            maxLines = 6,
+                                            textStyle = TextStyle(
+                                                color = MiuixTheme.colorScheme.onSurface,
+                                                fontSize = 14.sp,
+                                                lineHeight = 20.sp
+                                            ),
+                                            cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
+
+                                // Odeslat
+                                Button(
+                                    onClick = {
+                                        val finalFrom: String
+                                        val finalTo: String
+                                        val finalReason: String
+                                        val pFrom: Int?
+                                        val pTo: Int?
+                                        if (wholeDayMode) {
+                                            finalFrom = "${dateFrom}T00:00:00.000"
+                                            finalTo = "${dateTo}T23:59:59.000"
+                                            finalReason = reason.trim()
+                                            pFrom = null
+                                            pTo = null
+                                        } else {
+                                            finalFrom = "${singleDateIso}T${lessonTimeFrom}:00.000"
+                                            finalTo = "${singleDateIso}T${lessonTimeTo}:00.000"
+                                            val lessonLbl = if (safeHourFrom == safeHourTo) {
+                                                "$safeHourFrom. hodina"
+                                            } else {
+                                                "$safeHourFrom.–$safeHourTo. hodina"
+                                            }
+                                            val trimmed = reason.trim()
+                                            finalReason = if (trimmed.lowercase().contains("hodin")) {
+                                                trimmed
+                                            } else {
+                                                "Omluva na vyučovací hodiny ($lessonLbl): $trimmed"
+                                            }
+                                            pFrom = safeHourFrom
+                                            pTo = safeHourTo
+                                        }
+                                        val msgType = excuseType?.effectiveCode().orEmpty().ifBlank { "OMLUVENKA" }
+                                        val recType = selectedRecipient?.recipientType.orEmpty().ifBlank { "U" }
+                                        val recList = selectedRecipient?.code?.takeIf { it.isNotBlank() }?.let(::listOf).orEmpty()
+
+                                        viewModel.submitExcuse(
+                                            dateFrom = finalFrom,
+                                            dateTo = finalTo,
+                                            text = finalReason,
+                                            messageType = msgType,
+                                            recipientType = recType,
+                                            recipients = recList,
+                                            periodFrom = pFrom,
+                                            periodTo = pTo
+                                        ) {
+                                            reason = ""
+                                            scope.launch { subPagerCtrl.animateToPage(1) }
+                                        }
+                                    },
+                                    enabled = canSubmit,
+                                    colors = ButtonDefaults.buttonColorsPrimary(),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                                ) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (uiState.excuseSubmitting) {
+                                            CircularProgressIndicator(size = 16.dp, strokeWidth = 2.dp)
+                                            Text("Odesílám…", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.Send,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text("Odeslat omluvenku", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        item(key = "excuse_footer_hint") {
+                            Text(
+                                text = if (selectedRecipient != null) {
+                                    "Omluvenka bude odeslána příjemci: ${selectedRecipient.displayName}"
+                                } else {
+                                    "Omluvenka se automaticky odešle třídnímu učiteli."
+                                },
+                                fontSize = 11.5.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    } else {
+                        // Tab 1: Odeslané omluvenky + přehled absence po dnech
+                        item(key = "history_sent_header") {
+                            Text(
+                                text = "Odeslané omluvenky",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                            )
+                        }
+
+                        if (sentExcuses.isEmpty()) {
+                            item(key = "history_sent_empty") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(cardBg)
+                                        .border(1.dp, subtleBorder, RoundedCornerShape(16.dp))
+                                        .padding(horizontal = 18.dp, vertical = 24.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Zatím nebyly odeslány žádné omluvenky.",
+                                        fontSize = 13.sp,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
+                                }
+                            }
+                        } else {
+                            items(sentExcuses, key = { "sent_${it.raw.id}_${it.raw.date}" }) { excuse ->
+                                val raw = excuse.raw
+                                val dFrom = raw.dateFrom?.takeIf { it.isNotBlank() } ?: raw.date
+                                val dTo = raw.dateTo?.takeIf { it.isNotBlank() } ?: dFrom
+                                val fLabel = formatCzechExcuseDate(dFrom, withWeekday = false, withYear = true)
+                                val tLabel = formatCzechExcuseDate(dTo, withWeekday = false, withYear = true)
+                                val dateRangeLabel = if (fLabel == tLabel) fLabel else "$fLabel – $tLabel"
+                                val wholeDay = isWholeDayExcuseRange(dFrom, dTo)
+                                val timeBadge = if (wholeDay) {
+                                    "Celý den"
+                                } else {
+                                    val tf = extractTimeHm(dFrom).orEmpty()
+                                    val tt = extractTimeHm(dTo).orEmpty()
+                                    if (tf.isNotEmpty() && tt.isNotEmpty()) "$tf – $tt" else "Část dne"
+                                }
+                                val bodyText = normalizeExcusePlainText(raw.text).ifBlank { excuse.plainFull }
+                                val receiverName = raw.recipient.ifBlank { raw.receiver }.ifBlank { "Třídní učitel" }
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(cardBg)
+                                        .border(1.dp, subtleBorder, RoundedCornerShape(16.dp))
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(30.dp)
+                                                    .clip(RoundedCornerShape(9.dp))
+                                                    .background(chipNeutralBg),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.VerifiedUser,
+                                                    contentDescription = null,
+                                                    tint = MiuixTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = dateRangeLabel,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(
+                                                    if (wholeDay) chipNeutralBg
+                                                    else sem.accentBlue.copy(alpha = 0.14f)
+                                                )
+                                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = timeBadge,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (wholeDay) MiuixTheme.colorScheme.onSurface else sem.accentBlue
+                                            )
+                                        }
+                                    }
+
+                                    if (bodyText.isNotBlank()) {
+                                        Text(
+                                            text = bodyText,
+                                            fontSize = 13.sp,
+                                            lineHeight = 18.5.sp,
+                                            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.9f)
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 2.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Příjemce: $receiverName",
+                                            fontSize = 11.sp,
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (!raw.date.isNullOrBlank()) {
+                                            Text(
+                                                text = "Odesláno ${formatCzechExcuseDate(raw.date, withWeekday = false, withYear = true)}",
+                                                fontSize = 11.sp,
+                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (allAbsenceDays.isNotEmpty()) {
+                            item(key = "history_days_header") {
+                                Text(
+                                    text = "Přehled absence po dnech",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 2.dp)
+                                )
+                            }
+
+                            items(allAbsenceDays, key = { "day_${it.date.orEmpty()}" }) { day ->
+                                val iso = day.date?.take(10).orEmpty()
+                                val parsed = runCatching { LocalDate.parse(iso) }.getOrNull()
+                                val statusText = when {
+                                    day.unsolved > 0 -> "Neřešeno (${day.unsolved} h)"
+                                    day.missed > 0 -> "Neomluveno (${day.missed} h)"
+                                    day.ok > 0 -> "Omluveno (${day.ok} h)"
+                                    day.school > 0 -> "Školní akce (${day.school} h)"
+                                    day.late > 0 -> "Pozdní příchod (${day.late}×)"
+                                    day.soon > 0 -> "Dřívější odchod (${day.soon}×)"
+                                    else -> "Záznam"
+                                }
+                                val statusColor = when {
+                                    day.unsolved > 0 -> Color(0xFFF59E0B)
+                                    day.missed > 0 -> sem.danger
+                                    day.ok > 0 -> sem.positive
+                                    day.late > 0 -> Color(0xFFF97316)
+                                    else -> sem.accentBlue
+                                }
+                                val canQuickExcuse = uiState.canExcuse && day.unsolved > 0 && parsed != null
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(cardBg)
+                                        .border(1.dp, subtleBorder, RoundedCornerShape(14.dp))
+                                        .clickable(enabled = canQuickExcuse) {
+                                            if (parsed != null) {
+                                                haptic("light")
+                                                wholeDayMode = true
+                                                dateFrom = parsed
+                                                dateTo = parsed
+                                                singleDate = parsed
+                                                scope.launch { subPagerCtrl.animateToPage(0) }
+                                            }
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = formatCzechExcuseDate(iso, withWeekday = true, withYear = true),
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.5.sp
+                                        )
+                                        if (canQuickExcuse) {
+                                            Text(
+                                                text = "Klepnutím vytvořit omluvenku",
+                                                fontSize = 11.sp,
+                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                            )
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(statusColor.copy(alpha = 0.14f))
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = statusText,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = statusColor
+                                        )
                                     }
                                 }
                             }
                         }
                     }
                 }
-                }
-            }
-
-            run {
-                SubNavPillBar(
-                    items = subItems,
-                    selectedIndex = subPagerCtrl.selectedPage,
-                    onSelect = { target -> subPagerCtrl.animateToPage(target) },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = innerPadding.calculateBottomPadding() + 10.dp)
-                )
             }
         }
+
+        SubNavPillBar(
+            items = subItems,
+            selectedIndex = subPagerCtrl.selectedPage,
+            onSelect = { target -> subPagerCtrl.animateToPage(target) },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = innerPadding.calculateBottomPadding() + 10.dp)
+        )
+    }
+}
+
+@Composable
+private fun ExcuseDatePickerBox(
+    label: String,
+    dateText: String,
+    bg: Color,
+    border: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(13.dp))
+            .background(bg)
+            .border(1.dp, border, RoundedCornerShape(13.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(9.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.CalendarToday,
+            contentDescription = label,
+            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.size(16.dp)
+        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = label,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            )
+            Text(
+                text = dateText,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExcuseSelectBox(
+    label: String,
+    value: String,
+    bg: Color,
+    border: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(13.dp))
+            .background(bg)
+            .border(1.dp, border, RoundedCornerShape(13.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = label,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            )
+            Text(
+                text = value,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(
+            imageVector = Icons.Rounded.KeyboardArrowDown,
+            contentDescription = null,
+            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.size(18.dp)
+        )
     }
 }
 
