@@ -131,7 +131,6 @@ import cz.jonas.bakaplus.system.DeviceSupport
 import cz.jonas.bakaplus.system.LocalHaptic
 import cz.jonas.bakaplus.system.findFragmentActivity
 import cz.jonas.bakaplus.ui.components.CardListSkeleton
-import cz.jonas.bakaplus.ui.components.DashboardWidgetEditorDialog
 import cz.jonas.bakaplus.ui.components.FastCard
 import cz.jonas.bakaplus.ui.components.HistorySkeleton
 import cz.jonas.bakaplus.ui.components.LocalWindowLayout
@@ -3194,7 +3193,6 @@ fun SettingsScreen(
 
     var verifyCodeInput by remember { mutableStateOf("") }
     var isVerifyingEmail by remember { mutableStateOf(false) }
-    var showWidgetEditor by remember { mutableStateOf(false) }
     var verifyEmailError by remember { mutableStateOf<String?>(null) }
     var resendCooldown by remember { mutableIntStateOf(0) }
 
@@ -3742,9 +3740,9 @@ fun SettingsScreen(
                     FastArrowRow(
                         pos = SettingCardPos.TOP,
                         icon = Icons.Rounded.GridView,
-                        title = "Editor widgetů na Přehledu",
-                        summary = "$activeCount aktivních · přetahování a velikosti",
-                        onClick = { showWidgetEditor = true }
+                        title = "Upravit widgety na Přehledu",
+                        summary = "$activeCount aktivních · přetahování přímo vedle rozvrhu",
+                        onClick = { viewModel.requestWidgetEditMode() }
                     )
                 }
             } else {
@@ -4506,16 +4504,6 @@ fun SettingsScreen(
             }
         }
     }
-
-    DashboardWidgetEditorDialog(
-        show = showWidgetEditor,
-        uiState = uiState,
-        onSave = { prefs ->
-            viewModel.setWidgetsPrefs(prefs, "Rozložení widgetů uloženo")
-            showWidgetEditor = false
-        },
-        onDismiss = { showWidgetEditor = false }
-    )
 
     val sheetBg = if (sem.isDark) Color.Black else Color.White
 

@@ -1,10 +1,18 @@
 package cz.jonas.bakaplus.ui.screens.timetable
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -15,29 +23,50 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckBox
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import cz.jonas.bakaplus.data.model.PinnedTransitConnection
 import cz.jonas.bakaplus.data.model.TimetableHour
 import cz.jonas.bakaplus.data.model.TransitConnection
@@ -45,6 +74,7 @@ import cz.jonas.bakaplus.data.model.connectionKey
 import cz.jonas.bakaplus.data.repository.DashboardWidgetSize
 import cz.jonas.bakaplus.data.repository.DashboardWidgetTile
 import cz.jonas.bakaplus.data.repository.DashboardWidgetType
+import cz.jonas.bakaplus.data.repository.DashboardWidgetsPrefs
 import cz.jonas.bakaplus.ui.components.ShimmerBox
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
@@ -57,30 +87,92 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 
-fun packWidgetRows(tiles: List<DashboardWidgetTile>): List<List<DashboardWidgetTile>> {
-    val rows = mutableListOf<List<DashboardWidgetTile>>()
-    var pendingCompact: DashboardWidgetTile? = null
-    for (tile in tiles) {
-        if (tile.size.colSpan >= 2) {
-            if (pendingCompact != null) {
-                rows.add(listOf(pendingCompact))
-                pendingCompact = null
+private data class GridSlot(
+    val tile: DashboardWidgetTile,
+    val index: Int,
+    val row: Int,
+    val col: Int,
+    val x: Float,
+    val y: Float,
+    val w: Float,
+    val h: Float
+)
+
+/**
+ * 2D occupancy packer for a 2-column Control-Center grid supporting 1x1, 2x1, 1x2, and 2x2 tiles.
+ */
+private fun computeWidgetGridSlots(
+    tiles: List<DashboardWidgetTile>,
+    canvasWidthPx: Float,
+    gapPx: Float,
+    cellHeightPx: Float
+): Pair<List<GridSlot>, Float> {
+    if (tiles.isEmpty()) return emptyList<GridSlot>() to 0f
+    val colWidthPx = ((canvasWidthPx - gapPx) / 2f).coerceAtLeast(1f)
+    val occupied = mutableListOf<BooleanArray>()
+
+    fun ensureRow(r: Int) {
+        while (occupied.size <= r) occupied.add(BooleanArray(2))
+    }
+
+    fun canPlace(row: Int, col: Int, cSpan: Int, rSpan: Int): Boolean {
+        if (col + cSpan > 2) return false
+        for (r in row until row + rSpan) {
+            ensureRow(r)
+            for (c in col until col + cSpan) {
+                if (occupied[r][c]) return false
             }
-            rows.add(listOf(tile))
-        } else {
-            if (pendingCompact == null) {
-                pendingCompact = tile
-            } else {
-                rows.add(listOf(pendingCompact, tile))
-                pendingCompact = null
+        }
+        return true
+    }
+
+    fun markOccupied(row: Int, col: Int, cSpan: Int, rSpan: Int) {
+        for (r in row until row + rSpan) {
+            ensureRow(r)
+            for (c in col until col + cSpan) {
+                occupied[r][c] = true
             }
         }
     }
-    if (pendingCompact != null) {
-        rows.add(listOf(pendingCompact))
+
+    val slots = ArrayList<GridSlot>(tiles.size)
+    var maxRowUsed = 0
+
+    tiles.forEachIndexed { idx, tile ->
+        val cSpan = tile.size.colSpan.coerceIn(1, 2)
+        val rSpan = tile.size.rowSpan.coerceIn(1, 2)
+        var placedRow = 0
+        var placedCol = 0
+        outer@ while (true) {
+            for (c in 0..(2 - cSpan)) {
+                if (canPlace(placedRow, c, cSpan, rSpan)) {
+                    placedCol = c
+                    break@outer
+                }
+            }
+            placedRow++
+        }
+        markOccupied(placedRow, placedCol, cSpan, rSpan)
+        maxRowUsed = maxOf(maxRowUsed, placedRow + rSpan)
+        val x = placedCol * (colWidthPx + gapPx)
+        val y = placedRow * (cellHeightPx + gapPx)
+        val w = if (cSpan == 2) canvasWidthPx else colWidthPx
+        val h = if (rSpan == 2) cellHeightPx * 2f + gapPx else cellHeightPx
+        slots.add(GridSlot(tile = tile, index = idx, row = placedRow, col = placedCol, x = x, y = y, w = w, h = h))
     }
-    return rows
+
+    val totalHeightPx = if (maxRowUsed > 0) maxRowUsed * cellHeightPx + (maxRowUsed - 1) * gapPx else 0f
+    return slots to totalHeightPx
+}
+
+private fun sizeFromSpans(cols: Int, rows: Int): DashboardWidgetSize = when {
+    cols >= 2 && rows >= 2 -> DashboardWidgetSize.TALL
+    cols >= 2 -> DashboardWidgetSize.WIDE
+    rows >= 2 -> DashboardWidgetSize.TALL_NARROW
+    else -> DashboardWidgetSize.COMPACT
 }
 
 private fun parseClockLocal(raw: String): LocalTime? {
@@ -123,6 +215,21 @@ private data class NextLessonSnapshot(
     val timeHint: String
 )
 
+private sealed interface ActiveWidgetGesture {
+    data class Drag(val type: DashboardWidgetType, val origin: Offset, val startPos: Offset, val currentPos: Offset) : ActiveWidgetGesture
+    data class Resize(
+        val type: DashboardWidgetType,
+        val startCol: Int,
+        val startX: Float,
+        val startY: Float,
+        val startW: Float,
+        val startH: Float,
+        val startPos: Offset,
+        val currentPos: Offset,
+        val startColSpan: Int
+    ) : ActiveWidgetGesture
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DashboardWidgetsGrid(
@@ -135,6 +242,11 @@ fun DashboardWidgetsGrid(
     isCompactLayout: Boolean,
     exporting: Boolean,
     canExportGrid: Boolean,
+    isEditing: Boolean = false,
+    onEnterEditMode: () -> Unit = {},
+    onExitEditMode: (List<DashboardWidgetTile>) -> Unit = {},
+    onCancelEditMode: () -> Unit = {},
+    onGestureActiveChanged: (Boolean) -> Unit = {},
     onTogglePrivacyBlur: () -> Unit,
     onOpenMarksTab: () -> Unit,
     onOpenHomeworksTab: () -> Unit,
@@ -146,16 +258,20 @@ fun DashboardWidgetsGrid(
     onHapticTick: () -> Unit
 ) {
     val sem = LocalStudentColors.current
+    val density = LocalDensity.current
     val transitConfigured = uiState.transitConfig.enabled &&
         uiState.transitConfig.fromStop != null &&
         uiState.transitConfig.toStop != null
 
-    val visibleTiles = remember(tiles, transitConfigured) {
-        tiles.filter { it.type != DashboardWidgetType.TRANSIT || transitConfigured }
-    }
-    if (visibleTiles.isEmpty()) return
+    // Local draft list while editing live right next to the timetable
+    var draftTiles by remember(isEditing, tiles) { mutableStateOf(tiles) }
+    var showAddTray by remember(isEditing) { mutableStateOf(false) }
+    var activeGesture by remember { mutableStateOf<ActiveWidgetGesture?>(null) }
 
-    val rows = remember(visibleTiles) { packWidgetRows(visibleTiles) }
+    val renderTiles = remember(isEditing, draftTiles, tiles, transitConfigured) {
+        val source = if (isEditing) draftTiles else tiles
+        if (isEditing) source else source.filter { it.type != DashboardWidgetType.TRANSIT || transitConfigured }
+    }
 
     val latestMarks = remember(uiState.subjects) {
         uiState.subjects
@@ -171,6 +287,12 @@ fun DashboardWidgetsGrid(
 
     val topHomeworks = remember(uiState.activeHomeworks) {
         uiState.activeHomeworks.filter { !it.isDone }.take(3)
+    }
+
+    val unreadMessages = remember(uiState.receivedMessages) {
+        uiState.receivedMessages
+            .filter { it.raw.unread || (it.raw.canConfirm && !it.raw.confirmed) }
+            .take(3)
     }
 
     val nextLessonInfo = remember(uiState.timetableDays, nowMinute) {
@@ -199,7 +321,7 @@ fun DashboardWidgetsGrid(
                     isOngoing = true,
                     hour = h,
                     progress = elapsedMin.toFloat() / totalMin.toFloat(),
-                    timeHint = "do ${h.endTime.take(5)} · zbývá $leftMin min"
+                    timeHint = "do ${h.endTime.take(5)} · $leftMin min"
                 )
             }
         }
@@ -210,16 +332,8 @@ fun DashboardWidgetsGrid(
         if (upcoming != null) {
             val start = parseClockLocal(upcoming.beginTime)
             val untilMin = if (start != null) Duration.between(nowTime, start).toMinutes().coerceAtLeast(0) else 0L
-            val hint = when {
-                untilMin < 60 -> "za $untilMin min (${upcoming.beginTime.take(5)})"
-                else -> "v ${upcoming.beginTime.take(5)}"
-            }
-            NextLessonSnapshot(
-                isOngoing = false,
-                hour = upcoming,
-                progress = 0f,
-                timeHint = hint
-            )
+            val hint = if (untilMin < 60) "za $untilMin min" else "v ${upcoming.beginTime.take(5)}"
+            NextLessonSnapshot(isOngoing = false, hour = upcoming, progress = 0f, timeHint = hint)
         } else null
     }
 
@@ -235,141 +349,591 @@ fun DashboardWidgetsGrid(
         list
     }
 
+    val gapPx = remember(density) { with(density) { 8.dp.toPx() } }
+    val cellHeightPx = remember(density) { with(density) { 56.dp.toPx() } }
+    val removeHitPx = remember(density) { with(density) { 28.dp.toPx() } }
+    val resizeHitPx = remember(density) { with(density) { 42.dp.toPx() } }
+    val dragSlopPx = remember(density) { with(density) { 6.dp.toPx() } }
+    val resizeSlopPx = remember(density) { with(density) { 3.dp.toPx() } }
+
+    val neutralSurface = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
+    val highContrastBg = MiuixTheme.colorScheme.onSurface
+    val highContrastFg = if (sem.isDark) Color.Black else Color.White
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        rows.forEach { rowTiles ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(if (isCompactLayout && rowTiles.size > 1) 6.dp else 8.dp)
-            ) {
-                rowTiles.forEach { tile ->
-                    val mod = Modifier.weight(1f)
-                    when (tile.type) {
-                        DashboardWidgetType.AVERAGE -> AverageWidgetCard(
-                            size = tile.size,
-                            uiState = uiState,
-                            latestMarks = latestMarks,
-                            compactText = isCompactLayout && rowTiles.size > 1,
-                            modifier = mod,
-                            onClick = {
+        // Inline Control-Center edit mini-bar directly above the live widgets
+        AnimatedVisibility(visible = isEditing) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(neutralSurface)
+                                .clickable {
+                                    onHapticTick()
+                                    showAddTray = !showAddTray
+                                }
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "Přidat widget", modifier = Modifier.size(14.dp))
+                            Text("Přidat", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(neutralSurface)
+                                .clickable {
+                                    onHapticTick()
+                                    draftTiles = DashboardWidgetsPrefs.defaultLayout()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Výchozí", modifier = Modifier.size(14.dp))
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(highContrastBg)
+                            .clickable {
                                 onHapticTick()
-                                if (uiState.isPrivacyBlurred) onTogglePrivacyBlur() else onOpenMarksTab()
+                                activeGesture = null
+                                onGestureActiveChanged(false)
+                                onExitEditMode(draftTiles)
                             }
-                        )
-                        DashboardWidgetType.HOMEWORKS -> HomeworksWidgetCard(
-                            size = tile.size,
-                            uiState = uiState,
-                            topHomeworks = topHomeworks,
-                            compactText = isCompactLayout && rowTiles.size > 1,
-                            modifier = mod,
-                            onClick = {
-                                onHapticTick()
-                                onOpenHomeworksTab()
-                            }
-                        )
-                        DashboardWidgetType.TRANSIT -> TransitWidgetCard(
-                            size = tile.size,
-                            uiState = uiState,
-                            nowMinute = nowMinute,
-                            displayedBus = displayedBus,
-                            activePinned = activePinned,
-                            topTransitList = topTransitList,
-                            compactText = isCompactLayout && rowTiles.size > 1,
-                            modifier = mod,
-                            onClick = {
-                                onHapticTick()
-                                onOpenTransitSheet()
-                            },
-                            onLongClick = onLongClickTransit
-                        )
-                        DashboardWidgetType.NEXT_LESSON -> NextLessonWidgetCard(
-                            size = tile.size,
-                            snapshot = nextLessonInfo,
-                            modifier = mod
-                        )
-                        DashboardWidgetType.KOMENS -> KomensWidgetCard(
-                            size = tile.size,
-                            uiState = uiState,
-                            compactText = isCompactLayout && rowTiles.size > 1,
-                            modifier = mod,
-                            onClick = {
-                                onHapticTick()
-                                onOpenKomens()
-                            }
-                        )
-                        DashboardWidgetType.PERMANENT_BTN -> {
-                            val activeBtnBg = MiuixTheme.colorScheme.onSurface
-                            val activeBtnFg = if (sem.isDark) Color.Black else Color.White
-                            Surface(
-                                modifier = mod
-                                    .height(44.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, tint = highContrastFg, modifier = Modifier.size(13.dp))
+                        Text("Hotovo", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = highContrastFg)
+                    }
+                }
+                Text(
+                    text = "Přetáhni kartu nebo táhni za pravý dolní roh.",
+                    fontSize = 10.5.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+
+                // Compact inline tray for adding removed widgets
+                val missing = DashboardWidgetType.entries.filter { t -> draftTiles.none { it.type == t } }
+                AnimatedVisibility(visible = showAddTray && missing.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MiuixTheme.colorScheme.surfaceContainer)
+                            .border(1.dp, if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f), RoundedCornerShape(12.dp))
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        missing.forEach { t ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
                                     .clickable {
                                         onHapticTick()
-                                        onTogglePermanent()
-                                    },
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (uiState.isPermanentTimetable) activeBtnBg else MiuixTheme.colorScheme.surfaceContainerHigh
+                                        draftTiles = draftTiles + DashboardWidgetTile(t, t.defaultSize)
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = if (uiState.isPermanentTimetable) Icons.Rounded.Home else Icons.Rounded.CalendarMonth,
-                                        contentDescription = null,
-                                        tint = if (uiState.isPermanentTimetable) activeBtnFg else MiuixTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = if (uiState.isPermanentTimetable) "Aktuální týden" else "Stálý rozvrh",
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (uiState.isPermanentTimetable) activeBtnFg else MiuixTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Text(t.title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Icon(Icons.Rounded.Add, contentDescription = "Přidat", modifier = Modifier.size(15.dp))
                             }
                         }
-                        DashboardWidgetType.DOWNLOAD_BTN -> {
-                            Surface(
-                                modifier = mod
-                                    .height(44.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable(enabled = !exporting && canExportGrid) {
-                                        onHapticTick()
-                                        onDownloadTimetable()
-                                    },
-                                shape = RoundedCornerShape(12.dp),
-                                color = MiuixTheme.colorScheme.surfaceContainerHigh
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Download,
-                                        contentDescription = null,
-                                        tint = MiuixTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(16.dp)
+                    }
+                }
+            }
+        }
+
+        // Static 2-column widget canvas — single gesture handler in static canvas coordinates!
+        if (renderTiles.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(80.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MiuixTheme.colorScheme.surfaceContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (isEditing) "Klepni na „+ Přidat“ výše" else "Žádné widgety",
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+            }
+        } else {
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val canvasWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+                val colWidthPx = ((canvasWidthPx - gapPx) / 2f).coerceAtLeast(1f)
+                val (slots, totalHeightPx) = remember(renderTiles, canvasWidthPx, gapPx, cellHeightPx) {
+                    computeWidgetGridSlots(renderTiles, canvasWidthPx, gapPx, cellHeightPx)
+                }
+                val totalHeightDp = with(density) { totalHeightPx.toDp() }
+
+                val latestSlots by rememberUpdatedState(slots)
+                val latestDraft by rememberUpdatedState(draftTiles)
+                val latestColW by rememberUpdatedState(colWidthPx)
+                val latestCanvasW by rememberUpdatedState(canvasWidthPx)
+                val latestCellH by rememberUpdatedState(cellHeightPx)
+                val latestHaptic by rememberUpdatedState(onHapticTick)
+                val latestGestureChanged by rememberUpdatedState(onGestureActiveChanged)
+
+                val gestureMod = if (isEditing) {
+                    Modifier.pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val downPos = down.position
+                            val snapSlots = latestSlots
+
+                            // 1. Check top-right remove button hit first
+                            val removeHit = snapSlots.firstOrNull { s ->
+                                val cx = s.x + s.w - removeHitPx * 0.45f
+                                val cy = s.y + removeHitPx * 0.45f
+                                hypot((downPos.x - cx).toDouble(), (downPos.y - cy).toDouble()) <= removeHitPx * 0.65
+                            }
+                            if (removeHit != null) {
+                                down.consume()
+                                var moved = false
+                                var upSeen = false
+                                drag(down.id) { change ->
+                                    if (hypot((change.position.x - downPos.x).toDouble(), (change.position.y - downPos.y).toDouble()) > dragSlopPx) {
+                                        moved = true
+                                    }
+                                    change.consume()
+                                }
+                                upSeen = true
+                                if (upSeen && !moved) {
+                                    latestHaptic()
+                                    draftTiles = latestDraft.filterNot { it.type == removeHit.tile.type }
+                                }
+                                return@awaitEachGesture
+                            }
+
+                            // 2. Check bottom-right resize corner hit
+                            val resizeHit = snapSlots.firstOrNull { s ->
+                                downPos.x in (s.x + s.w - resizeHitPx)..(s.x + s.w + 8f) &&
+                                    downPos.y in (s.y + s.h - resizeHitPx)..(s.y + s.h + 8f)
+                            }
+                            if (resizeHit != null) {
+                                down.consume()
+                                var modeStarted = false
+                                val rType = resizeHit.tile.type
+                                latestGestureChanged(true)
+                                try {
+                                    drag(down.id) { change ->
+                                        val delta = change.position - downPos
+                                        if (!modeStarted && hypot(delta.x.toDouble(), delta.y.toDouble()) < resizeSlopPx) {
+                                            return@drag
+                                        }
+                                        if (!modeStarted) {
+                                            modeStarted = true
+                                            latestHaptic()
+                                        }
+                                        change.consume()
+                                        activeGesture = ActiveWidgetGesture.Resize(
+                                            type = rType,
+                                            startCol = resizeHit.col,
+                                            startX = resizeHit.x,
+                                            startY = resizeHit.y,
+                                            startW = resizeHit.w,
+                                            startH = resizeHit.h,
+                                            startPos = downPos,
+                                            currentPos = change.position,
+                                            startColSpan = resizeHit.tile.size.colSpan
+                                        )
+                                        val curTile = latestDraft.firstOrNull { it.type == rType } ?: return@drag
+                                        val effDx = if (resizeHit.col == 1 && resizeHit.tile.size.colSpan == 1) -delta.x else delta.x
+                                        val liveW = (resizeHit.w + effDx).coerceIn(latestColW * 0.75f, latestCanvasW)
+                                        val liveH = (resizeHit.h + delta.y).coerceIn(latestCellH * 0.75f, latestCellH * 2f + gapPx)
+                                        val curCols = curTile.size.colSpan
+                                        val curRows = curTile.size.rowSpan
+                                        val targetCols = if (curCols == 1) {
+                                            if (liveW > latestColW * 1.28f) 2 else 1
+                                        } else {
+                                            if (liveW < latestColW * 1.62f) 1 else 2
+                                        }
+                                        val targetRows = if (curRows == 1) {
+                                            if (liveH > latestCellH * 1.32f) 2 else 1
+                                        } else {
+                                            if (liveH < latestCellH * 1.62f) 1 else 2
+                                        }
+                                        val nextSize = sizeFromSpans(targetCols, targetRows)
+                                        if (nextSize != curTile.size) {
+                                            draftTiles = latestDraft.map {
+                                                if (it.type == rType) it.copy(size = nextSize) else it
+                                            }
+                                            latestHaptic()
+                                        }
+                                    }
+                                    // Tap on corner grip cycles size cleanly: 1x1 -> 2x1 -> 1x2 -> 2x2
+                                    if (!modeStarted) {
+                                        val curTile = latestDraft.firstOrNull { it.type == rType }
+                                        if (curTile != null) {
+                                            val all = DashboardWidgetSize.ALL
+                                            val next = all[(all.indexOf(curTile.size) + 1) % all.size]
+                                            draftTiles = latestDraft.map {
+                                                if (it.type == rType) it.copy(size = next) else it
+                                            }
+                                            latestHaptic()
+                                        }
+                                    }
+                                } finally {
+                                    activeGesture = null
+                                    latestGestureChanged(false)
+                                }
+                                return@awaitEachGesture
+                            }
+
+                            // 3. Body drag-to-reorder
+                            val bodyHit = snapSlots.firstOrNull { s ->
+                                downPos.x in s.x..(s.x + s.w) && downPos.y in s.y..(s.y + s.h)
+                            } ?: return@awaitEachGesture
+
+                            val dType = bodyHit.tile.type
+                            var dragging = false
+                            var lastSwappedWith: DashboardWidgetType? = null
+                            latestGestureChanged(true)
+                            try {
+                                drag(down.id) { change ->
+                                    val delta = change.position - downPos
+                                    if (!dragging && hypot(delta.x.toDouble(), delta.y.toDouble()) < dragSlopPx) {
+                                        return@drag
+                                    }
+                                    if (!dragging) {
+                                        dragging = true
+                                        latestHaptic()
+                                    }
+                                    change.consume()
+                                    activeGesture = ActiveWidgetGesture.Drag(
+                                        type = dType,
+                                        origin = Offset(bodyHit.x, bodyHit.y),
+                                        startPos = downPos,
+                                        currentPos = change.position
                                     )
-                                    Spacer(Modifier.width(6.dp))
+                                    val curSlots = latestSlots
+                                    val pointer = change.position
+                                    val target = curSlots.firstOrNull { cand ->
+                                        cand.tile.type != dType &&
+                                            pointer.x in (cand.x + cand.w * 0.08f)..(cand.x + cand.w * 0.92f) &&
+                                            pointer.y in (cand.y + cand.h * 0.08f)..(cand.y + cand.h * 0.92f)
+                                    }
+                                    if (target == null) {
+                                        lastSwappedWith = null
+                                    } else if (target.tile.type != lastSwappedWith) {
+                                        val curList = latestDraft.toMutableList()
+                                        val fromIdx = curList.indexOfFirst { it.type == dType }
+                                        val toIdx = target.index.coerceIn(0, curList.lastIndex)
+                                        if (fromIdx != -1 && fromIdx != toIdx) {
+                                            val item = curList.removeAt(fromIdx)
+                                            curList.add(toIdx, item)
+                                            draftTiles = curList
+                                            lastSwappedWith = target.tile.type
+                                            latestHaptic()
+                                        }
+                                    }
+                                }
+                            } finally {
+                                activeGesture = null
+                                latestGestureChanged(false)
+                            }
+                        }
+                    }
+                } else Modifier
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(totalHeightDp)
+                        .then(gestureMod)
+                ) {
+                    // Ghost drop / snap target slot outline
+                    val activeType = when (val g = activeGesture) {
+                        is ActiveWidgetGesture.Drag -> g.type
+                        is ActiveWidgetGesture.Resize -> g.type
+                        null -> null
+                    }
+                    val ghostSlot = if (isEditing && activeType != null) slots.firstOrNull { it.tile.type == activeType } else null
+                    if (ghostSlot != null) {
+                        val gx by animateFloatAsState(ghostSlot.x, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium), label = "gx")
+                        val gy by animateFloatAsState(ghostSlot.y, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium), label = "gy")
+                        val gw by animateFloatAsState(ghostSlot.w, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium), label = "gw")
+                        val gh by animateFloatAsState(ghostSlot.h, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium), label = "gh")
+                        Box(
+                            modifier = Modifier
+                                .offset { IntOffset(gx.roundToInt(), gy.roundToInt()) }
+                                .size(width = with(density) { gw.toDp() }, height = with(density) { gh.toDp() })
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(highContrastBg.copy(alpha = 0.06f))
+                                .border(1.5.dp, highContrastBg.copy(alpha = 0.32f), RoundedCornerShape(14.dp))
+                        )
+                    }
+
+                    slots.forEach { slot ->
+                        key(slot.tile.type) {
+                            val tile = slot.tile
+                            val dragState = activeGesture as? ActiveWidgetGesture.Drag
+                            val resizeState = activeGesture as? ActiveWidgetGesture.Resize
+                            val isDragging = dragState?.type == tile.type
+                            val isResizing = resizeState?.type == tile.type
+
+                            val animX by animateFloatAsState(
+                                targetValue = slot.x,
+                                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium),
+                                label = "wx"
+                            )
+                            val animY by animateFloatAsState(
+                                targetValue = slot.y,
+                                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium),
+                                label = "wy"
+                            )
+                            val animW by animateFloatAsState(
+                                targetValue = slot.w,
+                                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium),
+                                label = "ww"
+                            )
+                            val animH by animateFloatAsState(
+                                targetValue = slot.h,
+                                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium),
+                                label = "wh"
+                            )
+
+                            val drawW = if (isResizing && resizeState != null) {
+                                val dx = resizeState.currentPos.x - resizeState.startPos.x
+                                val effDx = if (resizeState.startCol == 1 && resizeState.startColSpan == 1) -dx else dx
+                                (resizeState.startW + effDx).coerceIn(colWidthPx * 0.78f, canvasWidthPx)
+                            } else animW
+                            val drawH = if (isResizing && resizeState != null) {
+                                val dy = resizeState.currentPos.y - resizeState.startPos.y
+                                (resizeState.startH + dy).coerceIn(cellHeightPx * 0.78f, cellHeightPx * 2f + gapPx)
+                            } else animH
+                            val drawX = when {
+                                isDragging && dragState != null -> dragState.origin.x + (dragState.currentPos.x - dragState.startPos.x)
+                                isResizing && resizeState != null -> {
+                                    if (resizeState.startCol == 1 && resizeState.startColSpan == 1) {
+                                        (resizeState.startX + resizeState.startW - drawW).coerceAtLeast(0f)
+                                    } else {
+                                        resizeState.startX.coerceAtMost((canvasWidthPx - drawW).coerceAtLeast(0f))
+                                    }
+                                }
+                                else -> animX
+                            }
+                            val drawY = when {
+                                isDragging && dragState != null -> dragState.origin.y + (dragState.currentPos.y - dragState.startPos.y)
+                                isResizing && resizeState != null -> resizeState.startY
+                                else -> animY
+                            }
+                            val scale by animateFloatAsState(
+                                targetValue = if (isDragging) 1.04f else 1f,
+                                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium),
+                                label = "ws"
+                            )
+                            val slotHeightDp = with(density) { drawH.toDp() }
+                            val compactCard = tile.size.colSpan == 1 && isCompactLayout
+
+                            Box(
+                                modifier = Modifier
+                                    .offset { IntOffset(drawX.roundToInt(), drawY.roundToInt()) }
+                                    .size(width = with(density) { drawW.toDp() }, height = slotHeightDp)
+                                    .zIndex(if (isDragging) 10f else if (isResizing) 9f else 1f)
+                                    .graphicsLayer {
+                                        scaleX = scale
+                                        scaleY = scale
+                                    }
+                                    .then(
+                                        if (isEditing) {
+                                            Modifier.border(
+                                                width = if (isDragging || isResizing) 1.5.dp else 1.dp,
+                                                color = if (isDragging || isResizing) highContrastBg else highContrastBg.copy(alpha = 0.22f),
+                                                shape = RoundedCornerShape(14.dp)
+                                            )
+                                        } else Modifier
+                                    )
+                            ) {
+                                val tileFill = Modifier.fillMaxSize()
+                                val noop: () -> Unit = {}
+                                when (tile.type) {
+                                    DashboardWidgetType.AVERAGE -> AverageWidgetCard(
+                                        size = tile.size,
+                                        uiState = uiState,
+                                        latestMarks = latestMarks,
+                                        compactText = compactCard,
+                                        modifier = tileFill,
+                                        fillHeight = true,
+                                        onClick = if (isEditing) noop else ({
+                                            onHapticTick()
+                                            if (uiState.isPrivacyBlurred) onTogglePrivacyBlur() else onOpenMarksTab()
+                                        })
+                                    )
+                                    DashboardWidgetType.HOMEWORKS -> HomeworksWidgetCard(
+                                        size = tile.size,
+                                        uiState = uiState,
+                                        topHomeworks = topHomeworks,
+                                        compactText = compactCard,
+                                        modifier = tileFill,
+                                        fillHeight = true,
+                                        onClick = if (isEditing) noop else ({
+                                            onHapticTick()
+                                            onOpenHomeworksTab()
+                                        })
+                                    )
+                                    DashboardWidgetType.TRANSIT -> TransitWidgetCard(
+                                        size = tile.size,
+                                        uiState = uiState,
+                                        nowMinute = nowMinute,
+                                        displayedBus = displayedBus,
+                                        activePinned = activePinned,
+                                        topTransitList = topTransitList,
+                                        compactText = compactCard,
+                                        modifier = tileFill,
+                                        fillHeight = true,
+                                        onClick = if (isEditing) noop else ({
+                                            onHapticTick()
+                                            onOpenTransitSheet()
+                                        }),
+                                        onLongClick = if (isEditing) noop else onLongClickTransit
+                                    )
+                                    DashboardWidgetType.NEXT_LESSON -> NextLessonWidgetCard(
+                                        size = tile.size,
+                                        snapshot = nextLessonInfo,
+                                        modifier = tileFill
+                                    )
+                                    DashboardWidgetType.KOMENS -> KomensWidgetCard(
+                                        size = tile.size,
+                                        uiState = uiState,
+                                        unreadMessages = unreadMessages,
+                                        compactText = compactCard,
+                                        modifier = tileFill,
+                                        onClick = if (isEditing) noop else ({
+                                            onHapticTick()
+                                            onOpenKomens()
+                                        })
+                                    )
+                                    DashboardWidgetType.PERMANENT_BTN -> ActionWidgetCard(
+                                        size = tile.size,
+                                        isActive = uiState.isPermanentTimetable,
+                                        activeIcon = Icons.Rounded.Home,
+                                        inactiveIcon = Icons.Rounded.CalendarMonth,
+                                        shortLabel = if (uiState.isPermanentTimetable) "Aktuální" else "Stálý",
+                                        fullLabel = if (uiState.isPermanentTimetable) "Aktuální týden" else "Stálý rozvrh",
+                                        hintLabel = "Přepnout týden",
+                                        modifier = tileFill,
+                                        onClick = if (isEditing) noop else ({
+                                            onHapticTick()
+                                            onTogglePermanent()
+                                        })
+                                    )
+                                    DashboardWidgetType.DOWNLOAD_BTN -> ActionWidgetCard(
+                                        size = tile.size,
+                                        isActive = false,
+                                        activeIcon = Icons.Rounded.Download,
+                                        inactiveIcon = Icons.Rounded.Download,
+                                        shortLabel = if (exporting) "Ukládám…" else "Uložit",
+                                        fullLabel = if (exporting) "Ukládám…" else "Stáhnout rozvrh",
+                                        hintLabel = "Export PNG",
+                                        enabled = isEditing || (!exporting && canExportGrid),
+                                        modifier = tileFill,
+                                        onClick = if (isEditing) noop else ({
+                                            onHapticTick()
+                                            onDownloadTimetable()
+                                        })
+                                    )
+                                }
+
+                                // Edit-mode overlays: top-right remove × & bottom-right resize arc + size pill
+                                if (isEditing) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(top = 5.dp, end = 5.dp)
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(if (sem.isDark) Color(0xFF27272A) else Color(0xFFE4E4E7)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Odebrat",
+                                            tint = MiuixTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                    }
+
                                     Text(
-                                        text = if (exporting) "Ukládám…" else "Stáhnout rozvrh",
-                                        fontSize = 12.5.sp,
+                                        text = tile.size.label,
+                                        fontSize = 9.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = MiuixTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(end = 9.dp, bottom = 7.dp)
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(if (sem.isDark) Color.Black.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.85f))
+                                            .padding(horizontal = 4.dp, vertical = 1.dp)
                                     )
+
+                                    Canvas(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .size(18.dp)
+                                            .padding(end = 2.dp, bottom = 2.dp)
+                                    ) {
+                                        drawArc(
+                                            color = if (isResizing) highContrastBg else highContrastBg.copy(alpha = 0.60f),
+                                            startAngle = 0f,
+                                            sweepAngle = 90f,
+                                            useCenter = false,
+                                            topLeft = Offset(-size.width, -size.height),
+                                            size = Size(size.width * 2f, size.height * 2f),
+                                            style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
+            }
+        }
+
+        // Subtle "Upravit widgety" trigger at bottom of tablet sidebar when not editing
+        if (!isEditing) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable {
+                        onHapticTick()
+                        onEnterEditMode()
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Edit,
+                    contentDescription = null,
+                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.72f),
+                    modifier = Modifier.size(13.dp)
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = "Upravit widgety",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.72f)
+                )
             }
         }
     }
@@ -392,7 +956,6 @@ fun PhoneCompactWidgetsBar(
     onDownloadTimetable: () -> Unit,
     onHapticTick: () -> Unit
 ) {
-    val sem = LocalStudentColors.current
     val prefs = uiState.widgetsPrefs
     val showAverage = prefs.showAverage
     val showHomeworks = prefs.showHomeworks
@@ -419,6 +982,7 @@ fun PhoneCompactWidgetsBar(
                         latestMarks = emptyList(),
                         compactText = compactStats,
                         modifier = Modifier.weight(1f),
+                        fillHeight = false,
                         onClick = {
                             onHapticTick()
                             if (uiState.isPrivacyBlurred) onTogglePrivacyBlur() else onOpenMarksTab()
@@ -432,6 +996,7 @@ fun PhoneCompactWidgetsBar(
                         topHomeworks = emptyList(),
                         compactText = compactStats,
                         modifier = Modifier.weight(1f),
+                        fillHeight = false,
                         onClick = {
                             onHapticTick()
                             onOpenHomeworksTab()
@@ -448,6 +1013,7 @@ fun PhoneCompactWidgetsBar(
                         topTransitList = emptyList(),
                         compactText = compactStats,
                         modifier = Modifier.weight(1f),
+                        fillHeight = false,
                         onClick = {
                             onHapticTick()
                             onOpenTransitSheet()
@@ -463,78 +1029,37 @@ fun PhoneCompactWidgetsBar(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (showPermanentBtn) {
-                    val activeBtnBg = MiuixTheme.colorScheme.onSurface
-                    val activeBtnFg = if (sem.isDark) Color.Black else Color.White
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                onHapticTick()
-                                onTogglePermanent()
-                            },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (uiState.isPermanentTimetable) activeBtnBg else MiuixTheme.colorScheme.surfaceContainerHigh
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = if (uiState.isPermanentTimetable) Icons.Rounded.Home else Icons.Rounded.CalendarMonth,
-                                contentDescription = null,
-                                tint = if (uiState.isPermanentTimetable) activeBtnFg else MiuixTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (uiState.isPermanentTimetable) "Aktuální týden" else "Stálý rozvrh",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (uiState.isPermanentTimetable) activeBtnFg else MiuixTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                    ActionWidgetCard(
+                        size = DashboardWidgetSize.WIDE,
+                        isActive = uiState.isPermanentTimetable,
+                        activeIcon = Icons.Rounded.Home,
+                        inactiveIcon = Icons.Rounded.CalendarMonth,
+                        shortLabel = if (uiState.isPermanentTimetable) "Aktuální" else "Stálý",
+                        fullLabel = if (uiState.isPermanentTimetable) "Aktuální týden" else "Stálý rozvrh",
+                        hintLabel = "",
+                        modifier = Modifier.weight(1f).height(42.dp),
+                        onClick = {
+                            onHapticTick()
+                            onTogglePermanent()
                         }
-                    }
+                    )
                 }
                 if (showDownloadBtn) {
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(enabled = !exporting && canExportGrid) {
-                                onHapticTick()
-                                onDownloadTimetable()
-                            },
-                        shape = RoundedCornerShape(12.dp),
-                        color = MiuixTheme.colorScheme.surfaceContainerHigh
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Download,
-                                contentDescription = null,
-                                tint = MiuixTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (exporting) "Ukládám…" else "Stáhnout rozvrh",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MiuixTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                    ActionWidgetCard(
+                        size = DashboardWidgetSize.WIDE,
+                        isActive = false,
+                        activeIcon = Icons.Rounded.Download,
+                        inactiveIcon = Icons.Rounded.Download,
+                        shortLabel = if (exporting) "Ukládám…" else "Uložit",
+                        fullLabel = if (exporting) "Ukládám…" else "Stáhnout rozvrh",
+                        hintLabel = "",
+                        enabled = !exporting && canExportGrid,
+                        modifier = Modifier.weight(1f).height(42.dp),
+                        onClick = {
+                            onHapticTick()
+                            onDownloadTimetable()
                         }
-                    }
+                    )
                 }
             }
         }
@@ -548,53 +1073,48 @@ private fun AverageWidgetCard(
     latestMarks: List<Triple<String, String, String>>,
     compactText: Boolean,
     modifier: Modifier,
+    fillHeight: Boolean,
     onClick: () -> Unit
 ) {
     val sem = LocalStudentColors.current
-    if (size != DashboardWidgetSize.TALL) {
-        Surface(
-            modifier = modifier
-                .height(44.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .clickable(onClick = onClick),
-            shape = RoundedCornerShape(12.dp),
-            color = MiuixTheme.colorScheme.surfaceContainer
-        ) {
+    val isTall = size.rowSpan >= 2
+    val isNarrow = size.colSpan == 1
+    Surface(
+        modifier = modifier
+            .then(if (fillHeight) Modifier else Modifier.height(44.dp))
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        color = MiuixTheme.colorScheme.surfaceContainer
+    ) {
+        if (!isTall) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = if (compactText) 10.dp else 14.dp),
+                    .padding(horizontal = if (compactText || isNarrow) 10.dp else 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (size == DashboardWidgetSize.WIDE) "Celkový průměr" else "Průměr",
-                    fontSize = if (compactText) 11.5.sp else 13.sp,
+                    text = if (!isNarrow) "Celkový průměr" else "Průměr",
+                    fontSize = if (compactText) 11.5.sp else 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = if (uiState.isPrivacyBlurred) "•••" else uiState.overallAverage,
-                    fontSize = if (compactText) 15.sp else 18.sp,
+                    fontSize = if (compactText) 15.sp else 17.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = MiuixTheme.colorScheme.onSurface,
                     maxLines = 1
                 )
             }
-        }
-    } else {
-        Surface(
-            modifier = modifier
-                .heightIn(min = 110.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .clickable(onClick = onClick),
-            shape = RoundedCornerShape(14.dp),
-            color = MiuixTheme.colorScheme.surfaceContainer
-        ) {
+        } else {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxSize().padding(11.dp),
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -603,26 +1123,23 @@ private fun AverageWidgetCard(
                 ) {
                     Text(
                         text = "Průměr",
-                        fontSize = 13.sp,
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 1
                     )
                     Text(
                         text = if (uiState.isPrivacyBlurred) "•••" else uiState.overallAverage,
-                        fontSize = 20.sp,
+                        fontSize = if (isNarrow) 16.sp else 19.sp,
                         fontWeight = FontWeight.Black,
                         color = MiuixTheme.colorScheme.onSurface
                     )
                 }
                 if (latestMarks.isEmpty()) {
-                    Text(
-                        text = "Zatím žádné známky",
-                        fontSize = 11.5.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    )
+                    Text("Žádné známky", fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        latestMarks.forEach { (subj, grade, _) ->
+                        latestMarks.take(if (isNarrow) 2 else 3).forEach { (subj, grade, _) ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -630,28 +1147,24 @@ private fun AverageWidgetCard(
                             ) {
                                 Text(
                                     text = subj,
-                                    fontSize = 12.sp,
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.85f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
-                                Spacer(Modifier.width(8.dp))
+                                Spacer(Modifier.width(4.dp))
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(
-                                            if (sem.isDark) Color.White.copy(alpha = 0.08f)
-                                            else Color.Black.copy(alpha = 0.06f)
-                                        )
-                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f))
+                                        .padding(horizontal = 5.dp, vertical = 1.dp)
                                 ) {
                                     Text(
                                         text = if (uiState.isPrivacyBlurred) "•" else grade,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MiuixTheme.colorScheme.onSurface
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
@@ -670,100 +1183,79 @@ private fun HomeworksWidgetCard(
     topHomeworks: List<cz.jonas.bakaplus.ui.viewmodel.UiHomework>,
     compactText: Boolean,
     modifier: Modifier,
+    fillHeight: Boolean,
     onClick: () -> Unit
 ) {
     val countColor = if (uiState.pendingHomeworkCount > 0) Color(0xFFEF4444) else MiuixTheme.colorScheme.onSurface
-    if (size != DashboardWidgetSize.TALL) {
-        Surface(
-            modifier = modifier
-                .height(44.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .clickable(onClick = onClick),
-            shape = RoundedCornerShape(12.dp),
-            color = MiuixTheme.colorScheme.surfaceContainer
-        ) {
+    val isTall = size.rowSpan >= 2
+    val isNarrow = size.colSpan == 1
+    Surface(
+        modifier = modifier
+            .then(if (fillHeight) Modifier else Modifier.height(44.dp))
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        color = MiuixTheme.colorScheme.surfaceContainer
+    ) {
+        if (!isTall) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = if (compactText) 10.dp else 14.dp),
+                    .padding(horizontal = if (compactText || isNarrow) 10.dp else 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (size == DashboardWidgetSize.WIDE) "Aktivní úkoly" else "Úkoly",
-                    fontSize = if (compactText) 11.5.sp else 13.sp,
+                    text = if (!isNarrow) "Aktivní úkoly" else "Úkoly",
+                    fontSize = if (compactText) 11.5.sp else 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     maxLines = 1
                 )
                 Text(
                     text = uiState.pendingHomeworkCount.toString(),
-                    fontSize = if (compactText) 15.sp else 18.sp,
+                    fontSize = if (compactText) 15.sp else 17.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = countColor,
                     maxLines = 1
                 )
             }
-        }
-    } else {
-        Surface(
-            modifier = modifier
-                .heightIn(min = 110.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .clickable(onClick = onClick),
-            shape = RoundedCornerShape(14.dp),
-            color = MiuixTheme.colorScheme.surfaceContainer
-        ) {
+        } else {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxSize().padding(11.dp),
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Úkoly",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    )
-                    Text(
-                        text = uiState.pendingHomeworkCount.toString(),
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Black,
-                        color = countColor
-                    )
+                    Text("Úkoly", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    Text(uiState.pendingHomeworkCount.toString(), fontSize = 18.sp, fontWeight = FontWeight.Black, color = countColor)
                 }
                 if (topHomeworks.isEmpty()) {
-                    Text(
-                        text = "Vše splněno ✓",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    )
+                    Text("Vše splněno ✓", fontSize = 11.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        topHomeworks.forEach { hw ->
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        topHomeworks.take(if (isNarrow) 2 else 3).forEach { hw ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "${hw.subject}: ${hw.plainText}",
-                                    fontSize = 11.5.sp,
+                                    text = if (isNarrow) hw.subject else "${hw.subject}: ${hw.plainText}",
+                                    fontSize = 11.sp,
                                     color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.88f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
                                 if (hw.deadlineLabel.isNotBlank()) {
-                                    Spacer(Modifier.width(8.dp))
+                                    Spacer(Modifier.width(4.dp))
                                     Text(
                                         text = hw.deadlineLabel,
-                                        fontSize = 11.sp,
+                                        fontSize = 10.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                         maxLines = 1
@@ -789,56 +1281,51 @@ private fun TransitWidgetCard(
     topTransitList: List<TransitConnection>,
     compactText: Boolean,
     modifier: Modifier,
+    fillHeight: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
     val sem = LocalStudentColors.current
     val isPinnedTile = activePinned != null
     val modeLabel = if ((activePinned?.mode ?: uiState.transitMode) == "morning") "Ráno" else "Domů"
+    val isTall = size.rowSpan >= 2
+    val isNarrow = size.colSpan == 1
 
-    if (size != DashboardWidgetSize.TALL) {
-        Surface(
-            modifier = modifier
-                .height(44.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .then(
-                    if (isPinnedTile) Modifier.border(1.dp, sem.accentBlue.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                    else Modifier
-                )
-                .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-            shape = RoundedCornerShape(12.dp),
-            color = MiuixTheme.colorScheme.surfaceContainer
-        ) {
+    Surface(
+        modifier = modifier
+            .then(if (fillHeight) Modifier else Modifier.height(44.dp))
+            .clip(RoundedCornerShape(14.dp))
+            .then(
+                if (isPinnedTile) Modifier.border(1.dp, sem.accentBlue.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                else Modifier
+            )
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        shape = RoundedCornerShape(14.dp),
+        color = MiuixTheme.colorScheme.surfaceContainer
+    ) {
+        if (!isTall) {
             val lineLabel = remember(displayedBus) { displayedBus?.let(::primaryLineLabel) }
             val depIso = displayedBus?.let { it.firstBoardTime.ifBlank { it.startTime } }.orEmpty()
             val relLabel = remember(depIso, nowMinute) {
                 if (depIso.isNotBlank()) formatRelativeMinutes(depIso, nowMinute) else ""
             }
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val showLineBadge = maxWidth >= 145.dp && !lineLabel.isNullOrBlank()
-                val showRelative = size == DashboardWidgetSize.WIDE && maxWidth >= 220.dp && relLabel.isNotBlank()
+                val showLineBadge = maxWidth >= 140.dp && !lineLabel.isNullOrBlank()
+                val showRelative = !isNarrow && maxWidth >= 220.dp && relLabel.isNotBlank()
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = if (compactText) 10.dp else 14.dp),
+                        .padding(horizontal = if (compactText || isNarrow) 10.dp else 14.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (isPinnedTile) {
-                            Icon(
-                                imageVector = Icons.Rounded.PushPin,
-                                contentDescription = "Vybraný spoj",
-                                tint = Color(0xFF38BDF8),
-                                modifier = Modifier.size(12.dp)
-                            )
+                            Icon(Icons.Rounded.PushPin, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(11.dp))
                         }
                         Text(
                             text = modeLabel,
-                            fontSize = if (compactText) 11.5.sp else 13.sp,
+                            fontSize = if (compactText) 11.5.sp else 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             maxLines = 1
@@ -847,110 +1334,62 @@ private fun TransitWidgetCard(
                     if (uiState.transitLoading && displayedBus == null) {
                         ShimmerBox(Modifier.width(38.dp).height(16.dp), 5.dp)
                     } else {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (showLineBadge && lineLabel != null) {
                                 Box(
                                     modifier = Modifier
-                                        .background(Color(0xFF38BDF8).copy(alpha = 0.14f), RoundedCornerShape(6.dp))
-                                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                                        .background(Color(0xFF38BDF8).copy(alpha = 0.14f), RoundedCornerShape(5.dp))
+                                        .padding(horizontal = 5.dp, vertical = 1.dp)
                                 ) {
-                                    Text(
-                                        text = lineLabel,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF38BDF8),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Text(lineLabel, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8), maxLines = 1)
                                 }
                             }
                             Text(
                                 text = if (depIso.isNotBlank()) formatClockShort(depIso) else "--:--",
-                                fontSize = if (compactText) 14.5.sp else 17.sp,
+                                fontSize = if (compactText) 14.5.sp else 16.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF38BDF8),
                                 maxLines = 1
                             )
                             if (showRelative) {
-                                Text(
-                                    text = relLabel,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    maxLines = 1
-                                )
+                                Text(relLabel, fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1)
                             }
                         }
                     }
                 }
             }
-        }
-    } else {
-        Surface(
-            modifier = modifier
-                .heightIn(min = 110.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .then(
-                    if (isPinnedTile) Modifier.border(1.dp, sem.accentBlue.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-                    else Modifier
-                )
-                .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-            shape = RoundedCornerShape(14.dp),
-            color = MiuixTheme.colorScheme.surfaceContainer
-        ) {
+        } else {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxSize().padding(11.dp),
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (isPinnedTile) {
-                            Icon(
-                                imageVector = Icons.Rounded.PushPin,
-                                contentDescription = null,
-                                tint = Color(0xFF38BDF8),
-                                modifier = Modifier.size(13.dp)
-                            )
-                        }
+                    Text(
+                        text = if (isNarrow) modeLabel else "Spoje · $modeLabel",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 1
+                    )
+                    if (!isNarrow) {
                         Text(
-                            text = "Spoje · $modeLabel",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            text = uiState.transitContextLabel.ifBlank { "Další odjezdy" },
+                            fontSize = 10.5.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Text(
-                        text = uiState.transitContextLabel.ifBlank { "Další odjezdy" },
-                        fontSize = 11.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
-                if (uiState.transitLoading && topTransitList.isEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ShimmerBox(Modifier.fillMaxWidth().height(18.dp), 5.dp)
-                        ShimmerBox(Modifier.fillMaxWidth(0.75f).height(18.dp), 5.dp)
-                    }
-                } else if (topTransitList.isEmpty()) {
-                    Text(
-                        text = "Žádné nejbližší spoje",
-                        fontSize = 12.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    )
+                if (topTransitList.isEmpty()) {
+                    Text("Žádné spoje", fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        topTransitList.forEach { conn ->
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        topTransitList.take(if (isNarrow) 2 else 3).forEach { conn ->
                             val dep = conn.firstBoardTime.ifBlank { conn.startTime }
                             val line = primaryLineLabel(conn)
                             val rel = formatRelativeMinutes(dep, nowMinute)
@@ -959,37 +1398,19 @@ private fun TransitWidgetCard(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (!line.isNullOrBlank()) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (!isNarrow && !line.isNullOrBlank()) {
                                         Box(
                                             modifier = Modifier
-                                                .background(Color(0xFF38BDF8).copy(alpha = 0.14f), RoundedCornerShape(6.dp))
-                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                .background(Color(0xFF38BDF8).copy(alpha = 0.14f), RoundedCornerShape(5.dp))
+                                                .padding(horizontal = 5.dp, vertical = 1.dp)
                                         ) {
-                                            Text(
-                                                text = line,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color(0xFF38BDF8)
-                                            )
+                                            Text(line, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8))
                                         }
                                     }
-                                    Text(
-                                        text = formatClockShort(dep),
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF38BDF8)
-                                    )
+                                    Text(formatClockShort(dep), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8))
                                 }
-                                Text(
-                                    text = rel,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                )
+                                Text(rel, fontSize = 10.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1)
                             }
                         }
                     }
@@ -1006,116 +1427,82 @@ private fun NextLessonWidgetCard(
     modifier: Modifier
 ) {
     val sem = LocalStudentColors.current
-    val isTall = size == DashboardWidgetSize.TALL
+    val isTall = size.rowSpan >= 2
+    val isNarrow = size.colSpan == 1
     Surface(
-        modifier = modifier
-            .then(if (isTall) Modifier.heightIn(min = 104.dp) else Modifier.height(50.dp))
-            .clip(RoundedCornerShape(14.dp)),
+        modifier = modifier.clip(RoundedCornerShape(14.dp)),
         shape = RoundedCornerShape(14.dp),
         color = MiuixTheme.colorScheme.surfaceContainer
     ) {
         if (snapshot == null) {
-            Row(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            if (isNarrow && !isTall) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text("Hodina", fontSize = 10.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    Text("Volno", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            } else {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Schedule,
-                        contentDescription = null,
-                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "Aktuální hodina",
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Schedule, contentDescription = null, tint = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.size(15.dp))
+                        Text("Aktuální hodina", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    }
+                    Text("Dnes volno", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                 }
-                Text(
-                    text = "Dnes volno",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                )
             }
         } else {
             val h = snapshot.hour
-            val subjName = h.subjectName.ifBlank { h.subject.ifBlank { "Hodina ${h.hour}" } }
+            val subjName = if (isNarrow) h.subject.ifBlank { h.subjectName }.ifBlank { "H${h.hour}" }
+            else h.subjectName.ifBlank { h.subject.ifBlank { "Hodina ${h.hour}" } }
             val room = h.room.takeIf { it.isNotBlank() && it != "?" }
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = if (isTall) 12.dp else 7.dp),
-                verticalArrangement = Arrangement.spacedBy(if (isTall) 8.dp else 2.dp)
+                modifier = Modifier.fillMaxSize().padding(horizontal = if (isNarrow) 10.dp else 12.dp, vertical = if (isTall) 11.dp else 7.dp),
+                verticalArrangement = if (isTall) Arrangement.SpaceBetween else Arrangement.Center
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = if (snapshot.isOngoing) "Právě probíhá" else "Další hodina",
-                        fontSize = 11.sp,
+                        text = if (isNarrow) (if (snapshot.isOngoing) "Teď" else "Další") else (if (snapshot.isOngoing) "Právě probíhá" else "Další hodina"),
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (snapshot.isOngoing) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        color = if (snapshot.isOngoing) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 1
                     )
-                    Text(
-                        text = snapshot.timeHint,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    )
+                    if (!isNarrow || isTall) {
+                        Text(snapshot.timeHint, fontSize = 10.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1)
+                    }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = subjName,
-                        fontSize = if (isTall) 15.sp else 13.5.sp,
+                        fontSize = if (isTall) 15.sp else 13.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
                     if (room != null) {
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = room,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(room, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1)
                     }
                 }
                 if (isTall) {
                     val detail = h.theme.ifBlank { h.teacherName.ifBlank { h.teacher } }
                     if (detail.isNotBlank()) {
-                        Text(
-                            text = detail,
-                            fontSize = 12.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Text(detail, fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     if (snapshot.isOngoing) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(5.dp)
+                                .height(4.dp)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(
-                                    if (sem.isDark) Color.White.copy(alpha = 0.12f)
-                                    else Color.Black.copy(alpha = 0.08f)
-                                )
+                                .background(if (sem.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f))
                         ) {
                             Box(
                                 modifier = Modifier
@@ -1136,58 +1523,152 @@ private fun NextLessonWidgetCard(
 private fun KomensWidgetCard(
     size: DashboardWidgetSize,
     uiState: AppUiState,
+    unreadMessages: List<cz.jonas.bakaplus.ui.viewmodel.UiKomensMessage>,
     compactText: Boolean,
     modifier: Modifier,
     onClick: () -> Unit
 ) {
     val unread = uiState.unreadMessagesCount
-    val latestUnread = remember(uiState.receivedMessages) {
-        uiState.receivedMessages.firstOrNull { it.raw.unread || (it.raw.canConfirm && !it.raw.confirmed) }
-    }
+    val isTall = size.rowSpan >= 2
+    val isNarrow = size.colSpan == 1
     Surface(
         modifier = modifier
-            .height(44.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MiuixTheme.colorScheme.surfaceContainer
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = if (compactText) 10.dp else 14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        if (!isTall) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.fillMaxSize().padding(horizontal = if (compactText || isNarrow) 10.dp else 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Email,
-                    contentDescription = null,
-                    tint = if (unread > 0) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.size(15.dp)
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Email,
+                        contentDescription = null,
+                        tint = if (unread > 0) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = if (!isNarrow && unreadMessages.isNotEmpty()) unreadMessages.first().raw.subject.ifBlank { "Komens" } else "Komens",
+                        fontSize = if (compactText) 11.5.sp else 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Text(
-                    text = if (size == DashboardWidgetSize.WIDE && latestUnread != null) {
-                        latestUnread.raw.subject.ifBlank { "Komens" }
-                    } else "Komens",
-                    fontSize = if (compactText) 11.5.sp else 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    text = unread.toString(),
+                    fontSize = if (compactText) 15.sp else 17.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (unread > 0) Color(0xFFEF4444) else MiuixTheme.colorScheme.onSurface,
+                    maxLines = 1
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(11.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Komens", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    Text(unread.toString(), fontSize = 18.sp, fontWeight = FontWeight.Black, color = if (unread > 0) Color(0xFFEF4444) else MiuixTheme.colorScheme.onSurface)
+                }
+                if (unreadMessages.isEmpty()) {
+                    Text("Vše přečteno", fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        unreadMessages.take(if (isNarrow) 2 else 3).forEach { msg ->
+                            Text(
+                                text = msg.raw.subject.ifBlank { msg.raw.sender },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.88f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionWidgetCard(
+    size: DashboardWidgetSize,
+    isActive: Boolean,
+    activeIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    inactiveIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    shortLabel: String,
+    fullLabel: String,
+    hintLabel: String,
+    enabled: Boolean = true,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
+    val sem = LocalStudentColors.current
+    val activeBg = MiuixTheme.colorScheme.onSurface
+    val activeFg = if (sem.isDark) Color.Black else Color.White
+    val fg = if (isActive) activeFg else MiuixTheme.colorScheme.onSurface
+    val isTall = size.rowSpan >= 2
+    val isNarrow = size.colSpan == 1
+
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(enabled = enabled, onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        color = if (isActive) activeBg else MiuixTheme.colorScheme.surfaceContainerHigh
+    ) {
+        if (isTall) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(10.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(if (isActive) activeIcon else inactiveIcon, contentDescription = null, tint = fg, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (isNarrow) shortLabel else fullLabel,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = fg,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (hintLabel.isNotBlank()) {
+                    Text(
+                        text = hintLabel,
+                        fontSize = 10.5.sp,
+                        color = fg.copy(alpha = 0.65f),
+                        textAlign = TextAlign.Center,
+                        maxLines = 1
+                    )
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(if (isActive) activeIcon else inactiveIcon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = if (isNarrow) shortLabel else fullLabel,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = fg,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Text(
-                text = unread.toString(),
-                fontSize = if (compactText) 15.sp else 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (unread > 0) Color(0xFFEF4444) else MiuixTheme.colorScheme.onSurface,
-                maxLines = 1
-            )
         }
     }
 }

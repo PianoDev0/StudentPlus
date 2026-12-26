@@ -34,9 +34,11 @@ enum class MainTab(val index: Int, val id: String, val label: String) {
 enum class DashboardWidgetSize(val id: String, val colSpan: Int, val rowSpan: Int, val label: String) {
     COMPACT("1x1", 1, 1, "1×1"),
     WIDE("2x1", 2, 1, "2×1"),
+    TALL_NARROW("1x2", 1, 2, "1×2"),
     TALL("2x2", 2, 2, "2×2");
 
     companion object {
+        val ALL: List<DashboardWidgetSize> = listOf(COMPACT, WIDE, TALL_NARROW, TALL)
         fun fromId(id: String?): DashboardWidgetSize = entries.firstOrNull { it.id == id } ?: COMPACT
     }
 }
@@ -48,13 +50,13 @@ enum class DashboardWidgetType(
     val supportedSizes: List<DashboardWidgetSize>,
     val defaultSize: DashboardWidgetSize
 ) {
-    AVERAGE("average", "Průměr", "Celkový průměr a poslední známky", listOf(DashboardWidgetSize.COMPACT, DashboardWidgetSize.WIDE, DashboardWidgetSize.TALL), DashboardWidgetSize.COMPACT),
-    HOMEWORKS("homeworks", "Úkoly", "Počet a nejbližší termíny úkolů", listOf(DashboardWidgetSize.COMPACT, DashboardWidgetSize.WIDE, DashboardWidgetSize.TALL), DashboardWidgetSize.COMPACT),
-    TRANSIT("transit", "Spoje", "Nejbližší odjezdy a linky", listOf(DashboardWidgetSize.COMPACT, DashboardWidgetSize.WIDE, DashboardWidgetSize.TALL), DashboardWidgetSize.WIDE),
-    NEXT_LESSON("next_lesson", "Aktuální hodina", "Probíhající nebo další hodina", listOf(DashboardWidgetSize.WIDE, DashboardWidgetSize.TALL), DashboardWidgetSize.WIDE),
-    KOMENS("komens", "Komens", "Nepřečtené zprávy ze školy", listOf(DashboardWidgetSize.COMPACT, DashboardWidgetSize.WIDE), DashboardWidgetSize.COMPACT),
-    PERMANENT_BTN("permanent_btn", "Stálý rozvrh", "Přepínač stálého rozvrhu", listOf(DashboardWidgetSize.COMPACT, DashboardWidgetSize.WIDE), DashboardWidgetSize.COMPACT),
-    DOWNLOAD_BTN("download_btn", "Stáhnout rozvrh", "Export rozvrhu jako PNG", listOf(DashboardWidgetSize.COMPACT, DashboardWidgetSize.WIDE), DashboardWidgetSize.COMPACT);
+    AVERAGE("average", "Průměr", "Celkový průměr a poslední známky", DashboardWidgetSize.ALL, DashboardWidgetSize.COMPACT),
+    HOMEWORKS("homeworks", "Úkoly", "Počet a nejbližší termíny úkolů", DashboardWidgetSize.ALL, DashboardWidgetSize.COMPACT),
+    TRANSIT("transit", "Spoje", "Nejbližší odjezdy a linky", DashboardWidgetSize.ALL, DashboardWidgetSize.WIDE),
+    NEXT_LESSON("next_lesson", "Aktuální hodina", "Probíhající nebo další hodina", DashboardWidgetSize.ALL, DashboardWidgetSize.WIDE),
+    KOMENS("komens", "Komens", "Nepřečtené zprávy ze školy", DashboardWidgetSize.ALL, DashboardWidgetSize.COMPACT),
+    PERMANENT_BTN("permanent_btn", "Stálý rozvrh", "Přepínač stálého rozvrhu", DashboardWidgetSize.ALL, DashboardWidgetSize.COMPACT),
+    DOWNLOAD_BTN("download_btn", "Stáhnout rozvrh", "Export rozvrhu jako PNG", DashboardWidgetSize.ALL, DashboardWidgetSize.COMPACT);
 
     companion object {
         fun fromId(id: String?): DashboardWidgetType? = entries.firstOrNull { it.id == id }

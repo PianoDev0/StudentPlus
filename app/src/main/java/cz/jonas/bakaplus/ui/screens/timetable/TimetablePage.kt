@@ -214,6 +214,15 @@ fun TimetablePage(
     var showTransitSheet by remember { mutableStateOf(false) }
     var contextMenuState by remember { mutableStateOf<ContextMenuState?>(null) }
     var exporting by remember { mutableStateOf(false) }
+    var isEditingWidgets by remember { mutableStateOf(false) }
+    var isWidgetGestureActive by remember { mutableStateOf(false) }
+
+    LaunchedEffect(uiState.widgetEditRequested) {
+        if (uiState.widgetEditRequested) {
+            isEditingWidgets = true
+            viewModel.consumeWidgetEditRequest()
+        }
+    }
     val haptic = LocalHaptic.current
     val clipboard = LocalClipboardManager.current
     val windowLayout = LocalWindowLayout.current
@@ -1254,12 +1263,12 @@ fun TimetablePage(
                 weekBarContent()
                 gridContent(Modifier.weight(1f).fillMaxWidth())
             }
-            if (hasAnyWidget) {
+            if (hasAnyWidget || isEditingWidgets) {
                 Column(
                     modifier = Modifier
                         .width(if (windowLayout.isTabletWidth) 268.dp else 216.dp)
                         .fillMaxHeight()
-                        .verticalScroll(rememberScrollState()),
+                        .verticalScroll(rememberScrollState(), enabled = !isWidgetGestureActive),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     DashboardWidgetsGrid(
@@ -1272,6 +1281,18 @@ fun TimetablePage(
                         isCompactLayout = !windowLayout.isTabletWidth,
                         exporting = exporting,
                         canExportGrid = grid.columns.isNotEmpty() && precomputedRows.isNotEmpty(),
+                        isEditing = isEditingWidgets,
+                        onEnterEditMode = { isEditingWidgets = true },
+                        onExitEditMode = { updated ->
+                            viewModel.setWidgetsPrefs(uiState.widgetsPrefs.withLayout(updated), "Rozložení widgetů uloženo")
+                            isEditingWidgets = false
+                            isWidgetGestureActive = false
+                        },
+                        onCancelEditMode = {
+                            isEditingWidgets = false
+                            isWidgetGestureActive = false
+                        },
+                        onGestureActiveChanged = { active -> isWidgetGestureActive = active },
                         onTogglePrivacyBlur = onTogglePrivacyBlur,
                         onOpenMarksTab = onOpenMarksTab,
                         onOpenHomeworksTab = onOpenHomeworksTab,
