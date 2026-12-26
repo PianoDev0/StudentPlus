@@ -838,12 +838,13 @@ class AppViewModel(
             val savedAccounts = loadSavedCentralAccounts()
             val multiAccount = savedAccounts.size > 1
             var token = settings.sessionToken
+            val prevActiveUserId = settings.activeUserId
             val primaryId = settings.primaryCentralUserId
             val autoLoginAllowed = settings.autoLoginEnabled && (!multiAccount || savedAccounts.any { it.userId == primaryId })
 
-            if (token.isBlank() && autoLoginAllowed && primaryId.isNotBlank()) {
+            if (autoLoginAllowed && primaryId.isNotBlank()) {
                 val primary = savedAccounts.firstOrNull { it.userId == primaryId && it.token.isNotBlank() }
-                if (primary != null) {
+                if (primary != null && (token.isBlank() || (multiAccount && token != primary.token))) {
                     token = primary.token
                     settings.saveSession(token, primary.userId, "", false)
                 }
@@ -851,6 +852,12 @@ class AppViewModel(
                 // Keep saved accounts but respect auto-login disabled with multiple accounts
                 settings.clearSession()
                 token = ""
+            }
+            val switchedToPrimary = prevActiveUserId.isNotBlank() &&
+                settings.activeUserId.isNotBlank() &&
+                prevActiveUserId != settings.activeUserId
+            if (switchedToPrimary) {
+                withContext(Dispatchers.IO) { repo.clearAllCache() }
             }
 
             if (token.isBlank()) {
@@ -864,17 +871,21 @@ class AppViewModel(
 
             _uiState.update { it.copy(isBootstrapped = true, isLoading = true) }
 
+            val targetUserId = settings.activeUserId
+
             // Rychlý offline start z cache bez čekání na síť nebo Qero
             if (!studentApp.networkMonitor.checkOnlineNow()) {
                 bootedOffline = true
-                val cachedSession = repo.getCachedSession()
+                val cachedSession = repo.getCachedSession()?.takeIf {
+                    targetUserId.isBlank() || it.user?.id == targetUserId
+                }
                 val resolvedAccId = resolveAccountId(cachedSession, settings.activeAccountId)
                 if (cachedSession != null) {
                     applySessionPayload(cachedSession, resolvedAccId, persistToken = false)
                     qeroManager.syncStudentContext(cachedSession.user?.id, token, cachedSession.isGuest, deferNetwork = true)
                 }
-                val cachedDash = repo.getCachedDashboard(resolvedAccId)
-                val cachedTt = repo.getCachedTimetable(resolvedAccId, currentWeekDateIso(0))
+                val cachedDash = if (cachedSession != null) repo.getCachedDashboard(resolvedAccId) else null
+                val cachedTt = if (cachedSession != null) repo.getCachedTimetable(resolvedAccId, currentWeekDateIso(0)) else null
                 if (cachedDash != null || cachedTt != null) {
                     publishComputedData(cachedDash, cachedTt ?: emptyList())
                     notifyToast("Offline režim – zobrazena uložená data")
@@ -887,8 +898,10 @@ class AppViewModel(
 
             // Paralelní start: getSessionMe + fetchDashboard + fetchTimetable běží současně (šetří 1 celý RTT).
             // Rozvrh je přísně network-first — cache se použije jen při výpadku sítě/serveru.
-            val cachedSessionHint = repo.getCachedSession()
-            val hintedAccId = resolveAccountId(cachedSessionHint, settings.activeAccountId)
+            val cachedSessionHint = repo.getCachedSession()?.takeIf {
+                targetUserId.isBlank() || it.user?.id == targetUserId
+            }
+            val hintedAccId = if (cachedSessionHint != null) resolveAccountId(cachedSessionHint, settings.activeAccountId) else ""
             if (cachedSessionHint != null && hintedAccId.isNotBlank()) {
                 val cachedDash = withContext(Dispatchers.IO) { repo.getCachedDashboard(hintedAccId) }
                 if (cachedDash != null) {
@@ -982,8 +995,10 @@ class AppViewModel(
                             handleExpiredSession()
                         } else {
                             bootedOffline = true
-                            val cachedSession = cachedSessionHint ?: repo.getCachedSession()
-                            val resolvedAccId = resolveAccountId(cachedSession, settings.activeAccountId)
+                            val cachedSession = (cachedSessionHint ?: repo.getCachedSession())?.takeIf {
+                                targetUserId.isBlank() || it.user?.id == targetUserId
+                            }
+                            val resolvedAccId = if (cachedSession != null) resolveAccountId(cachedSession, settings.activeAccountId) else ""
                             if (cachedSession != null) {
                                 applySessionPayload(cachedSession, resolvedAccId, persistToken = false)
                                 qeroManager.syncStudentContext(
@@ -993,9 +1008,11 @@ class AppViewModel(
                                     deferNetwork = !studentApp.networkMonitor.checkOnlineNow() || err is NetworkException
                                 )
                             }
-                            val cachedDash = rawDashboard ?: repo.getCachedDashboard(resolvedAccId)
-                            val cachedTt = _uiState.value.timetableDays.takeIf { it.isNotEmpty() }
-                                ?: repo.getCachedTimetable(resolvedAccId, currentWeekDateIso(0))
+                            val cachedDash = if (cachedSession != null) (rawDashboard ?: repo.getCachedDashboard(resolvedAccId)) else null
+                            val cachedTt = if (cachedSession != null) {
+                                _uiState.value.timetableDays.takeIf { it.isNotEmpty() }
+                                    ?: repo.getCachedTimetable(resolvedAccId, currentWeekDateIso(0))
+                            } else null
                             if (cachedDash != null || cachedTt != null) {
                                 publishComputedData(cachedDash, cachedTt ?: emptyList())
                                 val msg = if (err is NetworkException && err.isTimeout) {
@@ -1145,11 +1162,17 @@ class AppViewModel(
         val next = if (settings.primaryCentralUserId == userId) "" else userId
         settings.primaryCentralUserId = next
         val multi = loadSavedCentralAccounts().size > 1
-        if (multi && next.isBlank() && settings.autoLoginEnabled) {
+        val autoMsg = if (next.isNotBlank() && !settings.autoLoginEnabled) {
+            settings.autoLoginEnabled = true
+            " · automatické přihlášení zapnuto"
+        } else if (multi && next.isBlank() && settings.autoLoginEnabled) {
             settings.autoLoginEnabled = false
+            " · automatické přihlášení vypnuto"
+        } else {
+            ""
         }
         syncSettingsIntoState()
-        notifyToast(if (next.isNotBlank()) "Primární účet nastaven" else "Primární účet zrušen")
+        notifyToast((if (next.isNotBlank()) "Primární účet nastaven" else "Primární účet zrušen") + autoMsg)
     }
 
     fun toggleCentralAccountNotifications(userId: String) {
@@ -1194,8 +1217,20 @@ class AppViewModel(
 
     private suspend fun onAuthSucceeded(res: SessionPayload, isGuest: Boolean) {
         val token = res.sessionToken ?: settings.sessionToken
+        val prevUserId = _uiState.value.centralUser?.id ?: settings.activeUserId
+        val nextUserId = res.user?.id.orEmpty()
         val accId = resolveAccountId(res, "")
-        settings.saveSession(token, res.user?.id.orEmpty(), accId, isGuest)
+        val nextDisplay = res.linkedAccounts.firstOrNull { it.id == accId }?.let { it.name.ifBlank { it.username } }
+            ?: res.user?.displayName?.ifBlank { res.user.username.orEmpty() }.orEmpty()
+
+        // Wipe previous account's in-memory UI state and cached data immediately so old data never flashes
+        // while the newly added/logged-in account loads.
+        flushAccountData(nextDisplayName = nextDisplay)
+        if (isGuest || prevUserId != nextUserId) {
+            withContext(Dispatchers.IO) { repo.clearAllCache() }
+        }
+        settings.saveSession(token, nextUserId, accId, isGuest)
+        customWeightsMap = loadCustomWeights(accId).toMutableMap()
         repo.cacheSession(res)
         applySessionPayload(res, accId, persistToken = false)
         if (!isGuest) {
@@ -1212,9 +1247,12 @@ class AppViewModel(
                 isAddingAccount = false,
                 showAccountSwitcher = false,
                 activeMenuSection = MenuSection.MAIN,
-                transitConfig = loadTransitConfig(res.user?.id.orEmpty()),
-                pinnedTransit = loadPinnedTransit(res.user?.id.orEmpty()),
-                transitSearch = TransitSearchState(recentRoutes = loadRecentTransitRoutes(res.user?.id.orEmpty()))
+                isLoading = accId.isNotBlank(),
+                isTimetableLoading = accId.isNotBlank(),
+                customWeights = customWeightsMap.toMap(),
+                transitConfig = loadTransitConfig(nextUserId),
+                pinnedTransit = loadPinnedTransit(nextUserId),
+                transitSearch = TransitSearchState(recentRoutes = loadRecentTransitRoutes(nextUserId))
             )
         }
         if (accId.isNotBlank()) {
@@ -1310,11 +1348,20 @@ class AppViewModel(
                         _uiState.update {
                             it.copy(
                                 authLoading = false,
+                                isLoading = false,
+                                isTimetableLoading = false,
                                 authError = "Platnost relace pro @${target.username} vypršela, přihlas se prosím heslem."
                             )
                         }
                     } else {
-                        _uiState.update { it.copy(authLoading = false, authError = err.message ?: "Přihlášení selhalo.") }
+                        _uiState.update {
+                            it.copy(
+                                authLoading = false,
+                                isLoading = false,
+                                isTimetableLoading = false,
+                                authError = err.message ?: "Přihlášení selhalo."
+                            )
+                        }
                     }
                 }
         }
@@ -3510,9 +3557,11 @@ class AppViewModel(
         viewModelScope.launch {
             val token = settings.sessionToken
             val fcm = settings.fcmToken
+            val removedUserId = _uiState.value.centralUser?.id ?: settings.activeUserId
             if (token.isNotBlank()) {
                 repo.logout(token, fcm)
             }
+            pruneSavedCentralAccountAfterLogout(removedUserId, token)
             withContext(Dispatchers.IO) { repo.clearAllCache() }
             qeroManager.clearAllOnStudentLogout()
             settings.clearSession()
@@ -3524,7 +3573,31 @@ class AppViewModel(
         }
     }
 
+    private fun pruneSavedCentralAccountAfterLogout(userId: String, token: String) {
+        val current = loadSavedCentralAccounts()
+        if (current.isEmpty()) return
+        val remaining = current.filterNot { acc ->
+            (userId.isNotBlank() && acc.userId == userId) ||
+                (token.isNotBlank() && acc.token == token)
+        }
+        if (remaining.size != current.size) {
+            saveSavedCentralAccounts(remaining)
+        }
+        val currentPrimary = settings.primaryCentralUserId
+        if (currentPrimary.isNotBlank() &&
+            ((userId.isNotBlank() && currentPrimary == userId) || remaining.none { it.userId == currentPrimary })
+        ) {
+            settings.primaryCentralUserId = ""
+        }
+        if (remaining.size > 1 && settings.primaryCentralUserId.isBlank() && settings.autoLoginEnabled) {
+            settings.autoLoginEnabled = false
+        }
+    }
+
     private fun handleExpiredSession() {
+        val token = settings.sessionToken
+        val expiredUserId = _uiState.value.centralUser?.id ?: settings.activeUserId
+        pruneSavedCentralAccountAfterLogout(expiredUserId, token)
         qeroManager.clearAllOnStudentLogout()
         settings.clearSession()
         rawDashboard = null
@@ -3533,6 +3606,10 @@ class AppViewModel(
                 isAuthenticated = false,
                 isLoading = false,
                 isRefreshing = false,
+                isTimetableLoading = false,
+                savedCentralAccounts = loadSavedCentralAccounts(),
+                primaryCentralUserId = settings.primaryCentralUserId,
+                autoLoginEnabled = settings.autoLoginEnabled,
                 authError = "Relace vypršela, přihlas se prosím znovu."
             )
         }
