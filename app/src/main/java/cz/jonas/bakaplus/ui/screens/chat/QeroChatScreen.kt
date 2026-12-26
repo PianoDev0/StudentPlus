@@ -11,6 +11,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -25,6 +26,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -111,6 +113,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -2166,6 +2170,11 @@ private fun QeroThreadView(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val replyTriggerPx = remember(density) { with(density) { 58.dp.toPx() } }
+    val replyMaxPx = remember(density) { with(density) { 86.dp.toPx() } }
+    val replyIconStartPx = remember(density) { with(density) { 18.dp.toPx() } }
+    val composerFocusRequester = remember { FocusRequester() }
     val chat = qero.activeChat ?: return
     val chatId = chat.id
     val messages = qero.messagesByChat[chatId].orEmpty()
@@ -2858,6 +2867,11 @@ private fun QeroThreadView(
                             }
                         }
 
+                        val isPending = msg.id.startsWith("pending-")
+                        val canSwipeReply = !isPending && contact?.isDisabled != true
+                        val swipeOffset = remember(msg.id) { Animatable(0f) }
+                        val swipeArmed = remember(msg.id) { mutableStateOf(false) }
+
                         val isHighlighted = highlightedMessageId == msg.id
                         val highlightColorState = animateColorAsState(
                             targetValue = if (isHighlighted) {
@@ -2868,17 +2882,114 @@ private fun QeroThreadView(
                             animationSpec = tween(durationMillis = if (isHighlighted) 140 else 480),
                             label = "msg_row_highlight"
                         )
-                        Row(
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .drawBehind {
                                     val c = highlightColorState.value
                                     if (c.alpha > 0.001f) drawRect(c)
                                 }
-                                .padding(horizontal = 12.dp, vertical = 3.dp),
-                            horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
-                            verticalAlignment = Alignment.Bottom
+                                .pointerInput(msg.id, canSwipeReply) {
+                                    if (!canSwipeReply) return@pointerInput
+                                    detectHorizontalDragGestures(
+                                        onHorizontalDrag = { change, dragAmount ->
+                                            val cur = swipeOffset.value
+                                            if (dragAmount < 0f || cur < 0f) {
+                                                change.consume()
+                                                val rawNext = cur + dragAmount
+                                                val damped = when {
+                                                    rawNext >= 0f -> 0f
+                                                    rawNext >= -replyTriggerPx -> rawNext
+                                                    else -> {
+                                                        val over = -rawNext - replyTriggerPx
+                                                        -(replyTriggerPx + over * 0.28f).coerceAtMost(replyMaxPx)
+                                                    }
+                                                }
+                                                val crossed = damped <= -replyTriggerPx
+                                                if (crossed && !swipeArmed.value) {
+                                                    swipeArmed.value = true
+                                                    haptic("tick")
+                                                } else if (!crossed && swipeArmed.value) {
+                                                    swipeArmed.value = false
+                                                }
+                                                scope.launch { swipeOffset.snapTo(damped) }
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            val shouldReply = swipeOffset.value <= -replyTriggerPx
+                                            swipeArmed.value = false
+                                            if (shouldReply) {
+                                                replyTarget = msg
+                                                editTarget = null
+                                                runCatching { composerFocusRequester.requestFocus() }
+                                                keyboardController?.show()
+                                            }
+                                            scope.launch {
+                                                swipeOffset.animateTo(
+                                                    targetValue = 0f,
+                                                    animationSpec = spring(
+                                                        dampingRatio = 0.72f,
+                                                        stiffness = Spring.StiffnessMediumLow
+                                                    )
+                                                )
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            swipeArmed.value = false
+                                            scope.launch {
+                                                swipeOffset.animateTo(
+                                                    targetValue = 0f,
+                                                    animationSpec = spring(
+                                                        dampingRatio = 0.72f,
+                                                        stiffness = Spring.StiffnessMediumLow
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
                         ) {
+                            if (canSwipeReply) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterEnd)
+                                        .padding(end = 14.dp)
+                                        .size(32.dp)
+                                        .graphicsLayer {
+                                            val progress = (-swipeOffset.value / replyTriggerPx).coerceIn(0f, 1.18f)
+                                            alpha = progress.coerceIn(0f, 1f)
+                                            val s = (0.55f + progress * 0.45f).coerceAtMost(1.12f)
+                                            scaleX = s
+                                            scaleY = s
+                                            translationX = (1f - progress.coerceIn(0f, 1f)) * replyIconStartPx
+                                        }
+                                        .background(
+                                            if (swipeArmed.value) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh,
+                                            CircleShape
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (swipeArmed.value) sem.accentBlue else barBorder,
+                                            CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Reply,
+                                        contentDescription = "Odpovědět",
+                                        tint = if (swipeArmed.value) Color.White else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .graphicsLayer { translationX = swipeOffset.value }
+                                    .padding(horizontal = 12.dp, vertical = 3.dp),
+                                horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
+                                verticalAlignment = Alignment.Bottom
+                            ) {
                             if (!isMine) {
                                 if (!groupedWithPrev && contact != null) {
                                     QeroAvatar(
@@ -2894,7 +3005,6 @@ private fun QeroThreadView(
                                 Spacer(Modifier.size(7.dp))
                             }
 
-                            val isPending = msg.id.startsWith("pending-")
                             Box(
                                 modifier = Modifier
                                     .widthIn(max = 290.dp)
@@ -2915,26 +3025,26 @@ private fun QeroThreadView(
                                         val replyId = msg.replyTo?.id?.takeIf { it.isNotBlank() && msg.replyTo?.deleted != true }
                                         Row(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
+                                                .clip(RoundedCornerShape(10.dp))
                                                 .background(
                                                     if (isMine) Color.Black.copy(alpha = 0.25f) else MiuixTheme.colorScheme.surfaceContainerHigh,
-                                                    RoundedCornerShape(8.dp)
+                                                    RoundedCornerShape(10.dp)
                                                 )
                                                 .then(
                                                     if (replyId != null) Modifier.clickable { jumpToQuotedMessage(replyId) }
                                                     else Modifier
                                                 )
-                                                .padding(end = 8.dp, top = 4.dp, bottom = 4.dp),
+                                                .padding(start = 6.dp, end = 9.dp, top = 5.dp, bottom = 5.dp),
                                             horizontalArrangement = Arrangement.spacedBy(7.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Box(
                                                 Modifier
-                                                    .width(2.5.dp)
+                                                    .width(3.dp)
                                                     .height(22.dp)
                                                     .background(
-                                                        if (isMine) Color.White.copy(alpha = 0.65f) else sem.accentBlue,
-                                                        RoundedCornerShape(2.dp)
+                                                        if (isMine) Color.White.copy(alpha = 0.72f) else sem.accentBlue,
+                                                        CircleShape
                                                     )
                                             )
                                             Text(
@@ -2962,6 +3072,7 @@ private fun QeroThreadView(
                                         modifier = Modifier.align(Alignment.End)
                                     )
                                 }
+                            }
                             }
                         }
                     }
@@ -3025,32 +3136,55 @@ private fun QeroThreadView(
             // Reply / Edit preview
             val previewMsg = editTarget ?: replyTarget
             if (previewMsg != null) {
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(sem.accentBlue.copy(alpha = 0.12f))
-                        .border(1.dp, sem.accentBlue.copy(alpha = 0.25f))
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .background(barBg)
+                        .padding(start = 10.dp, end = 10.dp, top = 7.dp, bottom = 2.dp)
                 ) {
-                    Text(
-                        text = (if (editTarget != null) "Upravuješ: " else "Odpověď: ") + previewMsg.text.take(60),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MiuixTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Zrušit",
-                        modifier = Modifier.size(16.dp).clickable {
-                            replyTarget = null
-                            editTarget = null
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(sem.accentBlue.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
+                            .border(1.dp, sem.accentBlue.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (editTarget != null) Icons.Rounded.Edit else Icons.AutoMirrored.Rounded.Reply,
+                            contentDescription = null,
+                            tint = sem.accentBlue,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = (if (editTarget != null) "Upravuješ: " else "Odpověď: ") + previewMsg.text.take(60),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MiuixTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    replyTarget = null
+                                    editTarget = null
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Zrušit",
+                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.size(15.dp)
+                            )
                         }
-                    )
+                    }
                 }
             }
 
@@ -3089,7 +3223,7 @@ private fun QeroThreadView(
                             maxLines = 4,
                             textStyle = TextStyle(color = MiuixTheme.colorScheme.onSurface, fontSize = 14.sp),
                             cursorBrush = SolidColor(sem.accentBlue),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().focusRequester(composerFocusRequester)
                         )
                     }
                     Box(
