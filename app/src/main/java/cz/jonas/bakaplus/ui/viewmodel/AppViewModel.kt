@@ -885,55 +885,132 @@ class AppViewModel(
                 return@launch
             }
 
-            // Ověření relace přímo ze sítě (bez SWR; cache se použije jen při offline výpadku)
-            repo.getSessionMe(token)
-                .onSuccess { session ->
-                    bootedOffline = false
-                    val accId = resolveAccountId(session, settings.activeAccountId)
-                    repo.cacheSession(session)
-                    applySessionPayload(session, accId, persistToken = false)
-                    upsertSavedCentralAccount(token, session)
-                    qeroManager.syncStudentContext(session.user?.id, token, session.isGuest)
-                    checkForUpdates(silent = true)
-                    if (accId.isNotBlank()) {
-                        refreshAll(silent = false)
-                        registerPushIfPossible(token, accId)
-                    } else {
-                        _uiState.update { it.copy(isLoading = false) }
-                    }
+            // Paralelní start: getSessionMe + fetchDashboard + fetchTimetable běží současně (šetří 1 celý RTT).
+            // Rozvrh je přísně network-first — cache se použije jen při výpadku sítě/serveru.
+            val cachedSessionHint = repo.getCachedSession()
+            val hintedAccId = resolveAccountId(cachedSessionHint, settings.activeAccountId)
+            if (cachedSessionHint != null && hintedAccId.isNotBlank()) {
+                val cachedDash = withContext(Dispatchers.IO) { repo.getCachedDashboard(hintedAccId) }
+                if (cachedDash != null) {
+                    applySessionPayload(cachedSessionHint, hintedAccId, persistToken = false)
+                    publishComputedData(cachedDash, emptyList())
                 }
-                .onFailure { err ->
-                    if (err is ApiException && err.isSessionExpired) {
-                        handleExpiredSession()
-                    } else {
-                        bootedOffline = true
-                        val cachedSession = repo.getCachedSession()
-                        val resolvedAccId = resolveAccountId(cachedSession, settings.activeAccountId)
-                        if (cachedSession != null) {
-                            applySessionPayload(cachedSession, resolvedAccId, persistToken = false)
-                            qeroManager.syncStudentContext(
-                                cachedSession.user?.id,
-                                token,
-                                cachedSession.isGuest,
-                                deferNetwork = !studentApp.networkMonitor.checkOnlineNow() || err is NetworkException
-                            )
-                        }
-                        val cachedDash = repo.getCachedDashboard(resolvedAccId)
-                        val cachedTt = repo.getCachedTimetable(resolvedAccId, currentWeekDateIso(0))
-                        if (cachedDash != null || cachedTt != null) {
-                            publishComputedData(cachedDash, cachedTt ?: emptyList())
-                            val msg = if (err is NetworkException && err.isTimeout) {
-                                "Server neodpovídá – zobrazena uložená data"
+            }
+
+            val weekIso = currentWeekDateIso(0)
+            val parallelDataAllowed = hintedAccId.isNotBlank()
+            coroutineScope {
+                val sessionDef = async { repo.getSessionMe(token) }
+                val earlyDashDef = if (parallelDataAllowed) async { repo.fetchDashboard(token, hintedAccId) } else null
+                val earlyTtDef = if (parallelDataAllowed) async { repo.fetchTimetable(token, hintedAccId, "actual", weekIso) } else null
+
+                val sessionRes = sessionDef.await()
+                sessionRes
+                    .onSuccess { session ->
+                        bootedOffline = false
+                        val accId = resolveAccountId(session, settings.activeAccountId)
+                        repo.cacheSession(session)
+                        applySessionPayload(session, accId, persistToken = false)
+                        upsertSavedCentralAccount(token, session)
+                        qeroManager.syncStudentContext(session.user?.id, token, session.isGuest)
+                        checkForUpdates(silent = true)
+                        if (accId.isNotBlank()) {
+                            registerPushIfPossible(token, accId)
+                            if (parallelDataAllowed && accId == hintedAccId && earlyDashDef != null && earlyTtDef != null) {
+                                // Progresivní publikace výsledků z paralelního startu — rozvrh hned, jak dorazí ze sítě
+                                var liveDash = rawDashboard
+                                var liveTt = _uiState.value.timetableDays
+                                val ttJob = launch {
+                                    earlyTtDef.await()
+                                        .onSuccess { days ->
+                                            if (_uiState.value.activeAccountId != accId) return@onSuccess
+                                            liveTt = days
+                                            publishComputedData(liveDash, days)
+                                            withContext(Dispatchers.IO) { repo.syncTimetableWidget(days) }
+                                        }
+                                        .onFailure {
+                                            if (_uiState.value.activeAccountId != accId) return@onFailure
+                                            val offlineTt = withContext(Dispatchers.IO) { repo.getCachedTimetable(accId, weekIso) }
+                                            if (offlineTt != null) {
+                                                liveTt = offlineTt
+                                                publishComputedData(liveDash, offlineTt)
+                                            }
+                                        }
+                                }
+                                val dashJob = launch {
+                                    earlyDashDef.await()
+                                        .onSuccess { dash ->
+                                            if (_uiState.value.activeAccountId != accId) return@onSuccess
+                                            liveDash = dash
+                                            publishComputedData(dash, liveTt)
+                                            qeroManager.retryIfPending()
+                                        }
+                                        .onFailure { err ->
+                                            if (err is ApiException && err.isSessionExpired) {
+                                                handleExpiredSession()
+                                            } else if (err is ApiException && err.isProviderAuthExpired) {
+                                                notifyToast("Relace školního účtu vypršela — obnov přihlášení v Účtech", true)
+                                            } else if (rawDashboard == null) {
+                                                notifyToast(err.message ?: "Nepodařilo se načíst data", true)
+                                            }
+                                        }
+                                }
+                                ttJob.join()
+                                dashJob.join()
+                                if (_uiState.value.activeAccountId == accId) {
+                                    _uiState.update { it.copy(isLoading = false, isRefreshing = false, isTimetableLoading = false) }
+                                    val cfg = _uiState.value.transitConfig
+                                    if (cfg.enabled && cfg.fromStop != null && cfg.toStop != null && _uiState.value.transitConnections.isEmpty()) {
+                                        loadTransitConnections()
+                                    }
+                                }
                             } else {
-                                "Offline režim – zobrazena uložená data"
+                                earlyDashDef?.cancel()
+                                earlyTtDef?.cancel()
+                                refreshAll(silent = false)
                             }
-                            notifyToast(msg)
                         } else {
-                            notifyToast(err.message ?: "Nepodařilo se spojit se serverem", true)
+                            earlyDashDef?.cancel()
+                            earlyTtDef?.cancel()
+                            _uiState.update { it.copy(isLoading = false) }
                         }
-                        _uiState.update { it.copy(isLoading = false, isRefreshing = false) }
                     }
-                }
+                    .onFailure { err ->
+                        earlyDashDef?.cancel()
+                        earlyTtDef?.cancel()
+                        if (err is ApiException && err.isSessionExpired) {
+                            handleExpiredSession()
+                        } else {
+                            bootedOffline = true
+                            val cachedSession = cachedSessionHint ?: repo.getCachedSession()
+                            val resolvedAccId = resolveAccountId(cachedSession, settings.activeAccountId)
+                            if (cachedSession != null) {
+                                applySessionPayload(cachedSession, resolvedAccId, persistToken = false)
+                                qeroManager.syncStudentContext(
+                                    cachedSession.user?.id,
+                                    token,
+                                    cachedSession.isGuest,
+                                    deferNetwork = !studentApp.networkMonitor.checkOnlineNow() || err is NetworkException
+                                )
+                            }
+                            val cachedDash = rawDashboard ?: repo.getCachedDashboard(resolvedAccId)
+                            val cachedTt = _uiState.value.timetableDays.takeIf { it.isNotEmpty() }
+                                ?: repo.getCachedTimetable(resolvedAccId, currentWeekDateIso(0))
+                            if (cachedDash != null || cachedTt != null) {
+                                publishComputedData(cachedDash, cachedTt ?: emptyList())
+                                val msg = if (err is NetworkException && err.isTimeout) {
+                                    "Server neodpovídá – zobrazena uložená data"
+                                } else {
+                                    "Offline režim – zobrazena uložená data"
+                                }
+                                notifyToast(msg)
+                            } else {
+                                notifyToast(err.message ?: "Nepodařilo se spojit se serverem", true)
+                            }
+                            _uiState.update { it.copy(isLoading = false, isRefreshing = false) }
+                        }
+                    }
+            }
         }
     }
 
@@ -1430,58 +1507,77 @@ class AppViewModel(
             coroutineScope {
                 val dashDef = async { repo.fetchDashboard(token, accountId) }
                 val ttDef = async { repo.fetchTimetable(token, accountId, type, dateIso) }
-                val dashRes = dashDef.await()
-                val ttRes = ttDef.await()
-
-                if (_uiState.value.activeAccountId != accountId) return@coroutineScope
-
-                var dash = dashRes.getOrNull() ?: rawDashboard
-                var tt = ttRes.getOrNull() ?: _uiState.value.timetableDays
+                var dash = rawDashboard
+                var tt = _uiState.value.timetableDays
                 var hadError = false
+                var dashSucceeded = false
 
-                dashRes.onFailure { err ->
-                    hadError = true
-                    if (err is ApiException && err.isSessionExpired) {
-                        handleExpiredSession()
-                    } else if (err is ApiException && err.isProviderAuthExpired) {
-                        notifyToast("Relace školního účtu vypršela — obnov přihlášení v Účtech", true)
-                    } else {
-                        val offlineDash = if (dash == null) repo.getCachedDashboard(accountId) else null
-                        val offlineTt = if (tt.isEmpty()) repo.getCachedTimetable(accountId, ttCacheKey) else null
-                        if (offlineDash != null) {
-                            dash = offlineDash
-                            if (offlineTt != null) tt = offlineTt
-                            if (!silent) {
-                                val msg = if (err is NetworkException && err.isTimeout) {
-                                    "Server neodpovídá – zobrazena uložená data"
-                                } else {
-                                    "Offline režim – zobrazena uložená data"
-                                }
-                                notifyToast(msg)
+                // Progresivní publikace — rozvrh se vykreslí hned po příchodu, nečeká na pomalejší dashboard
+                val ttPublishJob = launch {
+                    val ttRes = ttDef.await()
+                    if (_uiState.value.activeAccountId != accountId) return@launch
+                    ttRes
+                        .onSuccess { days ->
+                            tt = days
+                            if (_uiState.value.weekOffset == reqWeekOffset && _uiState.value.isPermanentTimetable == reqPermanent) {
+                                _uiState.update { it.copy(timetableDays = days, isTimetableLoading = false) }
                             }
-                        } else if (!silent) {
-                            notifyToast(err.message ?: "Nepodařilo se načíst data", true)
+                            if (reqWeekOffset == 0 && !reqPermanent) {
+                                withContext(Dispatchers.IO) {
+                                    repo.syncTimetableWidget(days)
+                                }
+                            }
                         }
-                    }
-                }
-                ttRes.onFailure {
-                    if (tt.isEmpty()) {
-                        val offlineTt = repo.getCachedTimetable(accountId, ttCacheKey)
-                        if (offlineTt != null) tt = offlineTt
-                    }
-                }
-                ttRes.onSuccess { days ->
-                    if (reqWeekOffset == 0 && !reqPermanent) {
-                        withContext(Dispatchers.IO) {
-                            repo.syncTimetableWidget(days)
+                        .onFailure {
+                            if (tt.isEmpty()) {
+                                val offlineTt = withContext(Dispatchers.IO) { repo.getCachedTimetable(accountId, ttCacheKey) }
+                                if (offlineTt != null && _uiState.value.activeAccountId == accountId) {
+                                    tt = offlineTt
+                                    _uiState.update { it.copy(timetableDays = offlineTt, isTimetableLoading = false) }
+                                }
+                            }
                         }
-                    }
                 }
-                publishComputedData(dash, tt)
-                if (dashRes.isSuccess) {
-                    qeroManager.retryIfPending()
+
+                val dashPublishJob = launch {
+                    val dashRes = dashDef.await()
+                    if (_uiState.value.activeAccountId != accountId) return@launch
+                    dashRes
+                        .onSuccess { freshDash ->
+                            dashSucceeded = true
+                            dash = freshDash
+                            publishComputedData(freshDash, _uiState.value.timetableDays.ifEmpty { tt })
+                            qeroManager.retryIfPending()
+                        }
+                        .onFailure { err ->
+                            hadError = true
+                            if (err is ApiException && err.isSessionExpired) {
+                                handleExpiredSession()
+                            } else if (err is ApiException && err.isProviderAuthExpired) {
+                                notifyToast("Relace školního účtu vypršela — obnov přihlášení v Účtech", true)
+                            } else {
+                                val offlineDash = if (dash == null) withContext(Dispatchers.IO) { repo.getCachedDashboard(accountId) } else null
+                                if (offlineDash != null) {
+                                    dash = offlineDash
+                                    publishComputedData(offlineDash, _uiState.value.timetableDays.ifEmpty { tt })
+                                    if (!silent) {
+                                        val msg = if (err is NetworkException && err.isTimeout) {
+                                            "Server neodpovídá – zobrazena uložená data"
+                                        } else {
+                                            "Offline režim – zobrazena uložená data"
+                                        }
+                                        notifyToast(msg)
+                                    }
+                                } else if (!silent) {
+                                    notifyToast(err.message ?: "Nepodařilo se načíst data", true)
+                                }
+                            }
+                        }
                 }
-                if (showFeedback && !hadError && dashRes.isSuccess) {
+
+                ttPublishJob.join()
+                dashPublishJob.join()
+                if (showFeedback && !hadError && dashSucceeded && _uiState.value.activeAccountId == accountId) {
                     notifyToast("Data aktualizována")
                 }
             }
@@ -1516,6 +1612,7 @@ class AppViewModel(
             val type = if (permanent) "permanent" else "actual"
             val cacheKey = if (permanent) "permanent" else (dateIso ?: "actual")
 
+            // Network-first — lokální cache se použije jen jako fallback při chybě/offline
             repo.fetchTimetable(token, accountId, type, dateIso)
                 .onSuccess { days ->
                     if (_uiState.value.activeAccountId != accountId) return@onSuccess
@@ -1526,7 +1623,7 @@ class AppViewModel(
                 }
                 .onFailure { err ->
                     if (_uiState.value.activeAccountId != accountId) return@onFailure
-                    val cached = repo.getCachedTimetable(accountId, cacheKey)
+                    val cached = withContext(Dispatchers.IO) { repo.getCachedTimetable(accountId, cacheKey) }
                     if (cached != null) {
                         _uiState.update { it.copy(timetableDays = cached, isTimetableLoading = false) }
                         notifyToast("Offline rozvrh z mezipaměti")
