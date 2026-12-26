@@ -13,6 +13,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -166,10 +168,15 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.window.WindowListPopup
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import kotlinx.coroutines.flow.distinctUntilChanged
 import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
@@ -2822,11 +2829,16 @@ fun SettingsScreen(
                     )
                 }
                 item(key = "row_n_lesson", contentType = "switch") {
+                    val minsUnit = when {
+                        notif.notifNextLessonMinutes == 1 -> "minutu"
+                        notif.notifNextLessonMinutes < 5 -> "minuty"
+                        else -> "minut"
+                    }
                     FastSwitchRow(
                         pos = SettingCardPos.MIDDLE,
                         icon = Icons.Rounded.Alarm,
                         title = "Oznámení o další hodině",
-                        summary = "Upozornění ${notif.notifNextLessonMinutes} min před začátkem hodiny s učebnou a předmětem",
+                        summary = "Upozornění ${notif.notifNextLessonMinutes} $minsUnit před začátkem hodiny s učebnou a předmětem",
                         enabled = notif.enabled,
                         checked = notif.notifNextLesson,
                         onCheckedChange = {
@@ -2839,41 +2851,134 @@ fun SettingsScreen(
                 }
                 if (notif.enabled && notif.notifNextLesson) {
                     item(key = "row_n_lesson_mins", contentType = "chips") {
+                        var customMinsText by remember(notif.notifNextLessonMinutes) {
+                            mutableStateOf(notif.notifNextLessonMinutes.toString())
+                        }
+                        val commitCustomMins: () -> Unit = {
+                            val parsed = customMinsText.toIntOrNull()?.coerceIn(1, 60) ?: notif.notifNextLessonMinutes
+                            customMinsText = parsed.toString()
+                            if (parsed != notif.notifNextLessonMinutes) {
+                                viewModel.updateNotifConfig(
+                                    notif.copy(notifNextLessonMinutes = parsed),
+                                    "Předstih upozornění: $parsed min"
+                                )
+                            }
+                        }
                         FastSettingContainer(pos = SettingCardPos.MIDDLE) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(
-                                    "Předstih:",
-                                    fontSize = 12.sp,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                )
-                                listOf(5, 10, 15, 20, 30).forEach { mins ->
-                                    val active = notif.notifNextLessonMinutes == mins
-                                    Surface(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable {
-                                                haptic("tick")
-                                                viewModel.updateNotifConfig(
-                                                    notif.copy(notifNextLessonMinutes = mins),
-                                                    "Předstih upozornění: $mins min"
-                                                )
-                                            },
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = if (active) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "Předstih upozornění",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(50.dp)
+                                                .background(
+                                                    MiuixTheme.colorScheme.surfaceContainerHigh,
+                                                    RoundedCornerShape(8.dp)
+                                                )
+                                                .border(
+                                                    1.dp,
+                                                    MiuixTheme.colorScheme.outline.copy(alpha = 0.25f),
+                                                    RoundedCornerShape(8.dp)
+                                                )
+                                                .padding(horizontal = 6.dp, vertical = 5.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            BasicTextField(
+                                                value = customMinsText,
+                                                onValueChange = { raw ->
+                                                    val digits = raw.filter { it.isDigit() }.take(2)
+                                                    customMinsText = digits
+                                                },
+                                                singleLine = true,
+                                                keyboardOptions = KeyboardOptions(
+                                                    keyboardType = KeyboardType.Number,
+                                                    imeAction = ImeAction.Done
+                                                ),
+                                                keyboardActions = KeyboardActions(onDone = { commitCustomMins() }),
+                                                textStyle = TextStyle(
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MiuixTheme.colorScheme.onSurface,
+                                                    textAlign = TextAlign.Center
+                                                ),
+                                                cursorBrush = SolidColor(sem.accentBlue),
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
                                         Text(
-                                            "$mins min",
+                                            "min",
                                             fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (active) Color.White else MiuixTheme.colorScheme.onSurface,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                                         )
+                                        Surface(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable {
+                                                    haptic("tick")
+                                                    commitCustomMins()
+                                                },
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MiuixTheme.colorScheme.surfaceContainerHigh
+                                        ) {
+                                            Text(
+                                                "Uložit",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = sem.accentBlue,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                @OptIn(ExperimentalLayoutApi::class)
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(5, 10, 15, 20, 30).forEach { mins ->
+                                        val active = notif.notifNextLessonMinutes == mins
+                                        Surface(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable {
+                                                    haptic("tick")
+                                                    customMinsText = mins.toString()
+                                                    viewModel.updateNotifConfig(
+                                                        notif.copy(notifNextLessonMinutes = mins),
+                                                        "Předstih upozornění: $mins min"
+                                                    )
+                                                },
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (active) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh
+                                        ) {
+                                            Text(
+                                                "$mins min",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (active) Color.White else MiuixTheme.colorScheme.onSurface,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
