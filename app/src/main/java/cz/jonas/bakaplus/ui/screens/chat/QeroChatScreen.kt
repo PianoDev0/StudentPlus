@@ -1346,14 +1346,6 @@ private fun QeroHubView(
     val context = LocalContext.current
     var contextMenuState by remember { mutableStateOf<ContextMenuState?>(null) }
     val me = qero.user ?: return
-    val wsBadgeText = when {
-        qero.isOffline -> "Offline"
-        qero.wsState == QeroWsState.CONNECTED -> "Live"
-        qero.wsState == QeroWsState.RECONNECTING -> "Obnovuji…"
-        qero.wsState == QeroWsState.CONNECTING -> "Připojování…"
-        else -> "Online"
-    }
-    val wsLive = !qero.isOffline && qero.wsState == QeroWsState.CONNECTED
     val subtleBorder = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
     val selectedContact = remember(qero.contacts, qero.selectedContactId) {
         qero.selectedContactId?.let { id -> qero.contacts.firstOrNull { it.id == id } } ?: qero.contacts.firstOrNull()
@@ -1405,35 +1397,13 @@ private fun QeroHubView(
                         ringColor = MiuixTheme.colorScheme.surfaceContainer
                     )
                     Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = me.name.ifBlank { "Qero" },
-                                fontWeight = FontWeight.Black,
-                                fontSize = 13.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .background(
-                                        (if (wsLive) Color(0xFF10B981) else Color(0xFFF59E0B)).copy(alpha = 0.16f),
-                                        RoundedCornerShape(6.dp)
-                                    )
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    text = wsBadgeText,
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = if (wsLive) Color(0xFF34D399) else Color(0xFFFBBF24),
-                                    maxLines = 1
-                                )
-                            }
-                        }
+                        Text(
+                            text = me.name.ifBlank { "Qero" },
+                            fontWeight = FontWeight.Black,
+                            fontSize = 13.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Text(
                             text = me.statusText?.takeIf { it.isNotBlank() } ?: me.status.label,
                             fontSize = 10.5.sp,

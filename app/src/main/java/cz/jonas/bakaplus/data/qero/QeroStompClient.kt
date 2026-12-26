@@ -109,6 +109,28 @@ class QeroStompClient(
         }
     }
 
+    /**
+     * Immediately reconnects on app resume (cancels any backoff wait).
+     * If a socket claims to be connected, sends a lightweight heartbeat ping and reconnects if closed.
+     */
+    fun reconnectNow() {
+        if (!isOnline()) {
+            onStateChange(QeroWsState.DISCONNECTED, null)
+            return
+        }
+        val ws = webSocket
+        if (shouldRun && connected && ws != null) {
+            val alive = runCatching { ws.send("\n") }.getOrDefault(false)
+            if (alive) return
+        }
+        if (currentWsUrl.isBlank() || tokenProvider == null) return
+        shouldRun = true
+        reconnectAttempt = 0
+        reconnectJob?.cancel()
+        reconnectJob = null
+        openSocket()
+    }
+
     fun syncSubscriptions(desiredDestinations: Set<String>) {
         if (!connected) return
         val ws = webSocket ?: return

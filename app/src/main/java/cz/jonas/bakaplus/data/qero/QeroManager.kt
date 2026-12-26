@@ -349,6 +349,27 @@ class QeroManager(
         autoReconnectJob = null
     }
 
+    fun onAppResumed() {
+        val online = networkMonitor.checkOnlineNow()
+        if (!online) {
+            _state.update { it.copy(isOffline = true) }
+            return
+        }
+        if (_state.value.isOffline) {
+            _state.update { it.copy(isOffline = false) }
+        }
+        cancelAutoReconnect()
+        if (_state.value.isAuthenticated && currentToken.isNotBlank()) {
+            when (_state.value.wsState) {
+                QeroWsState.CONNECTED -> stomp.reconnectNow()
+                QeroWsState.CONNECTING -> Unit
+                QeroWsState.DISCONNECTED, QeroWsState.RECONNECTING -> connectWs()
+            }
+        } else {
+            retryIfPending()
+        }
+    }
+
     fun retryIfPending() {
         if (!_state.value.isAuthenticated &&
             !_state.value.initializing &&

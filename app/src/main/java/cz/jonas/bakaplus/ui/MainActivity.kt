@@ -243,7 +243,7 @@ class MainActivity : AppCompatActivity() {
                                 wasInBackground = false
                                 if (studentApp.networkMonitor.checkOnlineNow()) {
                                     viewModel.refreshAll(silent = true)
-                                    viewModel.qeroManager.retryIfPending()
+                                    viewModel.qeroManager.onAppResumed()
                                     val tCfg = transitCfgState.value
                                     if (tCfg.enabled && tCfg.fromStop != null && tCfg.toStop != null) {
                                         viewModel.loadTransitConnections()
