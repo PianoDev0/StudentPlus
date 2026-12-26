@@ -1,12 +1,6 @@
-**Student+ v3.1.0:**
-
-**Přidáno:**
-- Nový vzhled některých tabů
-
-**Vylepšeno:**
-- Chování v Qero Chatu
-- Rychlost aplikace
-- Rychlost načtení rozvrhu
+**Student+ v3.1.1:**
 
 **Opraveno:**
-- Chování při přepínání mezi více účty
+- Status psaní v QeroChatu
+- Stránka s jídelnou
+- Cloud sync nastavení
