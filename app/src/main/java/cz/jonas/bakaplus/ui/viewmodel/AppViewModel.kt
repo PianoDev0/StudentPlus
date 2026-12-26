@@ -616,6 +616,8 @@ class AppViewModel(
 
     private fun syncSettingsIntoState() {
         _uiState.update {
+            val effAccId = it.activeAccountId.ifBlank { settings.activeAccountId }
+            val effUserId = it.centralUser?.id.orEmpty().ifBlank { settings.activeUserId }
             it.copy(
                 themeMode = settings.themeMode,
                 defaultTab = settings.defaultTab,
@@ -636,7 +638,7 @@ class AppViewModel(
                 widgetsPrefs = settings.widgetsPrefs,
                 primaryCentralUserId = settings.primaryCentralUserId,
                 autoLoginEnabled = settings.autoLoginEnabled,
-                notifConfig = NotificationPrefs.getForActiveAccount(settings.prefs)
+                notifConfig = NotificationPrefs.getForAccount(settings.prefs, effAccId, effUserId)
             )
         }
     }
@@ -3249,9 +3251,13 @@ class AppViewModel(
     }
 
     fun updateNotifConfig(cfg: AccountNotifConfig, toastMessage: String? = null) {
-        val key = _uiState.value.activeAccountId.ifBlank { settings.activeUserId }
+        val state = _uiState.value
+        val key = state.activeAccountId.ifBlank { settings.activeAccountId }.ifBlank { settings.activeUserId }
+        if (state.activeAccountId.isNotBlank() && settings.activeAccountId != state.activeAccountId) {
+            settings.activeAccountId = state.activeAccountId
+        }
         NotificationPrefs.saveForAccount(settings.prefs, key, cfg)
-        syncSettingsIntoState()
+        _uiState.update { it.copy(notifConfig = cfg) }
         LessonAlarmScheduler.scheduleFromPrefs(studentApp)
         if (!toastMessage.isNullOrBlank()) notifyToast(toastMessage)
     }
@@ -3620,7 +3626,7 @@ class AppViewModel(
     }
 
     private fun applySessionPayload(payload: SessionPayload, activeAccountId: String, persistToken: Boolean) {
-        if (persistToken && activeAccountId.isNotBlank()) {
+        if (activeAccountId.isNotBlank() && (persistToken || settings.activeAccountId != activeAccountId)) {
             settings.activeAccountId = activeAccountId
         }
         val activeAcc = payload.linkedAccounts.firstOrNull { it.id == activeAccountId }
