@@ -150,6 +150,7 @@ import cz.jonas.bakaplus.ui.components.RemoteImageCache
 import cz.jonas.bakaplus.ui.components.StudentContextMenuSheet
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -2149,8 +2150,35 @@ private fun QeroThreadView(
     var actionMessage by remember(chatId) { mutableStateOf<QeroMessage?>(null) }
     var contextMenuState by remember(chatId) { mutableStateOf<ContextMenuState?>(null) }
     var showChannelBar by remember(chatId) { mutableStateOf(false) }
+    var highlightedMessageId by remember(chatId) { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     val isLoadingOlder = qero.loadingOlderByChat[chatId] == true
+
+    LaunchedEffect(highlightedMessageId) {
+        val id = highlightedMessageId ?: return@LaunchedEffect
+        delay(1800L)
+        if (highlightedMessageId == id) {
+            highlightedMessageId = null
+        }
+    }
+
+    val jumpToQuotedMessage: (String) -> Unit = { targetId ->
+        val msgIdx = messages.indexOfFirst { it.id == targetId }
+        if (msgIdx < 0) {
+            onNotify(
+                if (hasMore) "Původní zpráva je starší — načti starší zprávy výše."
+                else "Původní zprávu se nepodařilo dohledat.",
+                false
+            )
+        } else {
+            haptic("tick")
+            val itemIdx = msgIdx + (if (hasMore) 1 else 0)
+            scope.launch {
+                listState.animateScrollToItem(itemIdx)
+            }
+            highlightedMessageId = targetId
+        }
+    }
 
     // Precompute day keys, labels, formatted times, markdown, reply previews, and bubble shapes once!
     val uiRows = remember(messages, myId, sem.isDark) {
@@ -2553,11 +2581,18 @@ private fun QeroThreadView(
                                 Spacer(Modifier.size(7.dp))
                             }
 
+                            val isHighlighted = highlightedMessageId == msg.id
                             Box(
                                 modifier = Modifier
                                     .widthIn(max = 290.dp)
                                     .background(if (isMine) outgoingBg else incomingBg, row.bubbleShape)
-                                    .then(if (!isMine) Modifier.border(1.dp, incomingBorder, row.bubbleShape) else Modifier)
+                                    .then(
+                                        when {
+                                            isHighlighted -> Modifier.border(2.dp, Color(0xFFFBBF24), row.bubbleShape)
+                                            !isMine -> Modifier.border(1.dp, incomingBorder, row.bubbleShape)
+                                            else -> Modifier
+                                        }
+                                    )
                                     .combinedClickable(
                                         onClick = {},
                                         onLongClick = {
@@ -2569,11 +2604,17 @@ private fun QeroThreadView(
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     if (row.replyPreview != null) {
+                                        val replyId = msg.replyTo?.id?.takeIf { it.isNotBlank() && msg.replyTo?.deleted != true }
                                         Row(
                                             modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
                                                 .background(
                                                     if (isMine) Color.Black.copy(alpha = 0.25f) else MiuixTheme.colorScheme.surfaceContainerHigh,
                                                     RoundedCornerShape(8.dp)
+                                                )
+                                                .then(
+                                                    if (replyId != null) Modifier.clickable { jumpToQuotedMessage(replyId) }
+                                                    else Modifier
                                                 )
                                                 .padding(end = 8.dp, top = 4.dp, bottom = 4.dp),
                                             horizontalArrangement = Arrangement.spacedBy(7.dp),
