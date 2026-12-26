@@ -117,8 +117,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -167,6 +169,7 @@ import cz.jonas.bakaplus.ui.components.LocalWindowLayout
 import cz.jonas.bakaplus.ui.components.RemoteImage
 import cz.jonas.bakaplus.ui.components.RemoteImageCache
 import cz.jonas.bakaplus.ui.components.StudentContextMenuSheet
+import cz.jonas.bakaplus.ui.theme.LocalEnableBlur
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppViewModel
 import kotlinx.coroutines.delay
@@ -177,6 +180,12 @@ import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.blur.BlendColorEntry
+import top.yukonga.miuix.kmp.blur.BlurColors
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.blur.textureBlur
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -2466,386 +2475,55 @@ private fun QeroThreadView(
         shouldAutoScroll = { !showScrollDown }
     )
 
+    val threadBg = if (sem.isDark) Color.Black else Color(0xFFF4F4F5)
     val barBg = if (sem.isDark) Color(0xFF0C0C10) else Color.White
     val barBorder = if (sem.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f)
     val incomingBg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color.White
     val incomingBorder = if (sem.isDark) Color.White.copy(alpha = 0.11f) else Color.Black.copy(alpha = 0.08f)
     val outgoingBg = Color(0xFF2563EB)
+    val enableBlur = LocalEnableBlur.current
+    val threadBackdrop = if (enableBlur && isRuntimeShaderSupported()) {
+        rememberLayerBackdrop(backgroundColor = threadBg)
+    } else null
+    val barSurfaceColor = if (threadBackdrop != null) Color.Transparent else barBg
+    val barBlurModifier = if (threadBackdrop != null) {
+        Modifier.textureBlur(
+            backdrop = threadBackdrop,
+            shape = RectangleShape,
+            colors = BlurColors(
+                listOf(BlendColorEntry(barBg.copy(alpha = 0.72f)))
+            )
+        )
+    } else Modifier
+    var topBarHeightPx by remember { mutableIntStateOf(0) }
+    var bottomBarHeightPx by remember { mutableIntStateOf(0) }
+    val topBarHeightDp = with(density) { topBarHeightPx.toDp() }.let { if (it > 0.dp) it else 56.dp }
+    val bottomBarHeightDp = with(density) { bottomBarHeightPx.toDp() }.let { if (it > 0.dp) it else 58.dp }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (sem.isDark) Color.Black else Color(0xFFF4F4F5))
+            .background(threadBg)
             .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Thread header s profilovkou a přepínačem kanálů (barvy 1:1 se Svelte, vždy pod status barem!)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(barBg)
-                    .then(if (applyStatusBarPadding) Modifier.statusBarsPadding() else Modifier)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
-                        .padding(horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (showBackButton) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    haptic("tick")
-                                    manager.closeChat()
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Zpět",
-                                tint = MiuixTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
-                    if (contact != null) {
-                        QeroAvatar(
-                            name = contact.name,
-                            avatarUrl = if (contact.deleted) null else contact.avatarUrl,
-                            size = 34.dp,
-                            status = if (contact.isDisabled) null else contact.status,
-                            tint = sem.accentBlue,
-                            ringColor = barBg,
-                            onClick = { onOpenContactProfile(contact.id) }
-                        )
-                        Spacer(Modifier.width(4.dp))
-                    }
-                    // Název kontaktu + Android DropdownMenu kanálů s ikonami
-                    Box(modifier = Modifier.weight(1f)) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { showChannelBar = true }
-                                .padding(horizontal = 6.dp, vertical = 4.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    text = contact?.name ?: chat.name,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    color = MiuixTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                Icon(
-                                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                                    contentDescription = "Vybrat kanál",
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                )
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                val curIcon = chat.icon?.trim().orEmpty()
-                                if (curIcon.startsWith("http://") || curIcon.startsWith("https://")) {
-                                    RemoteImage(
-                                        url = curIcon,
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.size(12.dp).clip(RoundedCornerShape(3.dp))
-                                    )
-                                } else if (curIcon.isNotEmpty()) {
-                                    Text(curIcon.take(2), fontSize = 10.sp)
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Tag,
-                                        contentDescription = null,
-                                        tint = Color(0xFF60A5FA),
-                                        modifier = Modifier.size(11.dp)
-                                    )
-                                }
-                                Text(
-                                    text = when {
-                                        isJumpingToMessage -> "Načítám starší zprávy…"
-                                        typingUsers.isNotEmpty() -> "píše…"
-                                        contact?.isDisabled == true -> contact.lockReason
-                                        !contact?.statusText.isNullOrBlank() -> "${chat.name} • ${contact?.statusText.orEmpty()}"
-                                        else -> chat.name
-                                    },
-                                    fontSize = 11.5.sp,
-                                    fontWeight = if (typingUsers.isNotEmpty() || isJumpingToMessage) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (typingUsers.isNotEmpty() || isJumpingToMessage) Color(0xFF60A5FA) else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        DropdownMenu(
-                            expanded = showChannelBar,
-                            onDismissRequest = { showChannelBar = false },
-                            shape = RoundedCornerShape(16.dp),
-                            containerColor = if (sem.isDark) Color(0xFF1C1C22) else Color.White,
-                            border = BorderStroke(1.dp, barBorder),
-                            modifier = Modifier.widthIn(min = 210.dp, max = 300.dp)
-                        ) {
-                            contactChats.forEach { ch ->
-                                val active = ch.id == chatId
-                                val ico = ch.icon?.trim().orEmpty()
-                                DropdownMenuItem(
-                                    leadingIcon = {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(26.dp)
-                                                .clip(RoundedCornerShape(7.dp))
-                                                .background(
-                                                    if (active) sem.accentBlue.copy(alpha = 0.18f)
-                                                    else MiuixTheme.colorScheme.surfaceContainerHigh
-                                                ),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            when {
-                                                ico.startsWith("http://") || ico.startsWith("https://") -> RemoteImage(
-                                                    url = ico,
-                                                    contentDescription = null,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.size(16.dp).clip(RoundedCornerShape(4.dp))
-                                                )
-                                                ico.isNotEmpty() -> Text(ico.take(2), fontSize = 13.sp)
-                                                else -> Icon(
-                                                    imageVector = Icons.Rounded.Tag,
-                                                    contentDescription = null,
-                                                    tint = if (active) sem.accentBlue else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                                    modifier = Modifier.size(15.dp)
-                                                )
-                                            }
-                                        }
-                                    },
-                                    text = {
-                                        Text(
-                                            text = ch.name,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (active) sem.accentBlue else MiuixTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    trailingIcon = {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            if (ch.unread > 0) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .background(Color(0xFFEF4444), RoundedCornerShape(999.dp))
-                                                        .padding(horizontal = 6.dp, vertical = 1.dp)
-                                                ) {
-                                                    Text(
-                                                        text = if (ch.unread > 99) "99+" else ch.unread.toString(),
-                                                        fontSize = 10.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = Color.White
-                                                    )
-                                                }
-                                            }
-                                            if (active) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Check,
-                                                    contentDescription = null,
-                                                    tint = sem.accentBlue,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
-                                        }
-                                    },
-                                    onClick = {
-                                        haptic("tick")
-                                        showChannelBar = false
-                                        if (!active) manager.openChat(ch.id)
-                                    }
-                                )
-                            }
-                            if (contact != null && !contact.isDisabled) {
-                                HorizontalDivider(color = barBorder)
-                                DropdownMenuItem(
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Add,
-                                            contentDescription = null,
-                                            tint = sem.accentBlue,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    text = {
-                                        Text(
-                                            text = "Nový kanál",
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = sem.accentBlue
-                                        )
-                                    },
-                                    onClick = {
-                                        haptic("tick")
-                                        showChannelBar = false
-                                        onCreateChannel()
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    // 3 tečky — Android overflow menu
-                    Box {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    haptic("tick")
-                                    showOverflowMenu = true
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MoreVert,
-                                contentDescription = "Další akce",
-                                tint = MiuixTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
-
-                        DropdownMenu(
-                            expanded = showOverflowMenu,
-                            onDismissRequest = { showOverflowMenu = false },
-                            shape = RoundedCornerShape(16.dp),
-                            containerColor = if (sem.isDark) Color(0xFF1C1C22) else Color.White,
-                            border = BorderStroke(1.dp, barBorder),
-                            modifier = Modifier.widthIn(min = 210.dp)
-                        ) {
-                            DropdownMenuItem(
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.VerticalAlignTop, contentDescription = null, modifier = Modifier.size(18.dp))
-                                },
-                                text = { Text("Skočit na první zprávu", fontSize = 13.5.sp) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    jumpToFirstMessage()
-                                }
-                            )
-                            DropdownMenuItem(
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                },
-                                text = { Text("Obnovit zprávy", fontSize = 13.5.sp) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    haptic("tick")
-                                    manager.openChat(chatId)
-                                }
-                            )
-                            if (!chat.global) {
-                                DropdownMenuItem(
-                                    leadingIcon = {
-                                        Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    },
-                                    text = { Text("Upravit kanál", fontSize = 13.5.sp) },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        onEditChannel(chat)
-                                    }
-                                )
-                            }
-                            if (contact != null) {
-                                DropdownMenuItem(
-                                    leadingIcon = {
-                                        Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    },
-                                    text = { Text("Zobrazit profil", fontSize = 13.5.sp) },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        onOpenContactProfile(contact.id)
-                                    }
-                                )
-                                HorizontalDivider(color = barBorder)
-                                DropdownMenuItem(
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Block,
-                                            contentDescription = null,
-                                            tint = if (contact.blocked) sem.warning else sem.danger,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    text = {
-                                        Text(
-                                            text = if (contact.blocked) "Odblokovat uživatele" else "Zablokovat uživatele",
-                                            fontSize = 13.5.sp,
-                                            color = if (contact.blocked) sem.warning else sem.danger
-                                        )
-                                    },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        haptic("medium")
-                                        manager.setContactBlocked(contact.id, !contact.blocked)
-                                    }
-                                )
-                                if (!contact.removed && !contact.deleted) {
-                                    DropdownMenuItem(
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.PersonRemove,
-                                                contentDescription = null,
-                                                tint = sem.danger,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        },
-                                        text = {
-                                            Text(
-                                                text = "Odebrat z přátel",
-                                                fontSize = 13.5.sp,
-                                                color = sem.danger
-                                            )
-                                        },
-                                        onClick = {
-                                            showOverflowMenu = false
-                                            haptic("medium")
-                                            manager.removeFriend(contact.id)
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(barBorder))
-            }
-
-            // Messages list s oddělovači dnů, profilovkami, seskupením, typing bublinou a markdownem
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .overScrollVertical(),
-                overscrollEffect = null,
-                contentPadding = PaddingValues(vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                if (hasMore) {
-                    item(key = "load_older") {
-                        Row(
-                            modifier = Modifier
+        // Messages list pod průsvitným blur panelem nahoře i dole
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (threadBackdrop != null) Modifier.layerBackdrop(threadBackdrop) else Modifier)
+                .overScrollVertical(),
+            overscrollEffect = null,
+            contentPadding = PaddingValues(
+                top = topBarHeightDp + 10.dp,
+                bottom = bottomBarHeightDp + 10.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            if (hasMore) {
+                item(key = "load_older") {
+                    Row(
+                        modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 8.dp),
                             horizontalArrangement = Arrangement.Center,
@@ -3184,13 +2862,377 @@ private fun QeroThreadView(
                 }
             }
 
+        // Horní panel (s volitelným frosted blur efektem jako spodní lišta)
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .onSizeChanged { topBarHeightPx = it.height }
+                .background(barSurfaceColor)
+                .then(barBlurModifier)
+                .then(if (applyStatusBarPadding) Modifier.statusBarsPadding() else Modifier)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (showBackButton) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                haptic("tick")
+                                manager.closeChat()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Zpět",
+                            tint = MiuixTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                if (contact != null) {
+                    QeroAvatar(
+                        name = contact.name,
+                        avatarUrl = if (contact.deleted) null else contact.avatarUrl,
+                        size = 34.dp,
+                        status = if (contact.isDisabled) null else contact.status,
+                        tint = sem.accentBlue,
+                        ringColor = barBg,
+                        onClick = { onOpenContactProfile(contact.id) }
+                    )
+                    Spacer(Modifier.width(4.dp))
+                }
+                // Název kontaktu + Android DropdownMenu kanálů s ikonami
+                Box(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showChannelBar = true }
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = contact?.name ?: chat.name,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = MiuixTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Vybrat kanál",
+                                modifier = Modifier.size(16.dp),
+                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            val curIcon = chat.icon?.trim().orEmpty()
+                            if (curIcon.startsWith("http://") || curIcon.startsWith("https://")) {
+                                RemoteImage(
+                                    url = curIcon,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(12.dp).clip(RoundedCornerShape(3.dp))
+                                )
+                            } else if (curIcon.isNotEmpty()) {
+                                Text(curIcon.take(2), fontSize = 10.sp)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Tag,
+                                    contentDescription = null,
+                                    tint = Color(0xFF60A5FA),
+                                    modifier = Modifier.size(11.dp)
+                                )
+                            }
+                            Text(
+                                text = when {
+                                    isJumpingToMessage -> "Načítám starší zprávy…"
+                                    typingUsers.isNotEmpty() -> "píše…"
+                                    contact?.isDisabled == true -> contact.lockReason
+                                    !contact?.statusText.isNullOrBlank() -> "${chat.name} • ${contact?.statusText.orEmpty()}"
+                                    else -> chat.name
+                                },
+                                fontSize = 11.5.sp,
+                                fontWeight = if (typingUsers.isNotEmpty() || isJumpingToMessage) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (typingUsers.isNotEmpty() || isJumpingToMessage) Color(0xFF60A5FA) else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = showChannelBar,
+                        onDismissRequest = { showChannelBar = false },
+                        shape = RoundedCornerShape(16.dp),
+                        containerColor = if (sem.isDark) Color(0xFF1C1C22) else Color.White,
+                        border = BorderStroke(1.dp, barBorder),
+                        modifier = Modifier.widthIn(min = 210.dp, max = 300.dp)
+                    ) {
+                        contactChats.forEach { ch ->
+                            val active = ch.id == chatId
+                            val ico = ch.icon?.trim().orEmpty()
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(
+                                                if (active) sem.accentBlue.copy(alpha = 0.18f)
+                                                else MiuixTheme.colorScheme.surfaceContainerHigh
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        when {
+                                            ico.startsWith("http://") || ico.startsWith("https://") -> RemoteImage(
+                                                url = ico,
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.size(16.dp).clip(RoundedCornerShape(4.dp))
+                                            )
+                                            ico.isNotEmpty() -> Text(ico.take(2), fontSize = 13.sp)
+                                            else -> Icon(
+                                                imageVector = Icons.Rounded.Tag,
+                                                contentDescription = null,
+                                                tint = if (active) sem.accentBlue else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                    }
+                                },
+                                text = {
+                                    Text(
+                                        text = ch.name,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (active) sem.accentBlue else MiuixTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                trailingIcon = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (ch.unread > 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .background(Color(0xFFEF4444), RoundedCornerShape(999.dp))
+                                                    .padding(horizontal = 6.dp, vertical = 1.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (ch.unread > 99) "99+" else ch.unread.toString(),
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White
+                                                )
+                                            }
+                                        }
+                                        if (active) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                tint = sem.accentBlue,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                },
+                                onClick = {
+                                    haptic("tick")
+                                    showChannelBar = false
+                                    if (!active) manager.openChat(ch.id)
+                                }
+                            )
+                        }
+                        if (contact != null && !contact.isDisabled) {
+                            HorizontalDivider(color = barBorder)
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = null,
+                                        tint = sem.accentBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                text = {
+                                    Text(
+                                        text = "Nový kanál",
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = sem.accentBlue
+                                    )
+                                },
+                                onClick = {
+                                    haptic("tick")
+                                    showChannelBar = false
+                                    onCreateChannel()
+                                }
+                            )
+                        }
+                    }
+                }
+
+                // 3 tečky — Android overflow menu
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                haptic("tick")
+                                showOverflowMenu = true
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "Další akce",
+                            tint = MiuixTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = showOverflowMenu,
+                        onDismissRequest = { showOverflowMenu = false },
+                        shape = RoundedCornerShape(16.dp),
+                        containerColor = if (sem.isDark) Color(0xFF1C1C22) else Color.White,
+                        border = BorderStroke(1.dp, barBorder),
+                        modifier = Modifier.widthIn(min = 210.dp)
+                    ) {
+                        DropdownMenuItem(
+                            leadingIcon = {
+                                Icon(Icons.Rounded.VerticalAlignTop, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            text = { Text("Skočit na první zprávu", fontSize = 13.5.sp) },
+                            onClick = {
+                                showOverflowMenu = false
+                                jumpToFirstMessage()
+                            }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            text = { Text("Obnovit zprávy", fontSize = 13.5.sp) },
+                            onClick = {
+                                showOverflowMenu = false
+                                haptic("tick")
+                                manager.openChat(chatId)
+                            }
+                        )
+                        if (!chat.global) {
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                                },
+                                text = { Text("Upravit kanál", fontSize = 13.5.sp) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onEditChannel(chat)
+                                }
+                            )
+                        }
+                        if (contact != null) {
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(18.dp))
+                                },
+                                text = { Text("Zobrazit profil", fontSize = 13.5.sp) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenContactProfile(contact.id)
+                                }
+                            )
+                            HorizontalDivider(color = barBorder)
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Block,
+                                        contentDescription = null,
+                                        tint = if (contact.blocked) sem.warning else sem.danger,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                text = {
+                                    Text(
+                                        text = if (contact.blocked) "Odblokovat uživatele" else "Zablokovat uživatele",
+                                        fontSize = 13.5.sp,
+                                        color = if (contact.blocked) sem.warning else sem.danger
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    haptic("medium")
+                                    manager.setContactBlocked(contact.id, !contact.blocked)
+                                }
+                            )
+                            if (!contact.removed && !contact.deleted) {
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PersonRemove,
+                                            contentDescription = null,
+                                            tint = sem.danger,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    text = {
+                                        Text(
+                                            text = "Odebrat z přátel",
+                                            fontSize = 13.5.sp,
+                                            color = sem.danger
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        haptic("medium")
+                                        manager.removeFriend(contact.id)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(barBorder))
+        }
+
+        // Spodní panel (reply/edit náhled + composer s volitelným frosted blur efektem)
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .onSizeChanged { bottomBarHeightPx = it.height }
+                .background(barSurfaceColor)
+                .then(barBlurModifier)
+        ) {
+            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(barBorder))
             // Reply / Edit preview
             val previewMsg = editTarget ?: replyTarget
             if (previewMsg != null) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(barBg)
                         .padding(start = 10.dp, end = 10.dp, top = 7.dp, bottom = 2.dp)
                 ) {
                     Row(
@@ -3241,10 +3283,9 @@ private fun QeroThreadView(
             }
 
             // Composer (1:1 se Svelte, vždy nad klávesnicí)
-            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(barBorder))
             if (contact?.isDisabled == true) {
                 Box(
-                    modifier = Modifier.fillMaxWidth().background(barBg).padding(12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(contact.lockReason, fontSize = 12.sp, color = sem.danger)
@@ -3253,7 +3294,6 @@ private fun QeroThreadView(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(barBg)
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -3320,13 +3360,12 @@ private fun QeroThreadView(
             }
         }
 
-        // Scroll-to-bottom FAB (lifts cleanly above reply/edit preview bar so it never overlaps text)
+        // Scroll-to-bottom FAB (floats dynamically above blurred composer / reply bar)
         if (showScrollDown && messages.isNotEmpty()) {
-            val hasPreviewBar = editTarget != null || replyTarget != null
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 14.dp, bottom = if (hasPreviewBar) 118.dp else 70.dp)
+                    .padding(end = 14.dp, bottom = bottomBarHeightDp + 12.dp)
                     .size(38.dp)
                     .background(MiuixTheme.colorScheme.surfaceContainerHighest, CircleShape)
                     .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
