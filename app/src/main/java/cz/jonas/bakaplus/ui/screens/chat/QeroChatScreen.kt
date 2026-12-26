@@ -1305,7 +1305,7 @@ private fun QeroHubView(
         qero.wsState == QeroWsState.CONNECTED -> "Live"
         qero.wsState == QeroWsState.RECONNECTING -> "Obnovuji…"
         qero.wsState == QeroWsState.CONNECTING -> "Připojování…"
-        else -> "Offline"
+        else -> "Online"
     }
     val wsLive = !qero.isOffline && qero.wsState == QeroWsState.CONNECTED
     val subtleBorder = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)

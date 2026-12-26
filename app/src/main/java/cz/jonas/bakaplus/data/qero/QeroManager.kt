@@ -96,7 +96,22 @@ class QeroManager(
         httpClient = httpClient,
         scope = scope,
         onStateChange = { wsState, err ->
-            _state.update { it.copy(wsState = wsState, wsError = err) }
+            _state.update { cur ->
+                when (wsState) {
+                    QeroWsState.CONNECTED -> cur.copy(
+                        wsState = wsState,
+                        wsError = null,
+                        isOffline = false,
+                        connectionError = false
+                    )
+                    else -> cur.copy(wsState = wsState, wsError = err)
+                }
+            }
+            if (wsState == QeroWsState.CONNECTED) {
+                cancelAutoReconnect()
+            } else if (wsState == QeroWsState.DISCONNECTED && _state.value.isAuthenticated) {
+                scheduleAutoReconnect()
+            }
         },
         onConnected = {
             syncStompSubscriptions()
@@ -1678,6 +1693,13 @@ class QeroManager(
             throw NetworkMonitor.mapNetworkException(e, networkMonitor.checkOnlineNow())
         }
         val (code, rawBody) = pair
+        // Any real HTTP response from Qero proves connectivity — clear stale offline flags
+        if (_state.value.isOffline || _state.value.connectionError) {
+            _state.update { it.copy(isOffline = false, connectionError = false) }
+            if (_state.value.isAuthenticated && _state.value.wsState == QeroWsState.DISCONNECTED) {
+                scheduleAutoReconnect()
+            }
+        }
         if (code == 401 && auth && !skipAuthRefresh) {
             val newTok = refreshToken(tok)
             if (!newTok.isNullOrBlank()) {
