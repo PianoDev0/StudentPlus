@@ -2190,9 +2190,15 @@ private fun QeroThreadView(
                     if (foundIdx < 0) {
                         onNotify("Původní zprávu se nepodařilo dohledat.", false)
                     } else {
-                        kotlinx.coroutines.yield()
+                        androidx.compose.runtime.withFrameNanos { }
+                        androidx.compose.runtime.withFrameNanos { }
                         val hasMoreNow = manager.state.value.hasMoreByChat[chatId] == true
-                        listState.animateScrollToItem(foundIdx + if (hasMoreNow) 1 else 0)
+                        val targetItem = foundIdx + if (hasMoreNow) 1 else 0
+                        if (kotlin.math.abs(listState.firstVisibleItemIndex - targetItem) > 25) {
+                            listState.scrollToItem(targetItem)
+                        } else {
+                            listState.animateScrollToItem(targetItem)
+                        }
                         highlightedMessageId = targetId
                     }
                 } finally {
@@ -2214,11 +2220,12 @@ private fun QeroThreadView(
                         val loaded = manager.loadOlderMessagesPage(chatId, showErrorToast = false)
                         if (!loaded) break
                     }
-                    kotlinx.coroutines.yield()
+                    androidx.compose.runtime.withFrameNanos { }
+                    androidx.compose.runtime.withFrameNanos { }
                     val firstMsg = manager.state.value.messagesByChat[chatId]?.firstOrNull()
                     if (firstMsg != null) {
                         val hasMoreNow = manager.state.value.hasMoreByChat[chatId] == true
-                        listState.animateScrollToItem(if (hasMoreNow) 1 else 0)
+                        listState.scrollToItem(if (hasMoreNow) 1 else 0)
                         highlightedMessageId = firstMsg.id
                     }
                 } finally {
@@ -2262,6 +2269,7 @@ private fun QeroThreadView(
     var lastNewestMsgId by remember(chatId) { mutableStateOf<String?>(null) }
     var prevFirstMsgId by remember(chatId) { mutableStateOf<String?>(null) }
     var prevMsgCount by remember(chatId) { mutableIntStateOf(0) }
+    var prevHasMore by remember(chatId) { mutableStateOf(hasMore) }
 
     val showScrollDown by remember {
         derivedStateOf {
@@ -2271,8 +2279,20 @@ private fun QeroThreadView(
         }
     }
 
+    // Seamless infinite scroll — automatically load older pages when scrolling near the top
+    LaunchedEffect(chatId, hasMore, isLoadingOlder, initialScrolledChatId, isJumpingToMessage) {
+        if (initialScrolledChatId != chatId || !hasMore || isLoadingOlder || isJumpingToMessage) return@LaunchedEffect
+        snapshotFlow { listState.firstVisibleItemIndex }
+            .distinctUntilChanged()
+            .collect { firstIdx ->
+                if (firstIdx <= 5 && hasMore && !isLoadingOlder && !isJumpingToMessage) {
+                    manager.loadOlderMessages(chatId)
+                }
+            }
+    }
+
     // Počáteční skok dolů + kotvení při prepend starších zpráv + scroll na novou zprávu
-    LaunchedEffect(chatId, messages.size, messages.firstOrNull()?.id, messages.lastOrNull()?.id, qero.loadingMessagesByChat[chatId]) {
+    LaunchedEffect(chatId, messages.size, messages.firstOrNull()?.id, messages.lastOrNull()?.id, qero.loadingMessagesByChat[chatId], hasMore) {
         val newest = messages.lastOrNull()
         val oldest = messages.firstOrNull()
         val loadingInitial = qero.loadingMessagesByChat[chatId] == true
@@ -2287,18 +2307,29 @@ private fun QeroThreadView(
                 lastNewestMsgId = newest?.id
                 prevFirstMsgId = oldest?.id
                 prevMsgCount = messages.size
+                prevHasMore = hasMore
             }
             return@LaunchedEffect
         }
 
-        // Prepend starších zpráv — udrž uživatele na stejné zprávě místo skoku nahoru
-        if (messages.size > prevMsgCount && oldest?.id != prevFirstMsgId && newest?.id == lastNewestMsgId && prevMsgCount > 0) {
-            val added = messages.size - prevMsgCount
-            val curIdx = listState.firstVisibleItemIndex
-            val curOffset = listState.firstVisibleItemScrollOffset
-            listState.scrollToItem(curIdx + added, curOffset)
+        // Během programatického skoku (citace / první zpráva) nesmíme kotvit zpět dolů
+        if (isJumpingToMessage) {
             prevFirstMsgId = oldest?.id
             prevMsgCount = messages.size
+            prevHasMore = hasMore
+            return@LaunchedEffect
+        }
+
+        // Prepend starších zpráv — udrž uživatele na stejné zprávě včetně odstranění loader položky
+        if (messages.size > prevMsgCount && oldest?.id != prevFirstMsgId && newest?.id == lastNewestMsgId && prevMsgCount > 0) {
+            val added = messages.size - prevMsgCount
+            val headerDelta = if (prevHasMore && !hasMore) -1 else if (!prevHasMore && hasMore) 1 else 0
+            val curIdx = listState.firstVisibleItemIndex
+            val curOffset = listState.firstVisibleItemScrollOffset
+            listState.scrollToItem((curIdx + added + headerDelta).coerceAtLeast(0), curOffset)
+            prevFirstMsgId = oldest?.id
+            prevMsgCount = messages.size
+            prevHasMore = hasMore
             return@LaunchedEffect
         }
 
@@ -2313,6 +2344,7 @@ private fun QeroThreadView(
         }
         prevFirstMsgId = oldest?.id
         prevMsgCount = messages.size
+        prevHasMore = hasMore
     }
 
     // Automatické načítání starších zpráv při doscrollování nahoru
@@ -2715,23 +2747,37 @@ private fun QeroThreadView(
             ) {
                 if (hasMore) {
                     item(key = "load_older") {
-                        Box(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable(enabled = !isLoadingOlder) { manager.loadOlderMessages(chatId) }
                                 .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = if (isLoadingOlder) "Načítám starší zprávy…" else "Načíst starší zprávy",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                modifier = Modifier
-                                    .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(999.dp))
-                                    .border(1.dp, barBorder, RoundedCornerShape(999.dp))
-                                    .padding(horizontal = 12.dp, vertical = 5.dp)
-                            )
+                            if (isLoadingOlder || isJumpingToMessage) {
+                                Row(
+                                    modifier = Modifier
+                                        .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(999.dp))
+                                        .border(1.dp, barBorder, RoundedCornerShape(999.dp))
+                                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(12.dp),
+                                        strokeWidth = 1.8.dp,
+                                        color = sem.accentBlue
+                                    )
+                                    Text(
+                                        text = "Načítám starší zprávy…",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
+                                }
+                            } else {
+                                Spacer(Modifier.height(4.dp))
+                            }
                         }
                     }
                 }
