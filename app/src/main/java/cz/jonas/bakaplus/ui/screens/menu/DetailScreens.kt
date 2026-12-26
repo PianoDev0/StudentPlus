@@ -2829,16 +2829,11 @@ fun SettingsScreen(
                     )
                 }
                 item(key = "row_n_lesson", contentType = "switch") {
-                    val minsUnit = when {
-                        notif.notifNextLessonMinutes == 1 -> "minutu"
-                        notif.notifNextLessonMinutes < 5 -> "minuty"
-                        else -> "minut"
-                    }
                     FastSwitchRow(
                         pos = SettingCardPos.MIDDLE,
                         icon = Icons.Rounded.Alarm,
                         title = "Oznámení o další hodině",
-                        summary = "Připomene předmět a učebnu ${notif.notifNextLessonMinutes} $minsUnit před začátkem hodiny",
+                        summary = "Připomene předmět a učebnu před začátkem hodiny",
                         enabled = notif.enabled,
                         checked = notif.notifNextLesson,
                         onCheckedChange = {

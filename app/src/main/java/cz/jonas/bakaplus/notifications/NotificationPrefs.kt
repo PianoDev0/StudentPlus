@@ -127,7 +127,9 @@ object NotificationPrefs {
     fun getForActiveAccount(prefs: SharedPreferences): AccountNotifConfig {
         val activeUserId = prefs.getString("activeUserId", "") ?: ""
         val activeAccountId = prefs.getString("activeAccountId", "") ?: ""
-        return getForAccount(prefs, activeUserId, activeAccountId)
+        // Prefer activeAccountId over activeUserId so saves made by updateNotifConfig()
+        // always take precedence over any older userId-level entry (matches FCM lookup order).
+        return getForAccount(prefs, activeAccountId, activeUserId)
     }
 
     fun saveForAccount(prefs: SharedPreferences, accountId: String, cfg: AccountNotifConfig) {
@@ -136,10 +138,21 @@ object NotificationPrefs {
         if (key.isNotEmpty()) {
             map[key] = toJson(cfg)
         }
+        val disabled = parseDisabledIds(prefs).toMutableSet()
+        if (key.isNotEmpty()) {
+            val baseKey = if (key.contains("::")) key.substringBefore("::") else key
+            if (cfg.enabled) {
+                disabled.remove(key)
+                disabled.remove(baseKey)
+            }
+        }
         val root = JSONObject()
         map.forEach { (k, v) -> root.put(k, v) }
+        val disabledArr = JSONArray()
+        disabled.forEach { disabledArr.put(it) }
         prefs.edit()
             .putString("accountNotifPrefs", root.toString())
+            .putString("disabledAccountNotifs", disabledArr.toString())
             .putBoolean("notifEnabled", cfg.enabled)
             .putBoolean("notifMarks", cfg.notifMarks)
             .putBoolean("notifTasks", cfg.notifTasks)
