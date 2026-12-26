@@ -751,7 +751,10 @@ fun LoginScreen(
                                                     if (sub.isNotBlank()) "https://${sub.removePrefix("https://").removePrefix("http://").trimEnd('/')}" else "https://edupage.org"
                                                 }
                                                 selectedSchool != null -> selectedSchool!!.url
-                                                schoolSearch.trim().startsWith("http", ignoreCase = true) -> schoolSearch.trim().trimEnd('/')
+                                                schoolSearch.trim().let { it.startsWith("http", ignoreCase = true) || (it.contains('.') && !it.contains(' ')) } -> {
+                                                    val raw = schoolSearch.trim().trimEnd('/')
+                                                    if (raw.startsWith("http://", true) || raw.startsWith("https://", true)) raw else "https://$raw"
+                                                }
                                                 else -> ""
                                             }
                                             if (provider == "bakalari" && url.isBlank()) {

@@ -524,7 +524,9 @@ fun AccountSwitcherSheet(
                         )
                         Text(
                             text = if (activeSchool != null) {
-                                "${if (activeSchool.provider == "edupage") "EduPage" else "Bakaláři"} • ${uiState.linkedAccounts.size} účtů"
+                                val prov = if (activeSchool.provider == "edupage") "EduPage" else "Bakaláři"
+                                val sub = activeSchool.className.ifBlank { activeSchool.username }
+                                if (sub.isNotBlank()) "$prov • $sub" else prov
                             } else "Klepni pro připojení",
                             fontSize = 10.5.sp,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -657,18 +659,20 @@ private fun SchoolAccountsManagerContent(
                     if (isActive) {
                         Icon(Icons.Rounded.Check, contentDescription = null, tint = sem.accentBlue, modifier = Modifier.size(18.dp))
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clickable { viewModel.setPrimaryAccount(acc.id) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (isPrimary) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                            contentDescription = "Primární školní účet",
-                            tint = if (isPrimary) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.size(16.dp)
-                        )
+                    if (uiState.linkedAccounts.size > 1) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clickable { viewModel.setPrimaryAccount(acc.id) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isPrimary) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                contentDescription = "Primární školní účet",
+                                tint = if (isPrimary) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                     Box(
                         modifier = Modifier
@@ -691,7 +695,15 @@ private fun SchoolAccountsManagerContent(
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Připojit školní účet", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                val isReplacing = uiState.linkedAccounts.isNotEmpty()
+                Text(if (isReplacing) "Nahradit školní účet" else "Připojit školní účet", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                if (isReplacing) {
+                    Text(
+                        text = "Jeden Student+ účet = jeden školní účet. Připojením nového se stávající nahradí.",
+                        fontSize = 11.5.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("bakalari" to "Bakaláři", "edupage" to "EduPage").forEach { (p, label) ->
                         val sel = provider == p
@@ -711,7 +723,9 @@ private fun SchoolAccountsManagerContent(
                     }
                 }
                 if (provider == "bakalari") {
-                    SheetInputField(value = baseUrl, onValueChange = { baseUrl = it }, placeholder = "URL Bakalářů (např. https://skola.bakalari.cz)")
+                    SheetInputField(value = baseUrl, onValueChange = { baseUrl = it }, placeholder = "URL / doména Bakalářů (např. skola.bakalari.cz)")
+                } else {
+                    SheetInputField(value = baseUrl, onValueChange = { baseUrl = it }, placeholder = "Subdoména EduPage (nepovinné, např. nazevskoly)")
                 }
                 SheetInputField(value = username, onValueChange = { username = it }, placeholder = "Uživatelské jméno")
                 SheetInputField(value = password, onValueChange = { password = it }, placeholder = "Heslo", isPassword = true)
@@ -742,7 +756,13 @@ private fun SchoolAccountsManagerContent(
 
                 Button(
                     onClick = {
-                        viewModel.linkSchoolAccount(baseUrl, username, password, provider) {
+                        val trimmedUrl = baseUrl.trim().trimEnd('/')
+                        val normalizedUrl = when {
+                            trimmedUrl.isBlank() -> if (provider == "edupage") "https://edupage.org" else ""
+                            trimmedUrl.startsWith("http://", true) || trimmedUrl.startsWith("https://", true) -> trimmedUrl
+                            else -> "https://$trimmedUrl"
+                        }
+                        viewModel.linkSchoolAccount(normalizedUrl, username, password, provider) {
                             showAddForm = false
                             baseUrl = ""
                             username = ""
@@ -767,7 +787,7 @@ private fun SchoolAccountsManagerContent(
                     .padding(vertical = 11.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text("+ Přidat další školní účet", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text("Nahradit školní účet", fontWeight = FontWeight.Bold, fontSize = 13.sp)
             }
         }
 
