@@ -2222,11 +2222,10 @@ private fun QeroThreadView(
                 try {
                     var foundIdx = (manager.state.value.messagesByChat[chatId].orEmpty()).indexOfFirst { it.id == targetId }
                     if (foundIdx < 0) {
-                        // Optimistic feedback: immediately start scrolling upward toward the loader
-                        // so the user sees movement while older pages are being fetched.
-                        var activeScrollJob: kotlinx.coroutines.Job? = launch {
-                            if (listState.firstVisibleItemIndex > 20) {
-                                listState.scrollToItem(16)
+                        // Single smooth upward glide toward the top loader without restarting scroll each page.
+                        val startScrollJob = launch {
+                            if (listState.firstVisibleItemIndex > 45) {
+                                listState.scrollToItem(24)
                             }
                             listState.animateScrollToItem(0)
                         }
@@ -2236,18 +2235,8 @@ private fun QeroThreadView(
                             val loaded = manager.loadOlderMessagesPage(chatId, showErrorToast = false)
                             if (!loaded) break
                             foundIdx = (manager.state.value.messagesByChat[chatId].orEmpty()).indexOfFirst { it.id == targetId }
-                            if (foundIdx < 0) {
-                                androidx.compose.runtime.withFrameNanos { }
-                                if (listState.firstVisibleItemIndex > 2) {
-                                    activeScrollJob?.cancel()
-                                    activeScrollJob = launch {
-                                        if (listState.firstVisibleItemIndex > 18) listState.scrollToItem(12)
-                                        listState.animateScrollToItem(0)
-                                    }
-                                }
-                            }
                         }
-                        activeScrollJob?.cancel()
+                        startScrollJob.cancel()
                     }
                     if (foundIdx < 0) {
                         onNotify("Původní zprávu se nepodařilo dohledat.", false)
@@ -2279,10 +2268,9 @@ private fun QeroThreadView(
                 try {
                     val hasMoreInitially = manager.state.value.hasMoreByChat[chatId] == true
                     if (hasMoreInitially) {
-                        // Immediately glide upward to the loading indicator while fetching remaining history
-                        var activeScrollJob: kotlinx.coroutines.Job? = launch {
-                            if (listState.firstVisibleItemIndex > 20) {
-                                listState.scrollToItem(16)
+                        val startScrollJob = launch {
+                            if (listState.firstVisibleItemIndex > 45) {
+                                listState.scrollToItem(24)
                             }
                             listState.animateScrollToItem(0)
                         }
@@ -2291,16 +2279,8 @@ private fun QeroThreadView(
                             safety++
                             val loaded = manager.loadOlderMessagesPage(chatId, showErrorToast = false)
                             if (!loaded) break
-                            androidx.compose.runtime.withFrameNanos { }
-                            if (listState.firstVisibleItemIndex > 2) {
-                                activeScrollJob?.cancel()
-                                activeScrollJob = launch {
-                                    if (listState.firstVisibleItemIndex > 18) listState.scrollToItem(12)
-                                    listState.animateScrollToItem(0)
-                                }
-                            }
                         }
-                        activeScrollJob?.cancel()
+                        startScrollJob.cancel()
                     }
                     androidx.compose.runtime.withFrameNanos { }
                     androidx.compose.runtime.withFrameNanos { }
@@ -2920,7 +2900,7 @@ private fun QeroThreadView(
                         val isHighlighted = highlightedMessageId == msg.id
                         val highlightColorState = animateColorAsState(
                             targetValue = if (isHighlighted) {
-                                sem.accentBlue.copy(alpha = if (sem.isDark) 0.22f else 0.14f)
+                                if (sem.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
                             } else {
                                 Color.Transparent
                             },
@@ -3191,8 +3171,9 @@ private fun QeroThreadView(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(sem.accentBlue.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
-                            .border(1.dp, sem.accentBlue.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
+                            .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(14.dp))
+                            .border(1.dp, barBorder, RoundedCornerShape(14.dp))
+                            .clickable { jumpToQuotedMessage(previewMsg.id) }
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -3200,14 +3181,14 @@ private fun QeroThreadView(
                         Icon(
                             imageVector = if (editTarget != null) Icons.Rounded.Edit else Icons.AutoMirrored.Rounded.Reply,
                             contentDescription = null,
-                            tint = sem.accentBlue,
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
                             text = (if (editTarget != null) "Upravuješ: " else "Odpověď: ") + previewMsg.text.take(60),
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MiuixTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Medium,
+                            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.90f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
@@ -3313,12 +3294,13 @@ private fun QeroThreadView(
             }
         }
 
-        // Scroll-to-bottom FAB
+        // Scroll-to-bottom FAB (lifts cleanly above reply/edit preview bar so it never overlaps text)
         if (showScrollDown && messages.isNotEmpty()) {
+            val hasPreviewBar = editTarget != null || replyTarget != null
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 14.dp, bottom = 70.dp)
+                    .padding(end = 14.dp, bottom = if (hasPreviewBar) 118.dp else 70.dp)
                     .size(38.dp)
                     .background(MiuixTheme.colorScheme.surfaceContainerHighest, CircleShape)
                     .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
