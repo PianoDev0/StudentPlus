@@ -81,7 +81,13 @@ class QeroManager(
     private var tokenRefreshJob: Job? = null
     private var syncJob: Job? = null
     private var autoReconnectJob: Job? = null
+    private var refreshJob: Job? = null
     private var pendingOnlineSync: Boolean = false
+    @Volatile
+    private var lastFullSyncAtMs: Long = 0L
+    @Volatile
+    private var skipNextWsConnectedRefresh: Boolean = false
+    private var lastSyncedBackendToken: String = ""
     private var studentUserId: String? = null
     private var studentSessionToken: String = ""
     private var isGuestAccount: Boolean = true
@@ -115,9 +121,15 @@ class QeroManager(
         },
         onConnected = {
             syncStompSubscriptions()
-            scope.launch {
-                refreshAll()
-                _state.value.activeChatId?.let { openChat(it) }
+            // Skip immediate duplicate fetch right after completeAuthSession() loaded initial data.
+            val skipRefresh = skipNextWsConnectedRefresh &&
+                (System.currentTimeMillis() - lastFullSyncAtMs) < 15_000L
+            skipNextWsConnectedRefresh = false
+            if (!skipRefresh) {
+                scope.launch {
+                    refreshAll()
+                    _state.value.activeChatId?.let { openChat(it) }
+                }
             }
         },
         onMessage = { dest, body -> handleStompMessage(dest, body) },
@@ -281,6 +293,7 @@ class QeroManager(
                     if (linked.linked && !linked.token.isNullOrBlank()) {
                         linked.apiHost?.let { setApiHost(it) }
                         saveToken(linked.token)
+                        lastSyncedBackendToken = linked.token
                         _state.update { it.copy(accountLinked = true, hasSavedSession = true) }
                     } else if (linked.expired) {
                         saveToken("")
@@ -711,22 +724,24 @@ class QeroManager(
             if (showFeedback) onToast("Jsi offline", true)
             return
         }
-        scope.launch {
+        if (refreshJob?.isActive == true) return
+        refreshJob = scope.launch {
             _state.update { it.copy(refreshing = true) }
-            val ok = runCatching {
+            var allOk = false
+            try {
                 coroutineScope {
-                    val fJob = async { runCatching { fetchFriends() } }
-                    val cJob = async { runCatching { fetchChats() } }
-                    val rJob = async { runCatching { fetchRequests() } }
-                    fJob.await()
-                    cJob.await()
-                    rJob.await()
+                    val fJob = async { runCatching { fetchFriends() }.isSuccess }
+                    val cJob = async { runCatching { fetchChats() }.isSuccess }
+                    val rJob = async { runCatching { fetchRequests() }.isSuccess }
+                    allOk = fJob.await() && cJob.await() && rJob.await()
                 }
+                if (allOk) lastFullSyncAtMs = System.currentTimeMillis()
                 syncStompSubscriptions()
-            }.isSuccess
-            _state.update { it.copy(refreshing = false) }
+            } finally {
+                _state.update { it.copy(refreshing = false) }
+            }
             if (showFeedback) {
-                onToast(if (ok) "Chat aktualizován" else "Aktualizace chatu selhala", !ok)
+                onToast(if (allOk) "Chat aktualizován" else "Aktualizace chatu selhala", !allOk)
             }
         }
     }
@@ -1320,14 +1335,18 @@ class QeroManager(
                 hasSavedSession = true
             )
         }
-        if (canSyncWithStudentAccount() && hasJwtSessionId(token)) {
+        if (canSyncWithStudentAccount() && hasJwtSessionId(token) && token != lastSyncedBackendToken) {
             pushSessionToStudentAccount(token, user)
         }
-        coroutineScope {
-            val f = async { runCatching { fetchFriends() } }
-            val c = async { runCatching { fetchChats() } }
-            val r = async { runCatching { fetchRequests() } }
-            f.await(); c.await(); r.await()
+        val initialSyncOk = coroutineScope {
+            val f = async { runCatching { fetchFriends() }.isSuccess }
+            val c = async { runCatching { fetchChats() }.isSuccess }
+            val r = async { runCatching { fetchRequests() }.isSuccess }
+            f.await() && c.await() && r.await()
+        }
+        if (initialSyncOk) {
+            lastFullSyncAtMs = System.currentTimeMillis()
+            skipNextWsConnectedRefresh = true
         }
         connectWs(forceReconnect = true)
     }
@@ -1341,6 +1360,7 @@ class QeroManager(
                 .put("qeroName", user?.name ?: JSONObject.NULL)
                 .toString()
             bffApi.putJson("/api/qero/session", body, token = studentSessionToken)
+            lastSyncedBackendToken = token
             _state.update { it.copy(accountLinked = true) }
         }
     }
@@ -1710,6 +1730,11 @@ class QeroManager(
         stomp.disconnect()
         tokenRefreshJob?.cancel()
         tokenRefreshJob = null
+        refreshJob?.cancel()
+        refreshJob = null
+        skipNextWsConnectedRefresh = false
+        lastFullSyncAtMs = 0L
+        lastSyncedBackendToken = ""
         stopTypingJobs.values.forEach { it.cancel() }
         stopTypingJobs.clear()
         remoteTypingResetJobs.values.forEach { it.cancel() }
