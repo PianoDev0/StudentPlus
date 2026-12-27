@@ -1573,7 +1573,8 @@ fun PhoneCompactWidgetsBar(
         if (statCount > 0) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(if (compactStats) 6.dp else 8.dp)
+                horizontalArrangement = Arrangement.spacedBy(if (compactStats) 6.dp else 8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 if (showAverage) {
                     AverageWidgetCard(
@@ -1627,7 +1628,8 @@ fun PhoneCompactWidgetsBar(
                         size = if (statCount == 1) DashboardWidgetSize.WIDE else DashboardWidgetSize.COMPACT,
                         uiState = uiState,
                         compactText = compactStats,
-                        modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                        modifier = Modifier.weight(1f),
+                        fillHeight = false,
                         onClick = {
                             onHapticTick()
                             onOpenStrava()
@@ -1641,7 +1643,8 @@ fun PhoneCompactWidgetsBar(
                 size = DashboardWidgetSize.WIDE,
                 uiState = uiState,
                 compactText = false,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                modifier = Modifier.fillMaxWidth(),
+                fillHeight = false,
                 onClick = {
                     onHapticTick()
                     onOpenStrava()
@@ -2298,10 +2301,17 @@ private fun MealWidgetCard(
     uiState: AppUiState,
     compactText: Boolean,
     modifier: Modifier,
+    fillHeight: Boolean = true,
     onClick: () -> Unit
 ) {
     val isTall = size.rowSpan >= 2
     val isNarrow = size.colSpan == 1
+    // Use bounded height only inside fixed-size tablet grid cells; wrap content in the phone bar so it never steals timetable height.
+    val contentSizeMod = if (fillHeight) {
+        Modifier.fillMaxSize()
+    } else {
+        Modifier.fillMaxWidth().heightIn(min = 44.dp)
+    }
     val activeProvider = uiState.linkedAccounts.firstOrNull { it.id == uiState.activeAccountId }?.provider ?: "bakalari"
     val isLinkedOrEdupage = uiState.stravaSummary.isLinked ||
         uiState.stravaData?.linked == true ||
@@ -2373,7 +2383,7 @@ private fun MealWidgetCard(
     ) {
         if (uiState.stravaLoading && uiState.stravaData == null) {
             Row(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                modifier = contentSizeMod.padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -2382,7 +2392,7 @@ private fun MealWidgetCard(
             }
         } else if (!snapshot.isLinkedOrEdupage) {
             Row(
-                modifier = Modifier.fillMaxSize().padding(horizontal = if (isNarrow) 10.dp else 14.dp),
+                modifier = contentSizeMod.padding(horizontal = if (isNarrow) 10.dp else 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -2397,7 +2407,7 @@ private fun MealWidgetCard(
         } else if (!isTall && isNarrow) {
             // 1x1: compact lunch + up to 2 lines so long dish names stay readable
             Column(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 6.dp),
+                modifier = contentSizeMod.padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.Center
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2421,7 +2431,7 @@ private fun MealWidgetCard(
         } else if (!isTall) {
             // 2x1: clean row with today's lunch (parens stripped) and credit
             Row(
-                modifier = Modifier.fillMaxSize().padding(horizontal = if (compactText) 10.dp else 14.dp, vertical = 7.dp),
+                modifier = contentSizeMod.padding(horizontal = if (compactText) 10.dp else 14.dp, vertical = 7.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
