@@ -1,6 +1,8 @@
 package cz.jonas.bakaplus.ui.screens.menu
 
 import android.app.DatePickerDialog
+import android.os.Build
+import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -27,8 +29,11 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -98,6 +103,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -114,6 +120,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -3199,6 +3209,7 @@ fun SettingsScreen(
     var resendCooldown by remember { mutableIntStateOf(0) }
 
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var deleteConfirmChecked by remember { mutableStateOf(false) }
     var deletePassword by remember { mutableStateOf("") }
     var isDeletingAccount by remember { mutableStateOf(false) }
     var deleteAccountError by remember { mutableStateOf<String?>(null) }
@@ -3218,6 +3229,7 @@ fun SettingsScreen(
         editProfileError = null
         editCurrentPassword = ""
         showDeleteConfirm = false
+        deleteConfirmChecked = false
         deletePassword = ""
         deleteAccountError = null
     }
@@ -4294,12 +4306,26 @@ fun SettingsScreen(
                                     }
                                 }
                             } else {
-                                Button(
-                                    onClick = { viewModel.openAccountSwitcher() },
-                                    colors = ButtonDefaults.buttonColorsPrimary(),
-                                    modifier = Modifier.fillMaxWidth()
+                                val primaryBg = if (sem.isDark) Color.White else Color(0xFF18181B)
+                                val primaryFg = if (sem.isDark) Color(0xFF09090B) else Color.White
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(primaryBg, RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            haptic("tick")
+                                            viewModel.openSchoolLinkSheet()
+                                        }
+                                        .padding(vertical = 12.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Text("Připojit Bakaláři / EduPage", color = Color.White, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = "Připojit školní účet",
+                                        color = primaryFg,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.5.sp
+                                    )
                                 }
                             }
                         }
@@ -4427,99 +4453,90 @@ fun SettingsScreen(
                                 .padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            if (!showDeleteConfirm) {
-                                Text(
-                                    "Smazat účet a všechna data",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.5.sp,
-                                    color = sem.danger
-                                )
-                                Text(
-                                    "Trvale odstraní tvůj centrální účet Student+, všechny aktivní relace, připojené školy, propojení se Strava.cz i uložené preference. Tuto akci nelze vrátit zpět.",
-                                    fontSize = 12.sp,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                )
-                                Button(
-                                    onClick = {
+                            Text(
+                                "Smazat účet a všechna data",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.5.sp,
+                                color = sem.danger
+                            )
+                            Text(
+                                "Trvale odstraní tvůj centrální účet Student+, všechny aktivní relace, připojené školy, propojení se Strava.cz i uložené preference. Tuto akci nelze vrátit zpět.",
+                                fontSize = 12.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(sem.danger.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                                    .border(1.dp, sem.danger.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        haptic("medium")
                                         showDeleteConfirm = true
+                                        deleteConfirmChecked = false
                                         deletePassword = ""
                                         deleteAccountError = null
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("Smazat účet a všechna data", color = sem.danger, fontWeight = FontWeight.Bold)
-                                }
-                            } else {
-                                Text(
-                                    "Potvrzení trvalého smazání",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp,
-                                    color = sem.danger
-                                )
-                                Text(
-                                    text = "• Centrální účet @${uiState.centralUser?.username ?: "student"} a aktivní relace\n" +
-                                        "• Všechny připojené školní účty a tokeny\n" +
-                                        "• Propojení se Strava.cz a notifikační hashe\n" +
-                                        "• Veškerá lokální mezipaměť v zařízení",
-                                    fontSize = 12.sp,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                )
-                                TextField(
-                                    value = deletePassword,
-                                    onValueChange = { deletePassword = it },
-                                    label = "Zadej heslo ke Student+ pro potvrzení",
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                if (!deleteAccountError.isNullOrBlank()) {
-                                    Text(deleteAccountError!!, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = sem.danger)
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(
-                                        onClick = {
-                                            showDeleteConfirm = false
-                                            deletePassword = ""
-                                            deleteAccountError = null
-                                        },
-                                        enabled = !isDeletingAccount,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Text("Zrušit", fontSize = 12.5.sp)
                                     }
-                                    Button(
-                                        onClick = {
-                                            if (deletePassword.isEmpty()) {
-                                                deleteAccountError = "Pro potvrzení smazání zadej své heslo."
-                                                return@Button
-                                            }
-                                            isDeletingAccount = true
-                                            deleteAccountError = null
-                                            viewModel.deleteCentralAccount(deletePassword) { ok, err ->
-                                                isDeletingAccount = false
-                                                if (ok) {
-                                                    showDeleteConfirm = false
-                                                } else {
-                                                    deleteAccountError = err
-                                                }
-                                            }
-                                        },
-                                        enabled = !isDeletingAccount,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Text(
-                                            if (isDeletingAccount) "Mažu…" else "Trvale smazat vše",
-                                            color = sem.danger,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.5.sp
-                                        )
-                                    }
-                                }
+                                    .padding(vertical = 11.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    "Smazat účet a všechna data",
+                                    color = sem.danger,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.5.sp
+                                )
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showDeleteConfirm) {
+        DeleteAccountFullscreenDialog(
+            username = uiState.centralUser?.username ?: "student",
+            password = deletePassword,
+            onPasswordChange = {
+                deletePassword = it
+                deleteAccountError = null
+            },
+            confirmed = deleteConfirmChecked,
+            onConfirmedChange = { deleteConfirmChecked = it },
+            isDeleting = isDeletingAccount,
+            error = deleteAccountError,
+            onDismiss = {
+                if (!isDeletingAccount) {
+                    showDeleteConfirm = false
+                    deleteConfirmChecked = false
+                    deletePassword = ""
+                    deleteAccountError = null
+                }
+            },
+            onConfirmDelete = {
+                if (!deleteConfirmChecked) {
+                    deleteAccountError = "Potvrď zaškrtnutím, že rozumíš nevratnosti smazání."
+                    return@DeleteAccountFullscreenDialog
+                }
+                if (deletePassword.isEmpty()) {
+                    deleteAccountError = "Pro potvrzení smazání zadej své heslo."
+                    return@DeleteAccountFullscreenDialog
+                }
+                isDeletingAccount = true
+                deleteAccountError = null
+                viewModel.deleteCentralAccount(deletePassword) { ok, err ->
+                    isDeletingAccount = false
+                    if (ok) {
+                        showDeleteConfirm = false
+                        deleteConfirmChecked = false
+                        deletePassword = ""
+                    } else {
+                        deleteAccountError = err
+                    }
+                }
+            }
+        )
     }
 
     TabletWidgetEditorDialog(
@@ -4705,6 +4722,290 @@ private fun TextField(
                 cursorBrush = SolidColor(sem.accentBlue),
                 modifier = Modifier.fillMaxWidth()
             )
+        }
+    }
+}
+
+@Composable
+private fun DeleteAccountFullscreenDialog(
+    username: String,
+    password: String,
+    onPasswordChange: (String) -> Unit,
+    confirmed: Boolean,
+    onConfirmedChange: (Boolean) -> Unit,
+    isDeleting: Boolean,
+    error: String?,
+    onDismiss: () -> Unit,
+    onConfirmDelete: () -> Unit
+) {
+    val sem = LocalStudentColors.current
+    val haptic = LocalHaptic.current
+    val isDark = sem.isDark
+    val screenBg = if (isDark) Color(0xFF0A0A0D) else Color(0xFFF6F6F8)
+    val titleColor = if (isDark) Color.White else Color(0xFF18181B)
+    val bodyColor = if (isDark) Color.White.copy(alpha = 0.68f) else Color(0xFF52525B)
+    val subColor = if (isDark) Color.White.copy(alpha = 0.48f) else Color(0xFF71717A)
+    val dividerColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
+    val fieldBg = if (isDark) Color(0xFF141419) else Color.White
+    val canSubmit = confirmed && password.isNotEmpty() && !isDeleting
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        val view = LocalView.current
+        SideEffect {
+            val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+            window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+            @Suppress("DEPRECATION")
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val attrs = window.attributes
+                attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                window.attributes = attrs
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(screenBg)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+        ) {
+            // Minimalist top bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Smazat účet",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = titleColor
+                )
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.05f))
+                        .clickable(enabled = !isDeleting) {
+                            haptic("tick")
+                            onDismiss()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Zavřít",
+                        tint = titleColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.6.dp)
+                    .background(dividerColor)
+            )
+
+            // Scrollable body stays above the keyboard on every screen height.
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 22.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Trvalé smazání účtu @$username",
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = titleColor
+                    )
+                    Text(
+                        text = "Tato akce je nevratná. Po potvrzení dojde k odstranění následujících dat:",
+                        fontSize = 13.5.sp,
+                        lineHeight = 19.sp,
+                        color = bodyColor
+                    )
+                }
+
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    val items = listOf(
+                        "Účet Student+ a aktivní relace",
+                        "Připojené školní tokeny a notifikační hashe",
+                        "Propojení se Strava.cz a Qero Chat",
+                        "Synchronizovaná nastavení a token zařízení (FCM)",
+                        "Veškerá lokální mezipaměť v tomto zařízení"
+                    )
+                    items.forEachIndexed { idx, line ->
+                        if (idx > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(1.dp)
+                                    .background(dividerColor)
+                            )
+                        }
+                        Text(
+                            text = line,
+                            fontSize = 13.5.sp,
+                            lineHeight = 19.sp,
+                            color = bodyColor,
+                            modifier = Modifier.padding(vertical = 12.dp)
+                        )
+                    }
+                }
+
+                // Explicit confirmation checkbox
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(fieldBg)
+                        .border(1.dp, dividerColor, RoundedCornerShape(12.dp))
+                        .clickable(enabled = !isDeleting) {
+                            haptic("tick")
+                            onConfirmedChange(!confirmed)
+                        }
+                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .background(
+                                if (confirmed) sem.danger else Color.Transparent,
+                                RoundedCornerShape(6.dp)
+                            )
+                            .border(
+                                width = 1.5.dp,
+                                color = if (confirmed) sem.danger else subColor,
+                                shape = RoundedCornerShape(6.dp)
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (confirmed) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Rozumím, že smazání je trvalé a nelze ho vrátit zpět.",
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = titleColor,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Heslo ke Student+ pro potvrzení",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = subColor
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(fieldBg, RoundedCornerShape(12.dp))
+                            .border(1.dp, dividerColor, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 14.dp, vertical = 14.dp)
+                    ) {
+                        if (password.isEmpty()) {
+                            Text(
+                                text = "Zadej své heslo",
+                                fontSize = 14.sp,
+                                color = subColor.copy(alpha = 0.7f)
+                            )
+                        }
+                        BasicTextField(
+                            value = password,
+                            onValueChange = onPasswordChange,
+                            enabled = !isDeleting,
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            textStyle = TextStyle(color = titleColor, fontSize = 14.sp, fontWeight = FontWeight.Medium),
+                            cursorBrush = SolidColor(sem.danger),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                if (!error.isNullOrBlank()) {
+                    Text(
+                        text = error,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = sem.danger
+                    )
+                }
+
+                Spacer(Modifier.height(4.dp))
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                if (canSubmit) sem.danger else sem.danger.copy(alpha = 0.28f),
+                                RoundedCornerShape(14.dp)
+                            )
+                            .clickable(enabled = canSubmit) {
+                                haptic("medium")
+                                onConfirmDelete()
+                            }
+                            .padding(vertical = 13.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (isDeleting) "Mažu účet…" else "Trvale smazat účet",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White.copy(alpha = if (canSubmit || isDeleting) 1f else 0.65f)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = !isDeleting) {
+                                haptic("tick")
+                                onDismiss()
+                            }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Zrušit",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = subColor
+                        )
+                    }
+                }
+            }
         }
     }
 }

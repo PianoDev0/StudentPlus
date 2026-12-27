@@ -1,5 +1,8 @@
 package cz.jonas.bakaplus.ui.screens.auth
 
+import android.os.Build
+import android.view.WindowManager
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -49,6 +52,7 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +68,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -1090,12 +1098,9 @@ fun LoginScreen(
             }
         }
 
-        // Minimalist server-driven terms and privacy bottom sheet
-        OverlayBottomSheet(
-            show = showTermsSheet,
-            backgroundColor = sem.sheetBackground,
-            onDismissRequest = { showTermsSheet = false }
-        ) {
+        // Minimalist server-driven terms and privacy fullscreen dialog
+        if (showTermsSheet) {
+            val screenBg = if (isDark) Color(0xFF0A0A0D) else Color(0xFFF6F6F8)
             val dividerColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
             val bodyColor = if (isDark) Color.White.copy(alpha = 0.68f) else Color(0xFF52525B)
             val primaryColor = if (isDark) Color.White else Color(0xFF18181B)
@@ -1106,140 +1111,206 @@ fun LoginScreen(
                 else legalTerms.updatedAt
             }
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .heightIn(max = 580.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(bottom = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+            Dialog(
+                onDismissRequest = { showTermsSheet = false },
+                properties = DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    decorFitsSystemWindows = false
+                )
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            legalTerms.title,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = primaryColor
-                        )
-                        Text(
-                            "Verze ${legalTerms.version} · $formattedDate · ${legalTerms.license}",
-                            fontSize = 12.sp,
-                            color = subText
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .background(if (isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.05f), RoundedCornerShape(10.dp))
-                            .clickable { showTermsSheet = false },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Zavřít", modifier = Modifier.size(16.dp))
+                val view = LocalView.current
+                SideEffect {
+                    val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+                    window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        val attrs = window.attributes
+                        attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                        window.attributes = attrs
                     }
                 }
 
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    legalTerms.sections.forEachIndexed { idx, section ->
-                        if (idx > 0) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(1.dp)
-                                    .background(dividerColor)
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(screenBg)
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp)
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                legalTerms.title,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = primaryColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Column(
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.05f))
+                                .clickable {
+                                    haptic("tick")
+                                    showTermsSheet = false
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "Zavřít",
+                                tint = primaryColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(0.6.dp)
+                            .background(dividerColor)
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp, vertical = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        Text(
+                            "${legalTerms.subtitle} · verze ${legalTerms.version} · $formattedDate · ${legalTerms.license}",
+                            fontSize = 12.5.sp,
+                            color = subText
+                        )
+
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            legalTerms.sections.forEachIndexed { idx, section ->
+                                if (idx > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(1.dp)
+                                            .background(dividerColor)
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        section.title,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = primaryColor
+                                    )
+                                    Text(
+                                        section.body,
+                                        fontSize = 13.5.sp,
+                                        lineHeight = 20.sp,
+                                        color = bodyColor
+                                    )
+                                }
+                            }
+                        }
+
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                .height(1.dp)
+                                .background(dividerColor)
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                section.title,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = primaryColor
+                                "Otevřít na webu",
+                                fontSize = 12.5.sp,
+                                color = primaryColor.copy(alpha = 0.8f),
+                                textDecoration = TextDecoration.Underline,
+                                modifier = Modifier.clickable {
+                                    runCatching { uriHandler.openUri("https://baka.hyperlandia.cz/terms") }
+                                }
                             )
                             Text(
-                                section.body,
+                                "GitHub (${legalTerms.license})",
                                 fontSize = 12.5.sp,
-                                lineHeight = 18.sp,
-                                color = bodyColor
+                                color = primaryColor.copy(alpha = 0.8f),
+                                textDecoration = TextDecoration.Underline,
+                                modifier = Modifier.clickable {
+                                    runCatching { uriHandler.openUri(legalTerms.repoUrl) }
+                                }
                             )
                         }
                     }
-                }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(dividerColor)
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "Otevřít na webu",
-                        fontSize = 12.sp,
-                        color = primaryColor.copy(alpha = 0.8f),
-                        textDecoration = TextDecoration.Underline,
-                        modifier = Modifier.clickable {
-                            runCatching { uriHandler.openUri("https://baka.hyperlandia.cz/terms") }
-                        }
-                    )
-                    Text(
-                        "GitHub (${legalTerms.license})",
-                        fontSize = 12.sp,
-                        color = primaryColor.copy(alpha = 0.8f),
-                        textDecoration = TextDecoration.Underline,
-                        modifier = Modifier.clickable {
-                            runCatching { uriHandler.openUri(legalTerms.repoUrl) }
-                        }
-                    )
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(primaryColor, RoundedCornerShape(12.dp))
-                            .clickable {
-                                acceptedTerms = true
-                                showTermsSheet = false
-                            }
-                            .padding(vertical = 11.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            "Souhlasím",
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = onPrimaryColor
-                        )
-                    }
-                    Box(
+                            .height(0.6.dp)
+                            .background(dividerColor)
+                    )
+
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { showTermsSheet = false }
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            "Zavřít",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = subText
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(primaryColor, RoundedCornerShape(14.dp))
+                                .clickable {
+                                    haptic("tick")
+                                    acceptedTerms = true
+                                    showTermsSheet = false
+                                }
+                                .padding(vertical = 13.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "Souhlasím",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = onPrimaryColor
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    haptic("tick")
+                                    showTermsSheet = false
+                                }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "Zavřít",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = subText
+                            )
+                        }
                     }
                 }
             }

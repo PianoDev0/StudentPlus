@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -92,6 +93,14 @@ fun AccountSwitcherSheet(
 ) {
     val sem = LocalStudentColors.current
     var showSchoolManager by remember { mutableStateOf(false) }
+
+    LaunchedEffect(uiState.showAccountSwitcher, uiState.openAccountSwitcherOnSchoolManager) {
+        if (uiState.showAccountSwitcher) {
+            showSchoolManager = uiState.openAccountSwitcherOnSchoolManager
+        } else {
+            showSchoolManager = false
+        }
+    }
 
     val activeUserId = uiState.centralUser?.id.orEmpty()
     val savedList = remember(uiState.savedCentralAccounts, uiState.centralUser, uiState.linkedAccounts) {

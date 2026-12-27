@@ -237,6 +237,7 @@ data class AppUiState(
     val primaryCentralUserId: String = "",
     val autoLoginEnabled: Boolean = true,
     val showAccountSwitcher: Boolean = false,
+    val openAccountSwitcherOnSchoolManager: Boolean = false,
     val isAddingAccount: Boolean = false,
     val pendingDeepLink: NotificationDeepLink? = null,
 
@@ -700,11 +701,16 @@ class AppViewModel(
     }
 
     fun openAccountSwitcher() {
-        _uiState.update { it.copy(showAccountSwitcher = true) }
+        _uiState.update { it.copy(showAccountSwitcher = true, openAccountSwitcherOnSchoolManager = false) }
+    }
+
+    fun openSchoolLinkSheet() {
+        preloadSchools()
+        _uiState.update { it.copy(showAccountSwitcher = true, openAccountSwitcherOnSchoolManager = true) }
     }
 
     fun closeAccountSwitcher() {
-        _uiState.update { it.copy(showAccountSwitcher = false) }
+        _uiState.update { it.copy(showAccountSwitcher = false, openAccountSwitcherOnSchoolManager = false) }
     }
 
     fun startAddAccount() {

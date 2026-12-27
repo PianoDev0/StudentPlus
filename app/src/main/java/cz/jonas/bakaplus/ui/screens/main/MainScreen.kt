@@ -434,50 +434,81 @@ fun MainScreen(
                                 beyondViewportPageCount = beyondPageCount
                             ) { page ->
                                 CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
+                                    val needsSchoolLink = uiState.isBootstrapped &&
+                                        !uiState.isLoading &&
+                                        !uiState.isGuest &&
+                                        uiState.linkedAccounts.isEmpty()
                                     when (visibleSlots[page]) {
-                                        NavSlot.TIMETABLE -> TimetablePage(
-                                            uiState = uiState,
-                                            viewModel = viewModel,
-                                            bottomPadding = contentBottomPad,
-                                            onLoadWeek = { offset, permanent -> viewModel.loadTimetableWeek(offset, permanent) },
-                                            onTimetableTouchChanged = { touching -> isTouchingTimetable = touching },
-                                            onOpenMarksTab = {
-                                                val idx = visibleSlots.indexOf(NavSlot.MARKS)
-                                                if (idx >= 0) mainPagerState.animateToPage(idx)
-                                            },
-                                            onOpenSubjectMarks = { subj ->
-                                                viewModel.openMarksForSubject(subj)
-                                            },
-                                            onOpenHomeworksTab = {
-                                                val idx = visibleSlots.indexOf(NavSlot.HOMEWORKS)
-                                                if (idx >= 0) mainPagerState.animateToPage(idx)
-                                            },
-                                            onOpenTransit = { openMenuSectionFromAnywhere(MenuSection.TRANSIT) },
-                                            onOpenKomens = { openMenuSectionFromAnywhere(MenuSection.KOMENS) },
-                                            onOpenStrava = { openMenuSectionFromAnywhere(MenuSection.STRAVA) },
-                                            onTogglePrivacyBlur = viewModel::togglePrivacyBlurPeek,
-                                            onToast = viewModel::notifyToast
-                                        )
-                                        NavSlot.MARKS -> MarksPage(
-                                            uiState = uiState,
-                                            bottomPadding = contentBottomPad,
-                                            onToggleExcludeMark = viewModel::toggleExcludeMark,
-                                            onAddSimulatedMark = viewModel::addSimulatedMark,
-                                            onRemoveSimulatedMark = viewModel::removeSimulatedMark,
-                                            onResetSimulation = viewModel::resetSubjectSimulation,
-                                            onSetCustomWeight = viewModel::setCustomMarkWeight,
-                                            onTogglePrivacyBlur = viewModel::togglePrivacyBlurPeek,
-                                            onConsumeDeepLink = viewModel::consumeDeepLink,
-                                            onToast = viewModel::notifyToast,
-                                            mainPageIndex = page
-                                        )
-                                        NavSlot.HOMEWORKS -> HomeworksPage(
-                                            uiState = uiState,
-                                            bottomPadding = contentBottomPad,
-                                            onToggleHomework = viewModel::toggleHomework,
-                                            onToast = viewModel::notifyToast,
-                                            mainPageIndex = page
-                                        )
+                                        NavSlot.TIMETABLE -> if (needsSchoolLink) {
+                                            UnlinkedSchoolOnboarding(
+                                                uiState = uiState,
+                                                bottomPadding = contentBottomPad,
+                                                onLinkSchool = viewModel::openSchoolLinkSheet,
+                                                onOpenStrava = { openMenuSectionFromAnywhere(MenuSection.STRAVA) }
+                                            )
+                                        } else {
+                                            TimetablePage(
+                                                uiState = uiState,
+                                                viewModel = viewModel,
+                                                bottomPadding = contentBottomPad,
+                                                onLoadWeek = { offset, permanent -> viewModel.loadTimetableWeek(offset, permanent) },
+                                                onTimetableTouchChanged = { touching -> isTouchingTimetable = touching },
+                                                onOpenMarksTab = {
+                                                    val idx = visibleSlots.indexOf(NavSlot.MARKS)
+                                                    if (idx >= 0) mainPagerState.animateToPage(idx)
+                                                },
+                                                onOpenSubjectMarks = { subj ->
+                                                    viewModel.openMarksForSubject(subj)
+                                                },
+                                                onOpenHomeworksTab = {
+                                                    val idx = visibleSlots.indexOf(NavSlot.HOMEWORKS)
+                                                    if (idx >= 0) mainPagerState.animateToPage(idx)
+                                                },
+                                                onOpenTransit = { openMenuSectionFromAnywhere(MenuSection.TRANSIT) },
+                                                onOpenKomens = { openMenuSectionFromAnywhere(MenuSection.KOMENS) },
+                                                onOpenStrava = { openMenuSectionFromAnywhere(MenuSection.STRAVA) },
+                                                onTogglePrivacyBlur = viewModel::togglePrivacyBlurPeek,
+                                                onToast = viewModel::notifyToast
+                                            )
+                                        }
+                                        NavSlot.MARKS -> if (needsSchoolLink) {
+                                            UnlinkedSchoolOnboarding(
+                                                uiState = uiState,
+                                                bottomPadding = contentBottomPad,
+                                                onLinkSchool = viewModel::openSchoolLinkSheet,
+                                                onOpenStrava = { openMenuSectionFromAnywhere(MenuSection.STRAVA) }
+                                            )
+                                        } else {
+                                            MarksPage(
+                                                uiState = uiState,
+                                                bottomPadding = contentBottomPad,
+                                                onToggleExcludeMark = viewModel::toggleExcludeMark,
+                                                onAddSimulatedMark = viewModel::addSimulatedMark,
+                                                onRemoveSimulatedMark = viewModel::removeSimulatedMark,
+                                                onResetSimulation = viewModel::resetSubjectSimulation,
+                                                onSetCustomWeight = viewModel::setCustomMarkWeight,
+                                                onTogglePrivacyBlur = viewModel::togglePrivacyBlurPeek,
+                                                onConsumeDeepLink = viewModel::consumeDeepLink,
+                                                onToast = viewModel::notifyToast,
+                                                mainPageIndex = page
+                                            )
+                                        }
+                                        NavSlot.HOMEWORKS -> if (needsSchoolLink) {
+                                            UnlinkedSchoolOnboarding(
+                                                uiState = uiState,
+                                                bottomPadding = contentBottomPad,
+                                                onLinkSchool = viewModel::openSchoolLinkSheet,
+                                                onOpenStrava = { openMenuSectionFromAnywhere(MenuSection.STRAVA) }
+                                            )
+                                        } else {
+                                            HomeworksPage(
+                                                uiState = uiState,
+                                                bottomPadding = contentBottomPad,
+                                                onToggleHomework = viewModel::toggleHomework,
+                                                onToast = viewModel::notifyToast,
+                                                mainPageIndex = page
+                                            )
+                                        }
                                         NavSlot.CHAT -> QeroChatScreen(
                                             viewModel = viewModel,
                                             bottomPadding = contentBottomPad
@@ -876,5 +907,102 @@ private fun MainTopBar(
                 .height(0.6.dp)
                 .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f))
         )
+    }
+}
+
+@Composable
+private fun UnlinkedSchoolOnboarding(
+    uiState: AppUiState,
+    bottomPadding: PaddingValues,
+    onLinkSchool: () -> Unit,
+    onOpenStrava: () -> Unit
+) {
+    val sem = LocalStudentColors.current
+    val haptic = LocalHaptic.current
+    val isDark = sem.isDark
+    val name = uiState.centralUser?.displayName?.takeIf { it.isNotBlank() }
+        ?: uiState.centralUser?.username?.takeIf { it.isNotBlank() }
+    val titleColor = if (isDark) Color.White else Color(0xFF18181B)
+    val subColor = if (isDark) Color.White.copy(alpha = 0.56f) else Color(0xFF71717A)
+    val cardBg = if (isDark) Color(0xFF141418) else Color.White
+    val cardBorder = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
+    val primaryBg = if (isDark) Color.White else Color(0xFF18181B)
+    val primaryFg = if (isDark) Color(0xFF09090B) else Color.White
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp)
+            .padding(bottom = bottomPadding.calculateBottomPadding()),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 420.dp)
+                .fillMaxWidth()
+                .background(cardBg, RoundedCornerShape(22.dp))
+                .border(1.dp, cardBorder, RoundedCornerShape(22.dp))
+                .padding(horizontal = 22.dp, vertical = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = if (name != null) "Vítej, $name" else "Žádný připojený školní účet",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = titleColor
+                )
+                Text(
+                    text = "Pro zobrazení rozvrhu, známek a úkolů připoj svůj účet Bakaláři nebo EduPage.",
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.sp,
+                    color = subColor
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(primaryBg, RoundedCornerShape(14.dp))
+                        .clickable {
+                            haptic("tick")
+                            onLinkSchool()
+                        }
+                        .padding(vertical = 13.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Připojit školní účet",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = primaryFg
+                    )
+                }
+
+                if (!uiState.stravaSummary.isLinked) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
+                            .clickable {
+                                haptic("tick")
+                                onOpenStrava()
+                            }
+                            .padding(vertical = 11.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Nastavit jídelnu Strava.cz",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = titleColor.copy(alpha = 0.85f)
+                        )
+                    }
+                }
+            }
+        }
     }
 }
