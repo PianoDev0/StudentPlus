@@ -1,6 +1,10 @@
 package cz.jonas.bakaplus.ui.screens.menu
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.os.Build
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -20,6 +25,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.EditNote
@@ -34,6 +41,7 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,10 +59,14 @@ import cz.jonas.bakaplus.system.LocalHaptic
 import cz.jonas.bakaplus.ui.components.FastCard
 import cz.jonas.bakaplus.ui.components.LocalWindowLayout
 import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
+import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
 import cz.jonas.bakaplus.ui.viewmodel.MenuSection
+import cz.jonas.bakaplus.widget.MealWidgetProvider
+import cz.jonas.bakaplus.widget.TimetableWidgetProvider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -72,8 +85,25 @@ fun MenuPage(
     bottomPadding: PaddingValues,
     onOpenSection: (MenuSection) -> Unit,
     onOpenAccountSwitcher: () -> Unit,
-    onHideTips: () -> Unit = {}
+    onHideTips: () -> Unit = {},
+    onToast: (String, Boolean) -> Unit = { _, _ -> }
 ) {
+    val context = LocalContext.current
+    val sem = LocalStudentColors.current
+    var showWidgetPickerSheet by remember { mutableStateOf(false) }
+    val pinHomeWidget: (Class<*>) -> Unit = { providerClass ->
+        showWidgetPickerSheet = false
+        val mgr = AppWidgetManager.getInstance(context)
+        val provider = ComponentName(context, providerClass)
+        val pinned = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && mgr.isRequestPinAppWidgetSupported) {
+            runCatching { mgr.requestPinAppWidget(provider, null, null) }.getOrDefault(false)
+        } else {
+            false
+        }
+        if (!pinned) {
+            onToast("Podrž prst na ploše → Widgety → Student+", false)
+        }
+    }
     val tiles = remember(
         uiState.unreadMessagesCount,
         uiState.measures.size,
@@ -432,10 +462,164 @@ fun MenuPage(
                             fontSize = 12.sp,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                         )
+                        if (tag == "Widgety") {
+                            Spacer(Modifier.height(4.dp))
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFFF59E0B).copy(alpha = 0.16f))
+                                    .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.30f), RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        haptic("tick")
+                                        showWidgetPickerSheet = true
+                                    }
+                                    .padding(horizontal = 11.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = null,
+                                    tint = Color(0xFFF59E0B),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "Přidat na plochu",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (sem.isDark) Color(0xFFFCD34D) else Color(0xFFB45309)
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
     }
+
+    OverlayBottomSheet(
+        show = showWidgetPickerSheet,
+        backgroundColor = sem.sheetBackground,
+        onDismissRequest = { showWidgetPickerSheet = false }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Přidat widget na plochu",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MiuixTheme.colorScheme.onSurface
+                )
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f))
+                        .clickable { showWidgetPickerSheet = false },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Zavřít",
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            WidgetPickerOptionRow(
+                icon = Icons.Rounded.CalendarMonth,
+                tint = sem.accentBlue,
+                title = "Widget Rozvrhu",
+                subtitle = "Aktuální den i další týden, šipky na přepínání dnů",
+                onClick = {
+                    haptic("tick")
+                    pinHomeWidget(TimetableWidgetProvider::class.java)
+                }
+            )
+            WidgetPickerOptionRow(
+                icon = Icons.Rounded.Restaurant,
+                tint = Color(0xFFF97316),
+                title = "Widget Jídelny",
+                subtitle = "Dnešní oběd, stav objednávky a přepínání dnů",
+                onClick = {
+                    haptic("tick")
+                    pinHomeWidget(MealWidgetProvider::class.java)
+                }
+            )
+            Text(
+                text = "Pokud se systémové okno neotevře, podrž prst na ploše → Widgety → Student+.",
+                fontSize = 11.5.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.padding(top = 2.dp)
+            )
+        }
+    }
+    }
+}
+
+@Composable
+private fun WidgetPickerOptionRow(
+    icon: ImageVector,
+    tint: Color,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    val sem = LocalStudentColors.current
+    val borderColor = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(MiuixTheme.colorScheme.surfaceContainer)
+            .border(1.dp, borderColor, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(tint.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MiuixTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                fontSize = 12.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.size(18.dp)
+        )
     }
 }

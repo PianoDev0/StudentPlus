@@ -2,7 +2,7 @@
 
 **Přidáno:**
 - Nový widget Jídelny na domovskou obrazovku (zobrazuje jídlo a jestli je objednané, s přepínáním dnů v rozšířené velikosti)
-- Tip na widgety v kartě tipů v Menu (včetně jasného tlačítka X pro skrytí tipů)
+- Tip na widgety v kartě tipů v Menu (tlačítko Přidat na plochu a jasné X pro skrytí tipů)
 
 **Vylepšeno:**
 - Přepracovaný widget Rozvrhu na domovské obrazovce (lepší ovladatelnost, menší minimální rozměry, neutrální tmavý vzhled, klepnutí na den vrátí na dnešek)

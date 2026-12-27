@@ -577,7 +577,8 @@ private fun MenuSlotContainer(
                     bottomPadding = bottomPadding,
                     onOpenSection = viewModel::openMenuSection,
                     onOpenAccountSwitcher = viewModel::openSchoolLinkSheet,
-                    onHideTips = { viewModel.setHideTips(true) }
+                    onHideTips = { viewModel.setHideTips(true) },
+                    onToast = { msg, err -> viewModel.notifyToast(msg, err) }
                 )
             }
         }
