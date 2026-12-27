@@ -75,6 +75,15 @@ class StudentRepositoryImpl(
         }
     }
 
+    override suspend fun sendDailyPing(version: String): Result<Unit> = runCatching {
+        val body = JSONObject()
+            .put("platform", "android")
+            .put("version", version)
+            .toString()
+        api.postJsonRaw("/api/ping", body)
+        Unit
+    }
+
     override suspend fun loginCentral(identifier: String, password: String): Result<SessionPayload> = runCatching {
         val body = JSONObject()
             .put("identifier", identifier.trim())

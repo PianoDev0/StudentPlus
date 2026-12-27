@@ -31,6 +31,7 @@ data class DownloadedAttachment(
 interface StudentRepository {
     suspend fun getSchools(): Result<List<SchoolInfo>>
     suspend fun getLegalTerms(): Result<LegalTermsDocument>
+    suspend fun sendDailyPing(version: String): Result<Unit>
 
     suspend fun loginCentral(identifier: String, password: String): Result<SessionPayload>
     suspend fun registerCentral(

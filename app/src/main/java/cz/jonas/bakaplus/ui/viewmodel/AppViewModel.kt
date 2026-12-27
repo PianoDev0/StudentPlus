@@ -1079,6 +1079,28 @@ class AppViewModel(
         }
     }
 
+    private var dailyPingInFlight = false
+
+    // Global (non-account-scoped) once-per-day anonymous ping; server stores aggregate counts only.
+    fun sendDailyPingIfNeeded() {
+        if (dailyPingInFlight) return
+        val today = runCatching { LocalDate.now(ZoneId.of("Europe/Prague")).toString() }
+            .getOrElse { LocalDate.now().toString() }
+        val key = "last_daily_ping_day"
+        if (settings.prefs.getString(key, null) == today) return
+        dailyPingInFlight = true
+        viewModelScope.launch {
+            try {
+                if (!studentApp.networkMonitor.checkOnlineNow()) return@launch
+                repo.sendDailyPing(BuildConfig.VERSION_NAME).onSuccess {
+                    settings.prefs.edit().putString(key, today).apply()
+                }
+            } finally {
+                dailyPingInFlight = false
+            }
+        }
+    }
+
     fun loginCentral(identifier: String, password: String) {
         if (identifier.isBlank() || password.isBlank()) {
             _uiState.update { it.copy(authError = "Vyplň jméno/e-mail i heslo.") }

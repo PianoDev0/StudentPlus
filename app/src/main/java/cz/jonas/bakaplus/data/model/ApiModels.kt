@@ -595,7 +595,7 @@ data class LegalTermsSection(
 @Immutable
 @Serializable
 data class LegalTermsDocument(
-    val version: String = "1.2",
+    val version: String = "1.3",
     val updatedAt: String = "2026-12-27",
     val title: String = "Podmínky používání",
     val subtitle: String = "Pár řádků, ať má právník klid (i když žádného nemám).",
@@ -620,7 +620,7 @@ data class LegalTermsDocument(
                 LegalTermsSection(
                     id = "storage",
                     title = "Co ukládám na serveru",
-                    body = "Ukládám uživatelské jméno, e-mail, zahashované heslo, aktivní relace a synchronizovaná nastavení (pokud jsou zapnutá — vypnutí syncu je ze serveru smaže). U propojených služeb držím jen šifrované přístupové tokeny (školní účet, Strava.cz, případně Qero Chat) a pro push notifikace token zařízení (FCM). Hesla ke škole ani ke Strava.cz po ověření neukládám. Pro detekci nových známek, úkolů a zpráv ukládám jen osolené hashe a ID přečtených zpráv — žádné reklamy, sledování ani prodej dat."
+                    body = "Ukládám uživatelské jméno, e-mail, zahashované heslo, aktivní relace a synchronizovaná nastavení (pokud jsou zapnutá — vypnutí syncu je ze serveru smaže). U propojených služeb držím jen šifrované přístupové tokeny (školní účet, Strava.cz, případně Qero Chat) a pro push notifikace token zařízení (FCM). Hesla ke škole ani ke Strava.cz po ověření neukládám. Pro detekci nových známek, úkolů a zpráv ukládám jen osolené hashe a ID přečtených zpráv. Jednou denně také počítám anonymní ping (datum, platforma a verze) pro hrubý přehled aktivních instalací — bez účtu, IP adresy nebo identifikátoru zařízení. Žádné reklamy, sledování ani prodej dat."
                 ),
                 LegalTermsSection(
                     id = "services",
