@@ -248,9 +248,16 @@ fun TransitScreen(
     viewModel: AppViewModel,
     bottomPadding: PaddingValues
 ) {
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+    val pagerState = rememberPagerState(initialPage = if (uiState.openTransitOnSettings) 1 else 0, pageCount = { 2 })
     val subPagerCtrl = rememberSyncedPagerController(pagerState)
     var expandedKey by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(uiState.openTransitOnSettings) {
+        if (uiState.openTransitOnSettings) {
+            subPagerCtrl.animateToPage(1)
+            viewModel.consumeTransitSettingsTab()
+        }
+    }
 
     val missingStops = uiState.transitConfig.fromStop == null || uiState.transitConfig.toStop == null
     val subItems = remember(missingStops) {

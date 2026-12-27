@@ -239,6 +239,7 @@ data class AppUiState(
     val autoLoginEnabled: Boolean = true,
     val showAccountSwitcher: Boolean = false,
     val openAccountSwitcherOnSchoolManager: Boolean = false,
+    val openTransitOnSettings: Boolean = false,
     val isAddingAccount: Boolean = false,
     val pendingDeepLink: NotificationDeepLink? = null,
 
@@ -716,7 +717,15 @@ class AppViewModel(
     }
 
     fun closeMenuSection() {
-        _uiState.update { it.copy(activeMenuSection = MenuSection.MAIN) }
+        _uiState.update { it.copy(activeMenuSection = MenuSection.MAIN, openTransitOnSettings = false) }
+    }
+
+    fun requestTransitSettingsTab() {
+        _uiState.update { it.copy(openTransitOnSettings = true) }
+    }
+
+    fun consumeTransitSettingsTab() {
+        _uiState.update { it.copy(openTransitOnSettings = false) }
     }
 
     fun openAccountSwitcher() {

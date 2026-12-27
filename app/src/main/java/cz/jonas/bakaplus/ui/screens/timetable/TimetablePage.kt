@@ -494,7 +494,10 @@ fun TimetablePage(
                 ContextMenuAction(
                     label = "Nastavit zastávky",
                     icon = Icons.Rounded.Settings,
-                    onSelect = { onOpenTransit() }
+                    onSelect = {
+                        viewModel.requestTransitSettingsTab()
+                        onOpenTransit()
+                    }
                 )
             )
         }
@@ -1603,6 +1606,7 @@ fun TimetablePage(
         viewModel = viewModel,
         onOpenFullTransit = {
             showTransitSheet = false
+            viewModel.requestTransitSettingsTab()
             onOpenTransit()
         },
         onDismiss = { showTransitSheet = false }
