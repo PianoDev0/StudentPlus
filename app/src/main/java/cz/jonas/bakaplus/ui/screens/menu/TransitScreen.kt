@@ -11,6 +11,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -136,7 +139,6 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.springAnimateToPage
@@ -250,10 +252,11 @@ fun TransitScreen(
     val subPagerCtrl = rememberSyncedPagerController(pagerState)
     var expandedKey by remember { mutableStateOf<String?>(null) }
 
-    val subItems = remember {
+    val missingStops = uiState.transitConfig.fromStop == null || uiState.transitConfig.toStop == null
+    val subItems = remember(missingStops) {
         listOf(
             SubNavItem("search", "Hledat", Icons.Rounded.Search),
-            SubNavItem("settings", "Widget", Icons.Rounded.Settings)
+            SubNavItem("settings", "Widget", Icons.Rounded.Settings, showBadge = missingStops)
         )
     }
 
@@ -345,6 +348,7 @@ private fun TransitIdosPlannerTab(
     var toResults by remember { mutableStateOf<List<TransitStop>>(emptyList()) }
     var searchingFrom by remember { mutableStateOf(false) }
     var searchingTo by remember { mutableStateOf(false) }
+    var showAdvancedTimes by remember { mutableStateOf(false) }
     var editingFrom by remember { mutableStateOf(false) }
     var editingTo by remember { mutableStateOf(false) }
     var fromFocused by remember { mutableStateOf(false) }
@@ -689,7 +693,7 @@ private fun TransitIdosPlannerTab(
                                 val fullMeta = if (activeFilterSummary.isNotEmpty()) "$timeSummary · $activeFilterSummary" else timeSummary
                                 Text(
                                     text = fullMeta,
-                                    fontSize = 11.sp,
+                                    fontSize = 11.5.sp,
                                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -717,7 +721,7 @@ private fun TransitIdosPlannerTab(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Text("Upravit", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = sem.accentBlue)
+                                Text("Upravit", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = sem.accentBlue)
                                 Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Rozbalit", tint = sem.accentBlue, modifier = Modifier.size(14.dp))
                             }
                         }
@@ -1366,7 +1370,8 @@ private fun TransitIdosPlannerTab(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .nestedScroll(infiniteScrollConnection),
+                    .nestedScroll(infiniteScrollConnection)
+                    .overScrollVertical(),
                 overscrollEffect = null,
                 contentPadding = PaddingValues(
                     start = 12.dp,
@@ -1455,7 +1460,7 @@ private fun TransitIdosPlannerTab(
                             )
                             Text("Vyhledávač spojů", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                             Text(
-                                text = "Vyhledej libovolné spojení v ČR (IDOS) i na Slovensku (cp.sk). Školní widget zůstává samostatný v záložce Widget.",
+                                text = "Zadej výchozí a cílovou zastávku.",
                                 fontSize = 12.5.sp,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                             )
@@ -1901,7 +1906,7 @@ private fun TransitConnectionCard(
                     ) {
                         Text(
                             text = formatTransitClock(boardIso),
-                            fontSize = 16.sp,
+                            fontSize = 15.5.sp,
                             fontWeight = FontWeight.Black,
                             modifier = Modifier.width(48.dp)
                         )
@@ -1912,7 +1917,7 @@ private fun TransitConnectionCard(
                         )
                         Text(
                             text = originName.ifBlank { "Výchozí zastávka" },
-                            fontSize = 13.sp,
+                            fontSize = 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -1926,7 +1931,7 @@ private fun TransitConnectionCard(
                             ) {
                                 Text(
                                     text = "nást. $firstTrack",
-                                    fontSize = 10.sp,
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                                 )
@@ -1935,7 +1940,7 @@ private fun TransitConnectionCard(
                         if (firstDelay > 0) {
                             Text(
                                 text = "+$firstDelay min",
-                                fontSize = 11.sp,
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = sem.danger
                             )
@@ -2310,6 +2315,7 @@ private fun TransitSettingsTab(
     var toResults by remember { mutableStateOf<List<TransitStop>>(emptyList()) }
     var searchingFrom by remember { mutableStateOf(false) }
     var searchingTo by remember { mutableStateOf(false) }
+    var showAdvancedTimes by remember { mutableStateOf(false) }
 
     LaunchedEffect(fromQuery) {
         if (fromQuery.trim().length < 2 || fromQuery == cfg.fromStop?.name) {
@@ -2356,7 +2362,8 @@ private fun TransitSettingsTab(
         state = settingsListState,
         modifier = Modifier
             .fillMaxSize()
-            .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier),
+            .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
+            .overScrollVertical(),
         overscrollEffect = null,
         contentPadding = PaddingValues(
             start = 12.dp,
@@ -2368,9 +2375,9 @@ private fun TransitSettingsTab(
     ) {
         item {
             FastCard(Modifier.fillMaxWidth()) {
-                SwitchPreference(
-                    title = "Zobrazovat widget Spojů na Přehledu",
-                    summary = "Rychlý odkaz pod rozvrhem",
+                CompactTransitSwitchRow(
+                    title = "Widget na Přehledu",
+                    summary = "Pod rozvrhem",
                     checked = cfg.enabled,
                     onCheckedChange = { enabled ->
                         viewModel.updateTransitConfig { it.copy(enabled = enabled) }
@@ -2387,17 +2394,23 @@ private fun TransitSettingsTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Trasa a zastávky", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                            Text(
-                                "Podporuje zastávky v Česku (IDOS) i na Slovensku (cp.sk)",
-                                fontSize = 11.sp,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                            )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("Trasa a zastávky", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            if (cfg.fromStop == null || cfg.toStop == null) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .background(sem.danger, CircleShape)
+                                )
+                            }
                         }
                         if (cfg.fromStop != null || cfg.toStop != null) {
                             Box(
                                 modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
                                     .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(8.dp))
                                     .clickable {
                                         val prevFrom = cfg.fromStop
@@ -2410,16 +2423,28 @@ private fun TransitSettingsTab(
                                     }
                                     .padding(horizontal = 9.dp, vertical = 5.dp)
                             ) {
-                                Text("⇄ Prohodit", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text("⇄ Prohodit", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
 
-                    Text("Zastávka doma", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text("Zastávka doma", fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        if (cfg.toStop == null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .background(sem.danger, CircleShape)
+                            )
+                        }
+                    }
                     StopSearchField(
                         value = toQuery,
                         onValueChange = { toQuery = it },
-                        placeholder = "Např. Praha, Hlavní nádraží nebo Košice…"
+                        placeholder = "Zadej zastávku…"
                     )
                     if (searchingTo) Text("Hledám…", fontSize = 11.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     toResults.take(5).forEach { stop ->
@@ -2431,11 +2456,23 @@ private fun TransitSettingsTab(
                     }
 
                     Spacer(Modifier.height(4.dp))
-                    Text("Zastávka u školy", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text("Zastávka u školy", fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        if (cfg.fromStop == null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .background(sem.danger, CircleShape)
+                            )
+                        }
+                    }
                     StopSearchField(
                         value = fromQuery,
                         onValueChange = { fromQuery = it },
-                        placeholder = "Např. Praha, Florenc nebo Bratislava…"
+                        placeholder = "Zadej zastávku…"
                     )
                     if (searchingFrom) Text("Hledám…", fontSize = 11.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     fromResults.take(5).forEach { stop ->
@@ -2453,26 +2490,20 @@ private fun TransitSettingsTab(
         item {
             FastCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Column {
-                        Text("Výchozí chování na Přehledu", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                        Text(
-                            "Které spoje se mají ukazovat automaticky po otevření aplikace",
-                            fontSize = 11.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                        )
-                    }
+                    Text("Výchozí chování na Přehledu", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("auto" to "Auto", "morning" to "Do školy", "after_school" to "Po škole", "now" to "Teď").forEach { (m, label) ->
                             val sel = cfg.defaultMode == m
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .clip(RoundedCornerShape(9.dp))
                                     .background(if (sel) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(9.dp))
                                     .clickable { viewModel.updateTransitConfig { it.copy(defaultMode = m) } }
                                     .padding(vertical = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else MiuixTheme.colorScheme.onSurface, maxLines = 1)
+                                Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else MiuixTheme.colorScheme.onSurface, maxLines = 1)
                             }
                         }
                     }
@@ -2513,9 +2544,9 @@ private fun TransitSettingsTab(
         item {
             FastCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(bottom = if (cfg.morningEnabled) 12.dp else 0.dp)) {
-                    SwitchPreference(
+                    CompactTransitSwitchRow(
                         title = "Ranní spoje do školy",
-                        summary = "Hledá příjezd před začátkem 1. hodiny",
+                        summary = "Příjezd před 1. hodinou",
                         checked = cfg.morningEnabled,
                         onCheckedChange = { enabled -> viewModel.updateTransitConfig { it.copy(morningEnabled = enabled) } }
                     )
@@ -2573,9 +2604,9 @@ private fun TransitSettingsTab(
         item {
             FastCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(bottom = 12.dp)) {
-                    SwitchPreference(
+                    CompactTransitSwitchRow(
                         title = "Brát konec vyučování z rozvrhu",
-                        summary = "Automaticky podle poslední hodiny, jinak pevné časy níže",
+                        summary = "Jinak pevné časy níže",
                         checked = cfg.useTimetableEnd,
                         onCheckedChange = { enabled -> viewModel.updateTransitConfig { it.copy(useTimetableEnd = enabled) } }
                     )
@@ -2592,6 +2623,32 @@ private fun TransitSettingsTab(
                             maxVal = 180,
                             onChange = { v -> viewModel.updateTransitConfig { it.copy(lunchMinutes = v) } }
                         )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (sem.isDark) Color.White.copy(alpha = 0.04f) else Color(0xFFF4F6FA))
+                                .clickable { showAdvancedTimes = !showAdvancedTimes }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Pokročilé časy", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = "Odpoledky a záložní konce Po–Pá",
+                                    fontSize = 11.5.sp,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                )
+                            }
+                            Icon(
+                                imageVector = if (showAdvancedTimes) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = null,
+                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        if (showAdvancedTimes) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2600,16 +2657,10 @@ private fun TransitSettingsTab(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                                    Text("Oběd před odpoledkou (automaticky)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                    Text(
-                                        "Při pauze ≥ 30 min před odpoledkou nepřičte oběd po škole",
-                                        fontSize = 10.5.sp,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                    )
-                                }
+                                Text("Oběd před odpoledkou", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(end = 8.dp))
                                 Box(
                                     modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
                                         .background(
                                             if (cfg.skipLunchOnAfternoon) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh,
                                             RoundedCornerShape(8.dp)
@@ -2619,15 +2670,15 @@ private fun TransitSettingsTab(
                                 ) {
                                     Text(
                                         text = if (cfg.skipLunchOnAfternoon) "Zap" else "Vyp",
-                                        fontSize = 11.sp,
+                                        fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = if (cfg.skipLunchOnAfternoon) Color.White else MiuixTheme.colorScheme.onSurface
                                     )
                                 }
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("Přesun na zastávku (bez oběda)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                                Text("${cfg.afternoonBufferMinutes} min", fontSize = 11.sp, fontWeight = FontWeight.Black, color = sem.accentBlue)
+                                Text("Přesun na zastávku (bez oběda)", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                Text("${cfg.afternoonBufferMinutes} min", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = sem.accentBlue)
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 listOf(0, 5, 10, 15).forEach { v ->
@@ -2635,22 +2686,24 @@ private fun TransitSettingsTab(
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
+                                            .clip(RoundedCornerShape(8.dp))
                                             .background(if (sel) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(8.dp))
                                             .clickable { viewModel.updateTransitConfig { it.copy(afternoonBufferMinutes = v) } }
                                             .padding(vertical = 6.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text("${v}m", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else MiuixTheme.colorScheme.onSurface)
+                                        Text("${v}m", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else MiuixTheme.colorScheme.onSurface)
                                     }
                                 }
                             }
-                            Text("Dny bez oběda po škole", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                            Text("Dny bez oběda po škole", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 listOf(1 to "Po", 2 to "Út", 3 to "St", 4 to "Čt", 5 to "Pá").forEach { (dow, short) ->
                                     val active = dow in cfg.noLunchDays
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
+                                            .clip(RoundedCornerShape(8.dp))
                                             .background(
                                                 if (active) sem.accentBlue.copy(alpha = 0.2f) else MiuixTheme.colorScheme.surfaceContainerHigh,
                                                 RoundedCornerShape(8.dp)
@@ -2667,7 +2720,7 @@ private fun TransitSettingsTab(
                                             .padding(vertical = 6.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text(short, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = if (active) sem.accentBlue else MiuixTheme.colorScheme.onSurface)
+                                        Text(short, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (active) sem.accentBlue else MiuixTheme.colorScheme.onSurface)
                                     }
                                 }
                             }
@@ -2675,21 +2728,24 @@ private fun TransitSettingsTab(
 
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = if (cfg.useTimetableEnd) "Záložní časy konce (bez rozvrhu)" else "Konec školy podle dne",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
+                                text = if (cfg.useTimetableEnd) "Záložní časy konce" else "Konec školy podle dne",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                             )
                             Text(
                                 text = "Použít Po na vše",
-                                fontSize = 11.sp,
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = sem.accentBlue,
-                                modifier = Modifier.clickable {
-                                    val mon = cfg.customEndTimes[1] ?: "14:00"
-                                    val all = (1..5).associateWith { mon }
-                                    viewModel.updateTransitConfig { it.copy(customEndTimes = all) }
-                                }
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        val mon = cfg.customEndTimes[1] ?: "14:00"
+                                        val all = (1..5).associateWith { mon }
+                                        viewModel.updateTransitConfig { it.copy(customEndTimes = all) }
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 3.dp)
                             )
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2702,7 +2758,7 @@ private fun TransitSettingsTab(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                    Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                     TransitTimeStepper(
                                         time = cfg.customEndTimes[dow] ?: if (dow == 5) "13:00" else "14:00",
                                         onChange = { nextT ->
@@ -2713,6 +2769,7 @@ private fun TransitSettingsTab(
                                 }
                             }
                         }
+                        }
                     }
                 }
             }
@@ -2722,17 +2779,15 @@ private fun TransitSettingsTab(
         item {
             FastCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Column {
-                        Text("Filtry a zobrazení spojů", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                        Text("Přestupy, dopravní prostředky a počet výsledků", fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                    }
-                    Text("Typ dopravy", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    Text("Filtry spojů", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text("Typ dopravy", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("all" to "Vše", "bus" to "Bus", "train" to "Vlak", "mhd" to "MHD").forEach { (m, label) ->
                             val sel = cfg.transportModes == m
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .clip(RoundedCornerShape(9.dp))
                                     .background(if (sel) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(9.dp))
                                     .clickable { viewModel.updateTransitConfig { it.copy(transportModes = m) } }
                                     .padding(vertical = 8.dp),
@@ -2742,30 +2797,32 @@ private fun TransitSettingsTab(
                             }
                         }
                     }
-                    Text("Maximální počet přestupů", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    Text("Maximální počet přestupů", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(-1 to "Libovolně", 0 to "Přímé", 1 to "Max 1", 2 to "Max 2").forEach { (t, label) ->
                             val sel = cfg.maxTransfers == t
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .clip(RoundedCornerShape(9.dp))
                                     .background(if (sel) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(9.dp))
                                     .clickable { viewModel.updateTransitConfig { it.copy(maxTransfers = t) } }
                                     .padding(vertical = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else MiuixTheme.colorScheme.onSurface, maxLines = 1)
+                                Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else MiuixTheme.colorScheme.onSurface, maxLines = 1)
                             }
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Počet zobrazených spojů", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("Počet spojů", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(3, 4, 6, 8).forEach { cnt ->
                                 val sel = cfg.maxResults == cnt
                                 Box(
                                     modifier = Modifier
                                         .size(width = 34.dp, height = 30.dp)
+                                        .clip(RoundedCornerShape(8.dp))
                                         .background(if (sel) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(8.dp))
                                         .clickable { viewModel.updateTransitConfig { it.copy(maxResults = cnt) } },
                                     contentAlignment = Alignment.Center
@@ -2805,6 +2862,65 @@ private fun StopSearchField(
         onQueryChange = onValueChange,
         placeholder = placeholder
     )
+}
+
+@Composable
+private fun CompactTransitSwitchRow(
+    title: String,
+    summary: String? = null,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val sem = LocalStudentColors.current
+    val haptic = LocalHaptic.current
+    val trackColor = if (checked) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) 18.dp else 2.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium, dampingRatio = Spring.DampingRatioNoBouncy),
+        label = "compactSwitchThumb"
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable {
+                haptic("tick")
+                onCheckedChange(!checked)
+            }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = MiuixTheme.colorScheme.onSurface
+            )
+            if (!summary.isNullOrBlank()) {
+                Text(
+                    text = summary,
+                    fontSize = 11.5.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .width(42.dp)
+                .height(24.dp)
+                .clip(CircleShape)
+                .background(trackColor),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(start = thumbOffset)
+                    .size(20.dp)
+                    .background(Color.White, CircleShape)
+            )
+        }
+    }
 }
 
 @Composable

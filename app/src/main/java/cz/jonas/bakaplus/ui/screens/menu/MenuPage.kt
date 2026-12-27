@@ -177,7 +177,7 @@ fun MenuPage(
             add(
                 MenuTile(
                     title = "Jídelna",
-                    subtitle = if (uiState.stravaSummary.isLinked) "Strava #${uiState.stravaSummary.cislo}" else "Strava.cz / EduPage",
+                    subtitle = if (uiState.stravaSummary.isLinked) "Strava #${uiState.stravaSummary.cislo}" else "Jídelníček",
                     icon = Icons.Rounded.Restaurant,
                     tint = Color(0xFFF97316),
                     section = MenuSection.STRAVA
@@ -257,18 +257,30 @@ fun MenuPage(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .background(tile.tint.copy(alpha = 0.18f), RoundedCornerShape(10.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = tile.icon,
-                                    contentDescription = tile.title,
-                                    tint = tile.tint,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                            Box(modifier = Modifier.size(34.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .background(tile.tint.copy(alpha = 0.18f), RoundedCornerShape(10.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = tile.icon,
+                                        contentDescription = tile.title,
+                                        tint = tile.tint,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                if (tile.section == MenuSection.TRANSIT &&
+                                    (uiState.transitConfig.fromStop == null || uiState.transitConfig.toStop == null)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .size(8.dp)
+                                            .background(Color(0xFFEF4444), CircleShape)
+                                    )
+                                }
                             }
                             Column {
                                 Text(
@@ -329,7 +341,7 @@ fun MenuPage(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Připojit školní účet", fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                             Text(
-                                text = "Bakaláři nebo EduPage",
+                                text = "Připojit účet",
                                 fontSize = 11.5.sp,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                 maxLines = 1,
@@ -371,7 +383,7 @@ fun MenuPage(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Nastavení", fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         Text(
-                            text = "Vzhled, chat, notifikace, účty a záloha",
+                            text = "Vzhled, oznámení a účty",
                             fontSize = 11.5.sp,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             maxLines = 1,
