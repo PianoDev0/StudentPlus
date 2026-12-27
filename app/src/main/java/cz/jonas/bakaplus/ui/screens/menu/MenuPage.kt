@@ -406,9 +406,8 @@ fun MenuPage(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { tipIndex = (tipIndex + 1) % tips.size }
                                 .padding(horizontal = 12.dp, vertical = 11.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -435,75 +434,85 @@ fun MenuPage(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(MiuixTheme.colorScheme.surfaceContainerHigh)
+                                        .clickable {
+                                            haptic("tick")
+                                            onHideTips()
+                                        },
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Text(
-                                        text = "Další tip →",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                        maxLines = 1
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Skrýt tipy",
+                                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        modifier = Modifier.size(14.dp)
                                     )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(26.dp)
-                                            .clip(CircleShape)
-                                            .background(MiuixTheme.colorScheme.surfaceContainerHigh)
-                                            .clickable {
-                                                haptic("tick")
-                                                onHideTips()
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = "Skrýt tipy",
-                                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
                                 }
                             }
-                        Text(contentPair.first, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            text = contentPair.second,
-                            fontSize = 12.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                        )
-                        if (tag == "Widgety") {
-                            Spacer(Modifier.height(6.dp))
+                            Text(contentPair.first, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = contentPair.second,
+                                fontSize = 12.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            )
+                            Spacer(Modifier.height(2.dp))
                             val btnBorder = if (sem.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
                             Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(MiuixTheme.colorScheme.surfaceContainerHigh)
-                                    .border(1.dp, btnBorder, RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        haptic("tick")
-                                        showWidgetPickerSheet = true
-                                    }
-                                    .padding(horizontal = 11.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = null,
-                                    tint = MiuixTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(15.dp)
-                                )
+                                if (tag == "Widgety") {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MiuixTheme.colorScheme.surfaceContainerHigh)
+                                            .border(1.dp, btnBorder, RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                haptic("tick")
+                                                showWidgetPickerSheet = true
+                                            }
+                                            .padding(horizontal = 11.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = null,
+                                            tint = MiuixTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = "Přidat na plochu",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MiuixTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                } else {
+                                    Spacer(Modifier.size(1.dp))
+                                }
                                 Text(
-                                    text = "Přidat na plochu",
-                                    fontSize = 12.sp,
+                                    text = "Další tip →",
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = MiuixTheme.colorScheme.onSurface
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    maxLines = 1,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            haptic("tick")
+                                            tipIndex = (tipIndex + 1) % tips.size
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp)
                                 )
                             }
                         }
                     }
-                }
             }
         }
     }
