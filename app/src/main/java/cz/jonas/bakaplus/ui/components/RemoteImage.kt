@@ -113,6 +113,7 @@ fun RemoteImage(
             bitmap = cached
             return@LaunchedEffect
         }
+        if (!studentApp.networkMonitor.checkOnlineNow()) return@LaunchedEffect
         val loaded = withContext(Dispatchers.IO) {
             runCatching {
                 val req = Request.Builder().url(cleanUrl).get().build()

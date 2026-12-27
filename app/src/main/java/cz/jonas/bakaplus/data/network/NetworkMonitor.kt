@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -13,6 +14,7 @@ import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.util.concurrent.CopyOnWriteArrayList
 import javax.net.ssl.SSLException
 
 class NetworkException(
@@ -30,35 +32,100 @@ class NetworkMonitor(context: Context) {
     private val _isOnline = MutableStateFlow(checkOnlineNow())
     val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
 
+    private var lastActiveNetwork: Network? = runCatching { connectivityManager?.activeNetwork }.getOrNull()
+    private val offlineListeners = CopyOnWriteArrayList<() -> Unit>()
+    private val networkChangeListeners = CopyOnWriteArrayList<() -> Unit>()
+
+    fun addOnOfflineListener(listener: () -> Unit) {
+        offlineListeners.add(listener)
+    }
+
+    fun addOnNetworkChangeListener(listener: () -> Unit) {
+        networkChangeListeners.add(listener)
+    }
+
     init {
         runCatching {
-            connectivityManager?.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    _isOnline.value = checkOnlineNow()
+                    update(notifyChange = true)
                 }
 
                 override fun onLost(network: Network) {
-                    _isOnline.value = checkOnlineNow()
+                    update(excluding = network, notifyChange = true)
                 }
 
                 override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                    _isOnline.value = checkOnlineNow()
+                    update()
                 }
 
                 override fun onUnavailable() {
-                    _isOnline.value = checkOnlineNow()
+                    update()
+                }
+            }
+            connectivityManager?.registerDefaultNetworkCallback(callback)
+        }
+        runCatching {
+            // Also watch underlying non-VPN transports so dropping Wi-Fi/data fires immediately even behind an always-on VPN.
+            val req = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build()
+            connectivityManager?.registerNetworkCallback(req, object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    update(notifyChange = true)
+                }
+
+                override fun onLost(network: Network) {
+                    update(excluding = network, notifyChange = true)
+                }
+
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                    update()
                 }
             })
         }
     }
 
-    fun checkOnlineNow(): Boolean {
+    private fun update(excluding: Network? = null, notifyChange: Boolean = false) {
+        val currentNet = runCatching { connectivityManager?.activeNetwork }.getOrNull()
+        val netChanged = currentNet != null && currentNet != excluding && currentNet != lastActiveNetwork
+        val online = checkOnlineNow(excluding)
+        val was = _isOnline.value
+        _isOnline.value = online
+        if (currentNet != excluding) {
+            lastActiveNetwork = currentNet
+        }
+        // Only evict pooled sockets when the actual default network switches or drops, avoiding duplicate evictions on reconnect.
+        if ((notifyChange && netChanged) || online != was) {
+            networkChangeListeners.forEach { runCatching { it() } }
+        }
+        if (!online && (was || excluding != null)) {
+            offlineListeners.forEach { runCatching { it() } }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    fun checkOnlineNow(excluding: Network? = null): Boolean {
         val cm = connectivityManager ?: return true
         val net = cm.activeNetwork ?: return false
+        if (excluding != null && net == excluding) return false
         val caps = cm.getNetworkCapabilities(net) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-            (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return false
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)) return false
+        // Always check VPN before VALIDATED because Android can keep VALIDATED cached on a VPN after Wi-Fi/data are turned off.
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+            return cm.allNetworks.any { other ->
+                other != net && other != excluding && runCatching {
+                    val otherCaps = cm.getNetworkCapabilities(other) ?: return@any false
+                    !otherCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                        otherCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                        otherCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED) &&
+                        otherCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                }.getOrDefault(false)
+            }
+        }
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
     companion object {

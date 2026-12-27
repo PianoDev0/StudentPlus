@@ -348,7 +348,7 @@ class StudentRepositoryImpl(
                 append("&date=").append(URLEncoder.encode(date, "UTF-8"))
             }
         }
-        val raw = api.getString(path, token = token, accountId = accountId, callTimeoutSeconds = 15L)
+        val raw = api.getString(path, token = token, accountId = accountId, callTimeoutSeconds = 8L)
         val parsed = withContext(Dispatchers.Default) {
             json.decodeFromString(ListSerializer(TimetableDay.serializer()), raw)
         }

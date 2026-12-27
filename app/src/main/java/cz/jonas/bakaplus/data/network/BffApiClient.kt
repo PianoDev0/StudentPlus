@@ -1,6 +1,7 @@
 package cz.jonas.bakaplus.data.network
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -99,7 +100,7 @@ class BffApiClient(
             )
         }
         val streamClient = httpClient.newBuilder()
-            .connectTimeout(8, TimeUnit.SECONDS)
+            .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .callTimeout(60, TimeUnit.SECONDS)
             .build()
@@ -108,8 +109,10 @@ class BffApiClient(
             .get()
         applyAuth(builder, token, accountId)
         builder.header("Accept", "application/x-ndjson, text/plain, */*")
+        val call = streamClient.newCall(builder.build())
+        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause -> if (cause != null) call.cancel() }
         try {
-            streamClient.newCall(builder.build()).execute().use { response ->
+            call.execute().use { response ->
                 if (!response.isSuccessful) {
                     val rawBody = response.body.string()
                     val parsed = runCatching { JSONObject(rawBody) }.getOrNull()
@@ -130,7 +133,10 @@ class BffApiClient(
         } catch (e: ApiException) {
             throw e
         } catch (e: IOException) {
+            currentCoroutineContext().ensureActive()
             throw NetworkMonitor.mapNetworkException(e, networkMonitor?.checkOnlineNow() ?: true)
+        } finally {
+            cancelHandle?.dispose()
         }
     }
 
@@ -200,8 +206,10 @@ class BffApiClient(
             .writeTimeout(callTimeoutSeconds, TimeUnit.SECONDS)
             .callTimeout(callTimeoutSeconds, TimeUnit.SECONDS)
             .build()
+        val call = client.newCall(builder.build())
+        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause -> if (cause != null) call.cancel() }
         try {
-            client.newCall(builder.build()).execute().use { response ->
+            call.execute().use { response ->
                 if (!response.isSuccessful) {
                     val rawBody = runCatching { response.body.string() }.getOrDefault("")
                     val parsed = runCatching { JSONObject(rawBody) }.getOrNull()
@@ -219,6 +227,8 @@ class BffApiClient(
             throw e
         } catch (e: IOException) {
             throw NetworkMonitor.mapNetworkException(e, networkMonitor?.checkOnlineNow() ?: true)
+        } finally {
+            cancelHandle?.dispose()
         }
     }
 
@@ -249,7 +259,7 @@ class BffApiClient(
         }
     }
 
-    private fun executeRaw(request: Request, callTimeoutSeconds: Long? = null): String {
+    private suspend fun executeRaw(request: Request, callTimeoutSeconds: Long? = null): String {
         if (networkMonitor != null && !networkMonitor.checkOnlineNow()) {
             throw NetworkException(
                 isTimeout = false,
@@ -259,7 +269,7 @@ class BffApiClient(
         }
         val client = if (callTimeoutSeconds != null) {
             httpClient.newBuilder()
-                .connectTimeout(minOf(8L, callTimeoutSeconds), TimeUnit.SECONDS)
+                .connectTimeout(minOf(5L, callTimeoutSeconds), TimeUnit.SECONDS)
                 .readTimeout(callTimeoutSeconds, TimeUnit.SECONDS)
                 .writeTimeout(callTimeoutSeconds, TimeUnit.SECONDS)
                 .callTimeout(callTimeoutSeconds, TimeUnit.SECONDS)
@@ -267,8 +277,10 @@ class BffApiClient(
         } else {
             httpClient
         }
+        val call = client.newCall(request)
+        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause -> if (cause != null) call.cancel() }
         return try {
-            client.newCall(request).execute().use { response ->
+            call.execute().use { response ->
                 val rawBody = response.body.string()
                 if (!response.isSuccessful) {
                     val parsed = runCatching { JSONObject(rawBody) }.getOrNull()
@@ -283,7 +295,10 @@ class BffApiClient(
         } catch (e: ApiException) {
             throw e
         } catch (e: IOException) {
+            currentCoroutineContext().ensureActive()
             throw NetworkMonitor.mapNetworkException(e, networkMonitor?.checkOnlineNow() ?: true)
+        } finally {
+            cancelHandle?.dispose()
         }
     }
 
