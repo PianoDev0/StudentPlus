@@ -1182,11 +1182,11 @@ class AppViewModel(
                 return@launch
             }
 
+            closeAccountSwitcher()
             flushAccountData(
                 nextDisplayName = targetName,
                 clearCentralUser = true
             )
-            selectMainTabById("dashboard")
             settings.saveSession(target.token, target.userId, cachedAccId, false)
             _uiState.update {
                 it.copy(
@@ -1197,6 +1197,7 @@ class AppViewModel(
                 )
             }
             syncSettingsIntoState()
+            selectMainTabById("dashboard")
 
             if (cachedSession != null) {
                 customWeightsMap = loadCustomWeights(cachedAccId).toMutableMap()
@@ -1555,7 +1556,6 @@ class AppViewModel(
         val nextName = nextAcc?.name?.ifBlank { nextAcc.username }.orEmpty()
         viewModelScope.launch {
             flushAccountData(nextDisplayName = nextName)
-            selectMainTabById("dashboard")
             settings.activeAccountId = accountId
             val weights = loadCustomWeights(accountId)
             customWeightsMap = weights.toMutableMap()
@@ -1566,6 +1566,8 @@ class AppViewModel(
                     notifConfig = NotificationPrefs.getForActiveAccount(settings.prefs)
                 )
             }
+            closeAccountSwitcher()
+            selectMainTabById("dashboard")
             refreshAll(silent = false)
         }
     }

@@ -226,9 +226,11 @@ fun MainScreen(
                 .distinctUntilChanged()
                 .collect { mainPagerState.syncPage() }
         }
-        LaunchedEffect(viewModel, visibleSlots) {
+        val latestVisibleSlots by rememberUpdatedState(visibleSlots)
+        LaunchedEffect(viewModel) {
             viewModel.tabIdRequests.collect { tabId ->
-                val idx = visibleSlots.indexOfFirst { it.id == tabId }
+                val slots = latestVisibleSlots
+                val idx = slots.indexOfFirst { it.id == tabId }
                 if (idx >= 0 && pagerState.currentPage != idx) {
                     if (tabId == NavSlot.MENU.id && viewModel.uiState.value.activeMenuSection != MenuSection.MAIN) {
                         programmaticMenuTarget = true

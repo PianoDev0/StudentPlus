@@ -595,10 +595,10 @@ data class LegalTermsSection(
 @Immutable
 @Serializable
 data class LegalTermsDocument(
-    val version: String = "1.1",
+    val version: String = "1.2",
     val updatedAt: String = "2026-12-27",
     val title: String = "Podmínky používání",
-    val subtitle: String = "Pár řádků, ať má právník klid (i když žádného nemáme).",
+    val subtitle: String = "Pár řádků, ať má právník klid (i když žádného nemám).",
     val license: String = "MIT",
     val repoUrl: String = "https://github.com/PianoDev0/StudentPlus",
     val checkboxLabel: String = "Souhlasím s podmínkami používání",
@@ -615,22 +615,22 @@ data class LegalTermsDocument(
                 LegalTermsSection(
                     id = "license",
                     title = "Licence MIT",
-                    body = "Aplikace je zdarma a její zdrojový kód je veřejný pod licencí MIT na GitHubu. Služba je poskytována „tak, jak je“ bez záruky nepřetržité dostupnosti nebo bezchybnosti — za oficiální zdroj údajů vždy považujte svůj školní systém."
+                    body = "Aplikace je zdarma a její zdrojový kód je veřejný pod licencí MIT na GitHubu. Službu poskytuji „tak, jak je“ bez záruky nepřetržité dostupnosti nebo bezchybnosti — za oficiální zdroj údajů vždy považuj svůj školní systém."
                 ),
                 LegalTermsSection(
                     id = "storage",
-                    title = "Co ukládáme na serveru",
-                    body = "Ukládáme uživatelské jméno, e-mail, zahashované heslo, aktivní relace a synchronizovaná nastavení (pokud jsou zapnutá — vypnutí syncu je ze serveru smaže). U propojených služeb držíme jen šifrované přístupové tokeny (školní účet, Strava.cz, případně Qero Chat) a pro push notifikace token zařízení (FCM). Hesla ke škole ani ke Strava.cz se po ověření neukládají. Pro detekci nových známek, úkolů a zpráv ukládáme jen osolené hashe a ID přečtených zpráv — žádné reklamy, sledování ani prodej dat."
+                    title = "Co ukládám na serveru",
+                    body = "Ukládám uživatelské jméno, e-mail, zahashované heslo, aktivní relace a synchronizovaná nastavení (pokud jsou zapnutá — vypnutí syncu je ze serveru smaže). U propojených služeb držím jen šifrované přístupové tokeny (školní účet, Strava.cz, případně Qero Chat) a pro push notifikace token zařízení (FCM). Hesla ke škole ani ke Strava.cz po ověření neukládám. Pro detekci nových známek, úkolů a zpráv ukládám jen osolené hashe a ID přečtených zpráv — žádné reklamy, sledování ani prodej dat."
                 ),
                 LegalTermsSection(
                     id = "services",
                     title = "Využívané technologie a služby třetích stran",
-                    body = "Push notifikace doručuje Firebase Cloud Messaging (Google) — Firebase Analytics ani Crashlytics nepoužíváme. Transakční e-maily (ověření, obnova hesla) odchází přes Resend / SMTP. Spoje MHD, vlaků a autobusů hledáme přes Transitous (api.transitous.org) a aktualizace APK se kontrolují přes GitHub Releases. Podle toho, co si připojíš, komunikuje backend také se servery Bakalářů, EduPage, Strava.cz a Qero Chat. Samotný backend běží na Node.js, Express a SQLite."
+                    body = "Push notifikace doručuje Firebase Cloud Messaging (Google) — Firebase Analytics ani Crashlytics nepoužívám. Transakční e-maily (ověření, obnova hesla) odchází přes Resend / SMTP. Spoje MHD, vlaků a autobusů hledám přes Transitous (api.transitous.org) a aktualizace APK kontroluji přes GitHub Releases. Podle toho, co si připojíš, komunikuje backend také se servery Bakalářů, EduPage, Strava.cz a Qero Chat. Samotný backend běží na Node.js, Express a SQLite."
                 ),
                 LegalTermsSection(
                     id = "deletion",
                     title = "Smazání účtu a dat",
-                    body = "Svůj účet Student+ můžeš kdykoliv trvale smazat přímo v nastavení aplikace nebo webu. Tím se odstraní profil, relace, tokeny zařízení, uložené hashe, propojené školní tokeny a odhlásí se relace Strava.cz. U Qero Chatu se z našeho serveru smaže jen uložené propojení a token — samotný účet v Qero Chatu to nesmaže, ten si případně musíš zrušit přímo u nich."
+                    body = "Svůj účet Student+ můžeš kdykoliv trvale smazat přímo v nastavení aplikace nebo webu. Tím se odstraní profil, relace, tokeny zařízení, uložené hashe, propojené školní tokeny a odhlásí se relace Strava.cz. U Qero Chatu se z mého serveru smaže jen uložené propojení a token — samotný účet v Qero Chatu to nesmaže, ten si případně musíš zrušit přímo u nich."
                 )
             )
         )
