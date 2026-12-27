@@ -1102,7 +1102,7 @@ fun LoginScreen(
             val onPrimaryColor = if (isDark) Color(0xFF09090B) else Color.White
             val formattedDate = remember(legalTerms.updatedAt) {
                 val parts = legalTerms.updatedAt.trim().split("-")
-                if (parts.size == 3) "${parts[2].toIntOrNull() ?: parts[2]}. ${parts[1].toIntOrNull() ?: parts[1]}. ${parts[0]}"
+                if (parts.size == 3) "${parts[2].toIntOrNull() ?: parts[2]}.\u00A0${parts[1].toIntOrNull() ?: parts[1]}.\u00A0${parts[0]}"
                 else legalTerms.updatedAt
             }
 
@@ -1188,11 +1188,34 @@ fun LoginScreen(
                                 .padding(horizontal = 20.dp, vertical = 20.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            Text(
-                                "${legalTerms.subtitle} · verze ${legalTerms.version} · $formattedDate · ${legalTerms.license}",
-                                fontSize = 12.5.sp,
-                                color = subText
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    legalTerms.subtitle,
+                                    fontSize = 13.sp,
+                                    lineHeight = 19.sp,
+                                    color = bodyColor
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "Verze\u00A0${legalTerms.version}",
+                                        fontSize = 12.sp,
+                                        color = subText
+                                    )
+                                    Text(
+                                        formattedDate,
+                                        fontSize = 12.sp,
+                                        color = subText
+                                    )
+                                    Text(
+                                        legalTerms.license,
+                                        fontSize = 12.sp,
+                                        color = subText
+                                    )
+                                }
+                            }
 
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 legalTerms.sections.forEachIndexed { idx, section ->
