@@ -194,7 +194,11 @@ class TimetableWidgetProvider : AppWidgetProvider() {
                         val hours = dayObj.optJSONArray("hours")
                         val hasLessons = hours != null && hours.length() > 0 && !isHoliday
                         if (isHoliday || !hasLessons) {
-                            emptyReason = desc.ifEmpty { "Bez výuky" }
+                            val rawReason = desc.ifEmpty { "Bez výuky" }
+                            // Keep parenthesized groups together so wrapping doesn't split them mid-phrase.
+                            emptyReason = Regex("\\([^)]*\\)").replace(rawReason) { m ->
+                                m.value.replace(' ', '\u00A0')
+                            }
                             emptySubtitle = "Na tento den není naplánována žádná výuka."
                         }
                     }

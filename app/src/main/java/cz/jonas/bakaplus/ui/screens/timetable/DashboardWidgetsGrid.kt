@@ -2345,7 +2345,22 @@ private fun MealWidgetCard(
     }
     val shortMealText = remember(primaryMeal) {
         val raw = primaryMeal?.let { it.description.ifBlank { it.name } }.orEmpty().trim()
-        if (raw.isEmpty()) "" else raw.split(",", ";").firstOrNull()?.trim().orEmpty().ifBlank { raw }
+        if (raw.isEmpty()) {
+            ""
+        } else {
+            // Strip parenthesized details before splitting on commas so "(paprika, cibule)" is never cut in half.
+            val withoutParens = raw
+                .replace(Regex("\\s*\\([^)]*\\)"), "")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            val cleaned = withoutParens
+                .split(",", ";")
+                .firstOrNull { it.isNotBlank() }
+                ?.trim()
+                .orEmpty()
+                .ifBlank { withoutParens.ifBlank { raw } }
+            cleaned.substringBefore(" (").trim().ifBlank { cleaned }
+        }
     }
 
     Surface(
@@ -2419,19 +2434,24 @@ private fun MealWidgetCard(
                         tint = if (hasOrdered) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.size(15.dp)
                     )
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (hasOrdered) "Oběd · ${snapshot.dayLabel.lowercase()}" else "Jídelna",
+                            text = when {
+                                hasOrdered -> "Oběd · ${snapshot.dayLabel.lowercase()}"
+                                uiState.stravaData != null -> "Jídelna · ${snapshot.dayLabel.lowercase()}"
+                                else -> "Jídelna"
+                            },
                             fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = when {
                                 hasOrdered -> mealTitleText.ifBlank { primaryMeal?.name ?: "Objednáno" }
                                 uiState.stravaData == null -> "Otevřít jídelníček"
-                                else -> "Nic neobjednáno (${snapshot.dayLabel.lowercase()})"
+                                else -> "Nic neobjednáno"
                             },
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,

@@ -120,19 +120,29 @@
 
         <TextView
             android:id="@+id/text_widget_empty_title"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:breakStrategy="balanced"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:hyphenationFrequency="none"
+            android:maxLines="3"
             android:text="Žádná výuka 🎉"
+            android:textAlignment="center"
             android:textColor="#E0E7FF"
             android:textSize="15sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/text_widget_empty_subtitle"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
+            android:breakStrategy="balanced"
+            android:gravity="center"
+            android:hyphenationFrequency="none"
             android:text="Dnes máš volno nebo prázdniny."
+            android:textAlignment="center"
             android:textColor="#818CF8"
             android:textSize="12sp" />
     </LinearLayout>
