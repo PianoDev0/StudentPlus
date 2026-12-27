@@ -190,11 +190,11 @@ class SettingsRepositoryImpl(context: Context) : SettingsRepository {
         }
 
     override var chatPlacement: String
-        get() = when (val v = readStringScoped("chatPlacement", "menu")) {
+        get() = when (val v = readStringScoped("chatPlacement", "hidden")) {
             "navbar", "menu", "hidden" -> v
-            else -> "menu"
+            else -> "hidden"
         }
-        set(value) = writeStringScoped("chatPlacement", if (value in setOf("navbar", "menu", "hidden")) value else "menu")
+        set(value) = writeStringScoped("chatPlacement", if (value in setOf("navbar", "menu", "hidden")) value else "hidden")
 
     override var savedCentralAccountsJson: String
         get() = prefs.getString("savedCentralAccountsJson", "[]") ?: "[]"

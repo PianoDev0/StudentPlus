@@ -310,7 +310,7 @@ data class AppUiState(
     val defaultTab: MainTab = MainTab.TIMETABLE,
     val defaultMarksView: String = "subjects",
     val colorMarks: Boolean = false,
-    val chatPlacement: String = "menu",
+    val chatPlacement: String = "hidden",
     val hapticsEnabled: Boolean = true,
     val enableBlur: Boolean = false,
     val biometricLock: Boolean = false,
@@ -3804,7 +3804,7 @@ class AppViewModel(
             if (s.has("privacyBlur")) settings.privacyBlur = s.optBoolean("privacyBlur", false)
             if (s.has("blurName")) settings.blurName = s.optBoolean("blurName", false)
             if (s.has("customDisplayName")) settings.customDisplayName = s.optString("customDisplayName", "").trim().take(48)
-            if (s.has("chatPlacement")) settings.chatPlacement = s.optString("chatPlacement", "menu")
+            if (s.has("chatPlacement")) settings.chatPlacement = s.optString("chatPlacement", "hidden")
             if (s.has("hideTips")) settings.hideTips = s.optBoolean("hideTips", false)
             if (s.has("showRecordedHighlight")) settings.showRecordedHighlight = s.optBoolean("showRecordedHighlight", true)
             if (s.has("includePointMarks")) settings.includePointMarks = s.optBoolean("includePointMarks", false)

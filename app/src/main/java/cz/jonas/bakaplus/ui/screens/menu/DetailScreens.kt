@@ -4847,7 +4847,7 @@ private fun DeleteAccountFullscreenDialog(
                     val items = listOf(
                         "Účet Student+ a aktivní relace",
                         "Připojené školní tokeny a notifikační hashe",
-                        "Propojení se Strava.cz a Qero Chat",
+                        "Propojení se Strava.cz a uložený token pro Qero Chat (samotný účet Qero se nemaže)",
                         "Synchronizovaná nastavení a token zařízení (FCM)",
                         "Veškerá lokální mezipaměť v tomto zařízení"
                     )

@@ -51,6 +51,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cz.jonas.bakaplus.data.model.SavedCentralAccount
+import cz.jonas.bakaplus.data.model.SchoolInfo
+import cz.jonas.bakaplus.ui.components.matchesSearch
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
 import cz.jonas.bakaplus.ui.viewmodel.AppViewModel
@@ -636,8 +638,21 @@ private fun SchoolAccountsManagerContent(
     var showAddForm by remember { mutableStateOf(uiState.linkedAccounts.isEmpty()) }
     var provider by remember { mutableStateOf("bakalari") }
     var baseUrl by remember { mutableStateOf("") }
+    var schoolSearch by remember { mutableStateOf("") }
+    var selectedSchool by remember { mutableStateOf<SchoolInfo?>(null) }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var localError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        viewModel.preloadSchools()
+    }
+
+    val filteredSchools = remember(uiState.schools, schoolSearch) {
+        val q = schoolSearch.trim().lowercase()
+        if (q.length < 2) emptyList()
+        else uiState.schools.filter { matchesSearch(q, it.name, it.city, it.url) }.take(12)
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (uiState.linkedAccounts.isNotEmpty()) {
@@ -713,45 +728,141 @@ private fun SchoolAccountsManagerContent(
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val primaryBg = if (sem.isDark) Color.White else Color(0xFF18181B)
+                val primaryFg = if (sem.isDark) Color(0xFF09090B) else Color.White
+                val trackBg = if (sem.isDark) Color(0xFF16161B) else Color(0xFFECEEF1)
+                val pillBg = if (sem.isDark) Color(0xFF2D2D36) else Color.White
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(trackBg, RoundedCornerShape(50))
+                        .border(1.dp, borderColor, RoundedCornerShape(50))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
                     listOf("bakalari" to "Bakaláři", "edupage" to "EduPage").forEach { (p, label) ->
                         val sel = provider == p
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .background(
-                                    if (sel) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh,
-                                    RoundedCornerShape(10.dp)
-                                )
-                                .clickable { provider = p }
+                                .background(if (sel) pillBg else Color.Transparent, RoundedCornerShape(50))
+                                .clickable {
+                                    provider = p
+                                    localError = null
+                                }
                                 .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else MiuixTheme.colorScheme.onSurface)
+                            Text(
+                                text = label,
+                                fontSize = 12.5.sp,
+                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (sel) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            )
                         }
                     }
                 }
                 if (provider == "bakalari") {
-                    SheetInputField(value = baseUrl, onValueChange = { baseUrl = it }, placeholder = "URL / doména Bakalářů (např. skola.bakalari.cz)")
-                } else {
-                    SheetInputField(value = baseUrl, onValueChange = { baseUrl = it }, placeholder = "Subdoména EduPage (nepovinné, např. nazevskoly)")
+                    val picked = selectedSchool
+                    if (picked != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(if (sem.isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f), RoundedCornerShape(10.dp))
+                                .border(1.dp, borderColor, RoundedCornerShape(10.dp))
+                                .clickable {
+                                    selectedSchool = null
+                                    schoolSearch = ""
+                                    baseUrl = ""
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(picked.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (picked.city.isNotBlank()) {
+                                    Text(picked.city, fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1)
+                                }
+                            }
+                            Text("Změnit", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        }
+                    } else {
+                        SheetInputField(
+                            value = schoolSearch,
+                            onValueChange = {
+                                schoolSearch = it
+                                baseUrl = it
+                                localError = null
+                            },
+                            placeholder = if (uiState.schools.isEmpty()) "Název školy nebo doména Bakalářů" else "Hledat školu nebo zadat doménu"
+                        )
+                        if (filteredSchools.isNotEmpty()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(if (sem.isDark) Color(0xFF141418) else Color.White, RoundedCornerShape(10.dp))
+                                    .border(1.dp, borderColor, RoundedCornerShape(10.dp))
+                            ) {
+                                filteredSchools.take(5).forEachIndexed { idx, s ->
+                                    if (idx > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(1.dp)
+                                                .background(borderColor)
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                selectedSchool = s
+                                                schoolSearch = s.name
+                                                baseUrl = s.url
+                                                localError = null
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 9.dp)
+                                    ) {
+                                        Text(s.name, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        if (s.city.isNotBlank()) {
+                                            Text(s.city, fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-                SheetInputField(value = username, onValueChange = { username = it }, placeholder = "Uživatelské jméno")
-                SheetInputField(value = password, onValueChange = { password = it }, placeholder = "Heslo", isPassword = true)
+                SheetInputField(
+                    value = username,
+                    onValueChange = { username = it; localError = null },
+                    placeholder = if (provider == "edupage") "Přihlašovací jméno / e-mail" else "Uživatelské jméno"
+                )
+                SheetInputField(
+                    value = password,
+                    onValueChange = { password = it; localError = null },
+                    placeholder = "Heslo",
+                    isPassword = true
+                )
 
-                if (!uiState.authError.isNullOrBlank()) {
-                    Text(uiState.authError, fontSize = 11.5.sp, color = sem.danger)
+                val displayError = localError ?: uiState.authError
+                if (!displayError.isNullOrBlank()) {
+                    Text(displayError, fontSize = 11.5.sp, color = sem.danger)
                 }
 
                 if (uiState.pendingLinkChoices.isNotEmpty()) {
-                    Text("Vyber účet:", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("Vyber profil:", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     uiState.pendingLinkChoices.forEach { ch ->
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(sem.accentBlue.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+                                .background(if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f), RoundedCornerShape(10.dp))
+                                .border(1.dp, borderColor, RoundedCornerShape(10.dp))
                                 .clickable {
-                                    viewModel.linkSchoolAccount(baseUrl, username, password, provider, ch.selectedSubdomain, ch.selectedUserId) {
+                                    val choiceUrl = if (provider == "edupage") "https://login1.edupage.org" else baseUrl
+                                    viewModel.linkSchoolAccount(choiceUrl, username, password, provider, ch.selectedSubdomain, ch.selectedUserId) {
                                         showAddForm = false
                                         onBack()
                                     }
@@ -763,27 +874,43 @@ private fun SchoolAccountsManagerContent(
                     }
                 }
 
-                Button(
-                    onClick = {
-                        val trimmedUrl = baseUrl.trim().trimEnd('/')
-                        val normalizedUrl = when {
-                            trimmedUrl.isBlank() -> if (provider == "edupage") "https://edupage.org" else ""
-                            trimmedUrl.startsWith("http://", true) || trimmedUrl.startsWith("https://", true) -> trimmedUrl
-                            else -> "https://$trimmedUrl"
+                val canSubmit = !uiState.authLoading && username.isNotBlank() && password.isNotBlank()
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(if (canSubmit) primaryBg else primaryBg.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                        .clickable(enabled = canSubmit) {
+                            val rawUrl = (selectedSchool?.url ?: baseUrl).trim().trimEnd('/')
+                            val normalizedUrl = when {
+                                provider == "edupage" -> "https://login1.edupage.org"
+                                rawUrl.isBlank() -> ""
+                                rawUrl.startsWith("http://", true) || rawUrl.startsWith("https://", true) -> rawUrl
+                                else -> "https://$rawUrl"
+                            }
+                            if (provider == "bakalari" && normalizedUrl.isBlank()) {
+                                localError = "Vyber školu ze seznamu nebo zadej doménu Bakalářů."
+                                return@clickable
+                            }
+                            localError = null
+                            viewModel.linkSchoolAccount(normalizedUrl, username, password, provider) {
+                                showAddForm = false
+                                baseUrl = ""
+                                schoolSearch = ""
+                                selectedSchool = null
+                                username = ""
+                                password = ""
+                                onBack()
+                            }
                         }
-                        viewModel.linkSchoolAccount(normalizedUrl, username, password, provider) {
-                            showAddForm = false
-                            baseUrl = ""
-                            username = ""
-                            password = ""
-                            onBack()
-                        }
-                    },
-                    enabled = !uiState.authLoading && username.isNotBlank() && password.isNotBlank(),
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                    modifier = Modifier.fillMaxWidth()
+                        .padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(if (uiState.authLoading) "Připojuji..." else "Připojit", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (uiState.authLoading) "Připojuji…" else "Připojit",
+                        color = primaryFg,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.5.sp
+                    )
                 }
             }
         } else {

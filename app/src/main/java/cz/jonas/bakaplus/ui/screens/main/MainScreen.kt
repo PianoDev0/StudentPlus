@@ -574,7 +574,7 @@ private fun MenuSlotContainer(
                     uiState = uiState,
                     bottomPadding = bottomPadding,
                     onOpenSection = viewModel::openMenuSection,
-                    onOpenAccountSwitcher = viewModel::openAccountSwitcher
+                    onOpenAccountSwitcher = viewModel::openSchoolLinkSheet
                 )
             }
         }

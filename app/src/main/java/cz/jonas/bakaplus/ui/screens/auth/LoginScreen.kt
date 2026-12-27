@@ -148,7 +148,6 @@ fun LoginScreen(
     var provider by remember { mutableStateOf("bakalari") }
     var schoolSearch by remember { mutableStateOf("") }
     var selectedSchool by remember { mutableStateOf<SchoolInfo?>(null) }
-    var edupageSubdomain by remember { mutableStateOf("") }
 
     var showPrivacyInfo by remember { mutableStateOf(false) }
     var showTermsSheet by remember { mutableStateOf(false) }
@@ -702,8 +701,6 @@ fun LoginScreen(
                                             }
                                         }
                                     }
-                                } else {
-                                    LoginInput(edupageSubdomain, { edupageSubdomain = it }, "Subdoména (nepovinné, např. nazevskoly)", Icons.Rounded.Person, isDark)
                                 }
 
                                 LoginInput(
@@ -909,10 +906,7 @@ fun LoginScreen(
                                         }
                                         2 -> {
                                             val url = when {
-                                                provider == "edupage" -> {
-                                                    val sub = edupageSubdomain.trim()
-                                                    if (sub.isNotBlank()) "https://${sub.removePrefix("https://").removePrefix("http://").trimEnd('/')}" else "https://edupage.org"
-                                                }
+                                                provider == "edupage" -> "https://login1.edupage.org"
                                                 selectedSchool != null -> selectedSchool!!.url
                                                 schoolSearch.trim().let { it.startsWith("http", ignoreCase = true) || (it.contains('.') && !it.contains(' ')) } -> {
                                                     val raw = schoolSearch.trim().trimEnd('/')
