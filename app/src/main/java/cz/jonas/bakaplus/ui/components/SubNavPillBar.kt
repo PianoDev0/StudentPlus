@@ -142,12 +142,19 @@ fun SubNavPillBar(
                             try {
                                 while (true) {
                                     val event = awaitPointerEvent()
+                                    // Consume every pointer event during a scrub so secondary touches never leak into the pager underneath.
+                                    event.changes.forEach { it.consume() }
                                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                     if (!change.pressed) {
-                                        change.consume()
+                                        // Release the active pill animation and drain any remaining secondary fingers before starting the next gesture.
+                                        isScrubbing = false
+                                        while (event.changes.any { it.pressed }) {
+                                            val nextEvent = awaitPointerEvent()
+                                            nextEvent.changes.forEach { it.consume() }
+                                            if (nextEvent.changes.none { it.pressed }) break
+                                        }
                                         break
                                     }
-                                    change.consume()
                                     if (!movedIntoScrub && abs(change.position.x - startX) > 4f) {
                                         movedIntoScrub = true
                                     }
@@ -163,6 +170,7 @@ fun SubNavPillBar(
                                 }
                             } finally {
                                 isScrubbing = false
+                                dragOffsetPx = latestSafeIdx.value * pillWidthPx
                             }
                         }
                     }
