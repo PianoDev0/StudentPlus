@@ -34,6 +34,8 @@ class TimetableWidgetProvider : AppWidgetProvider() {
         newOptions: Bundle
     ) {
         updateWidget(context, appWidgetManager, appWidgetId)
+        @Suppress("DEPRECATION")
+        appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.widget_list)
         super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
     }
 
@@ -153,6 +155,7 @@ class TimetableWidgetProvider : AppWidgetProvider() {
             val dayIndex = prefs.getInt(KEY_DAY_INDEX, defaultIdx)
                 .coerceIn(0, (totalDays - 1).coerceAtLeast(0))
             val options = appWidgetManager.getAppWidgetOptions(appWidgetId)
+            val minWidthDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 240)
             val minHeightDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110)
 
             val launchIntent = Intent(context, MainActivity::class.java).apply {
@@ -211,7 +214,8 @@ class TimetableWidgetProvider : AppWidgetProvider() {
                         val dayObj = days.getJSONObject(dayIndex)
                         val name = dayObj.optString("dayName", dayNames[dayIndex % 5])
                         val dayNum = dayObj.optString("dayNumber", "")
-                        currentDayTitle = if (dayNum.isNotEmpty() && dayNum != "null") "$name $dayNum." else name
+                        val displayDay = if (minWidthDp < 200) shortenDayName(name) else name
+                        currentDayTitle = if (dayNum.isNotEmpty() && dayNum != "null") "$displayDay $dayNum." else displayDay
 
                         val isHoliday = dayObj.optBoolean("isHoliday", false)
                         val desc = dayObj.optString("description", "")
@@ -255,6 +259,17 @@ class TimetableWidgetProvider : AppWidgetProvider() {
             views.setEmptyView(R.id.widget_list, R.id.widget_empty)
 
             appWidgetManager.updateAppWidget(appWidgetId, views)
+        }
+
+        private fun shortenDayName(name: String): String = when (name.trim().lowercase(Locale.ROOT)) {
+            "pondělí" -> "Po"
+            "úterý" -> "Út"
+            "středa" -> "St"
+            "čtvrtek" -> "Čt"
+            "pátek" -> "Pá"
+            "sobota" -> "So"
+            "neděle" -> "Ne"
+            else -> name.take(2)
         }
     }
 }

@@ -1,5 +1,6 @@
 package cz.jonas.bakaplus.widget
 
+import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -12,11 +13,24 @@ import java.util.Calendar
 import java.util.Locale
 
 class TimetableWidgetService : RemoteViewsService() {
-    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory =
-        TimetableRemoteViewsFactory(applicationContext)
+    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory {
+        val widgetId = intent.getIntExtra(
+            AppWidgetManager.EXTRA_APPWIDGET_ID,
+            AppWidgetManager.INVALID_APPWIDGET_ID
+        )
+        return TimetableRemoteViewsFactory(applicationContext, widgetId)
+    }
 }
 
-private class TimetableRemoteViewsFactory(private val context: Context) : RemoteViewsService.RemoteViewsFactory {
+private class TimetableRemoteViewsFactory(
+    private val context: Context,
+    private val appWidgetId: Int
+) : RemoteViewsService.RemoteViewsFactory {
+
+    private companion object {
+        // Use stacked compact rows when narrower than ~3 columns so subject names are never squeezed to 0dp (e.g. 2x2 / 1:1).
+        const val COMPACT_WIDTH_DP = 220
+    }
 
     private data class Lesson(
         val hour: String,
@@ -41,7 +55,7 @@ private class TimetableRemoteViewsFactory(private val context: Context) : Remote
     override fun onDestroy() = lessons.clear()
     override fun getCount(): Int = lessons.size
     override fun getLoadingView(): RemoteViews? = null
-    override fun getViewTypeCount(): Int = 1
+    override fun getViewTypeCount(): Int = 2
     override fun getItemId(position: Int): Long = position.toLong()
     override fun hasStableIds(): Boolean = true
 
@@ -111,7 +125,18 @@ private class TimetableRemoteViewsFactory(private val context: Context) : Remote
     }
 
     override fun getViewAt(position: Int): RemoteViews {
-        val views = RemoteViews(context.packageName, R.layout.widget_timetable_item)
+        val minWidthDp = if (appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+            AppWidgetManager.getInstance(context)
+                .getAppWidgetOptions(appWidgetId)
+                .getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 240)
+        } else {
+            240
+        }
+        val isCompact = minWidthDp < COMPACT_WIDTH_DP
+        val views = RemoteViews(
+            context.packageName,
+            if (isCompact) R.layout.widget_timetable_item_compact else R.layout.widget_timetable_item
+        )
         val item = lessons.getOrNull(position) ?: return views
 
         val hourLabel = when {
@@ -122,7 +147,7 @@ private class TimetableRemoteViewsFactory(private val context: Context) : Remote
         views.setTextViewText(R.id.text_item_hour, hourLabel)
 
         val timeLabel = if (item.beginTime.isNotEmpty() && item.endTime.isNotEmpty()) {
-            "${item.beginTime} - ${item.endTime}"
+            "${item.beginTime}–${item.endTime}"
         } else ""
         views.setTextViewText(R.id.text_item_time, timeLabel)
         views.setViewVisibility(R.id.text_item_time, if (timeLabel.isNotEmpty()) View.VISIBLE else View.GONE)
@@ -135,17 +160,19 @@ private class TimetableRemoteViewsFactory(private val context: Context) : Remote
         }
         views.setTextViewText(R.id.text_item_subject, displayName)
 
-        val detailText = when {
-            item.changeDesc.isNotEmpty() && item.theme.isNotEmpty() -> "${item.changeDesc} • ${item.theme}"
-            item.changeDesc.isNotEmpty() -> item.changeDesc
-            item.teacher.isNotEmpty() && item.theme.isNotEmpty() -> "${item.teacher} • ${item.theme}"
-            item.theme.isNotEmpty() -> item.theme
-            item.teacher.isNotEmpty() -> item.teacher
-            item.subject.isNotEmpty() && item.subject != displayName -> item.subject
-            else -> ""
+        if (!isCompact) {
+            val detailText = when {
+                item.changeDesc.isNotEmpty() && item.theme.isNotEmpty() -> "${item.changeDesc} • ${item.theme}"
+                item.changeDesc.isNotEmpty() -> item.changeDesc
+                item.teacher.isNotEmpty() && item.theme.isNotEmpty() -> "${item.teacher} • ${item.theme}"
+                item.theme.isNotEmpty() -> item.theme
+                item.teacher.isNotEmpty() -> item.teacher
+                item.subject.isNotEmpty() && item.subject != displayName -> item.subject
+                else -> ""
+            }
+            views.setTextViewText(R.id.text_item_detail, detailText)
+            views.setViewVisibility(R.id.text_item_detail, if (detailText.isNotEmpty()) View.VISIBLE else View.GONE)
         }
-        views.setTextViewText(R.id.text_item_detail, detailText)
-        views.setViewVisibility(R.id.text_item_detail, if (detailText.isNotEmpty()) View.VISIBLE else View.GONE)
 
         if (item.room.isNotEmpty() && !item.isCanceled) {
             views.setViewVisibility(R.id.text_item_room, View.VISIBLE)
@@ -165,21 +192,24 @@ private class TimetableRemoteViewsFactory(private val context: Context) : Remote
             item.isCurrent -> {
                 views.setInt(R.id.item_root, "setBackgroundResource", R.drawable.widget_item_bg_current)
                 views.setViewVisibility(R.id.text_item_status, View.VISIBLE)
-                views.setTextViewText(R.id.text_item_status, "Právě probíhá")
+                views.setTextViewText(R.id.text_item_status, if (isCompact) "Probíhá" else "Právě probíhá")
                 views.setTextColor(R.id.text_item_status, Color.parseColor("#818CF8"))
                 views.setTextColor(R.id.text_item_subject, Color.parseColor("#FFFFFF"))
             }
             item.isChanged -> {
                 views.setInt(R.id.item_root, "setBackgroundResource", R.drawable.widget_item_bg_changed)
                 views.setViewVisibility(R.id.text_item_status, View.VISIBLE)
-                views.setTextViewText(R.id.text_item_status, if (item.isRecorded) "Změna • Zapsáno" else "Změna")
+                views.setTextViewText(
+                    R.id.text_item_status,
+                    if (isCompact) "Změna" else if (item.isRecorded) "Změna • Zapsáno" else "Změna"
+                )
                 views.setTextColor(R.id.text_item_status, Color.parseColor("#FBBF24"))
                 views.setTextColor(R.id.text_item_subject, Color.parseColor("#FFFFFF"))
             }
             item.isRecorded -> {
                 views.setInt(R.id.item_root, "setBackgroundResource", R.drawable.widget_item_bg_recorded)
                 views.setViewVisibility(R.id.text_item_status, View.VISIBLE)
-                views.setTextViewText(R.id.text_item_status, "✓ Zapsáno")
+                views.setTextViewText(R.id.text_item_status, if (isCompact) "✓" else "✓ Zapsáno")
                 views.setTextColor(R.id.text_item_status, Color.parseColor("#34D399"))
                 views.setTextColor(R.id.text_item_subject, Color.parseColor("#FFFFFF"))
             }
