@@ -134,6 +134,18 @@ class QeroManager(
 
     private fun tokenPrefKey(uid: String?) = if (!uid.isNullOrBlank()) "qero_token_$uid" else "qero_token"
     private fun hostPrefKey(uid: String?) = if (!uid.isNullOrBlank()) "qero_host_$uid" else "qero_host"
+    private fun lastContactPrefKey(uid: String?) = if (!uid.isNullOrBlank()) "qero_last_contact_$uid" else "qero_last_contact"
+
+    private fun loadLastContactId(uid: String?): String? =
+        settings.prefs.getString(lastContactPrefKey(uid), null)?.takeIf { it.isNotBlank() }
+
+    private fun saveLastContactId(contactId: String?) {
+        val key = lastContactPrefKey(studentUserId)
+        val clean = contactId?.trim().orEmpty()
+        settings.prefs.edit().apply {
+            if (clean.isNotEmpty()) putString(key, clean) else remove(key)
+        }.apply()
+    }
 
     private fun loadSavedHost(uid: String?): String {
         val raw = settings.prefs.getString(hostPrefKey(uid), null)
@@ -720,6 +732,7 @@ class QeroManager(
     }
 
     fun selectContact(contactId: String) {
+        saveLastContactId(contactId)
         _state.update { it.copy(selectedContactId = contactId, showFriendsPanel = false) }
     }
 
@@ -733,6 +746,7 @@ class QeroManager(
             stopTypingImmediately(prev)
         }
         val targetChat = _state.value.chats.firstOrNull { it.id == chatId }
+        targetChat?.contactId?.takeIf { it.isNotBlank() }?.let { saveLastContactId(it) }
         _state.update { s ->
             s.copy(
                 activeChatId = chatId,
@@ -1603,6 +1617,8 @@ class QeroManager(
     private fun ensureSelectedContact(contacts: List<QeroContact>, chats: List<QeroChat>, currentId: String?): String? {
         if (contacts.isEmpty()) return null
         if (currentId != null && contacts.any { it.id == currentId }) return currentId
+        val savedId = loadLastContactId(studentUserId)
+        if (savedId != null && contacts.any { it.id == savedId }) return savedId
         val unreadChat = chats.firstOrNull { it.unread > 0 }
         if (unreadChat != null && contacts.any { it.id == unreadChat.contactId }) return unreadChat.contactId
         return contacts.firstOrNull { !it.isDisabled }?.id ?: contacts.first().id

@@ -113,6 +113,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -1352,6 +1353,17 @@ private fun QeroHubView(
     val selectedContact = remember(qero.contacts, qero.selectedContactId) {
         qero.selectedContactId?.let { id -> qero.contacts.firstOrNull { it.id == id } } ?: qero.contacts.firstOrNull()
     }
+    val contactsListState = rememberLazyListState()
+    LaunchedEffect(selectedContact?.id, qero.contacts.size) {
+        val id = selectedContact?.id ?: return@LaunchedEffect
+        val idx = qero.contacts.indexOfFirst { it.id == id }
+        if (idx >= 0) {
+            val isVisible = contactsListState.layoutInfo.visibleItemsInfo.any { it.index == idx }
+            if (!isVisible) {
+                contactsListState.scrollToItem(idx)
+            }
+        }
+    }
     val visibleChats = remember(qero.chats, selectedContact) {
         if (selectedContact == null) emptyList()
         else qero.chats.filter { it.contactId == selectedContact.id }
@@ -1881,6 +1893,7 @@ private fun QeroHubView(
                 .padding(horizontal = 8.dp, vertical = 6.dp)
         ) {
             LazyRow(
+                state = contactsListState,
                 modifier = Modifier.fillMaxWidth().blockPagerHorizontalDrag(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -2633,15 +2646,21 @@ private fun QeroThreadView(
                         val swipeOffset = remember(msg.id) { Animatable(0f) }
                         val swipeArmed = remember(msg.id) { mutableStateOf(false) }
 
+                        val isTargetSelected = replyTarget?.id == msg.id || editTarget?.id == msg.id
                         val isHighlighted = highlightedMessageId == msg.id
                         val highlightColorState = animateColorAsState(
-                            targetValue = if (isHighlighted) {
-                                if (sem.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
-                            } else {
-                                Color.Transparent
+                            targetValue = when {
+                                isHighlighted -> if (sem.isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.10f)
+                                isTargetSelected -> sem.accentBlue.copy(alpha = if (sem.isDark) 0.16f else 0.10f)
+                                else -> Color.Transparent
                             },
-                            animationSpec = tween(durationMillis = if (isHighlighted) 140 else 480),
+                            animationSpec = tween(durationMillis = if (isHighlighted || isTargetSelected) 160 else 360),
                             label = "msg_row_highlight"
+                        )
+                        val targetBarColorState = animateColorAsState(
+                            targetValue = if (isTargetSelected) sem.accentBlue else Color.Transparent,
+                            animationSpec = tween(durationMillis = if (isTargetSelected) 160 else 300),
+                            label = "msg_row_target_bar"
                         )
                         Box(
                             modifier = Modifier
@@ -2649,6 +2668,10 @@ private fun QeroThreadView(
                                 .drawBehind {
                                     val c = highlightColorState.value
                                     if (c.alpha > 0.001f) drawRect(c)
+                                    val bar = targetBarColorState.value
+                                    if (bar.alpha > 0.001f) {
+                                        drawRect(color = bar, size = Size(3.dp.toPx(), size.height))
+                                    }
                                 }
                                 .pointerInput(msg.id, canSwipeReply) {
                                     if (!canSwipeReply) return@pointerInput
