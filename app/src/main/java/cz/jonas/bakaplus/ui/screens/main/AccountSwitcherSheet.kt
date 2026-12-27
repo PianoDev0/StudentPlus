@@ -51,6 +51,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import cz.jonas.bakaplus.data.model.SavedCentralAccount
 import cz.jonas.bakaplus.data.model.SchoolInfo
 import cz.jonas.bakaplus.ui.components.matchesSearch
@@ -130,6 +131,7 @@ fun AccountSwitcherSheet(
         uiState.linkedAccounts.firstOrNull { it.id == uiState.activeAccountId }
             ?: uiState.linkedAccounts.firstOrNull()
     }
+    var pendingRemoveCentral by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     OverlayBottomSheet(
         show = uiState.showAccountSwitcher,
@@ -410,7 +412,7 @@ fun AccountSwitcherSheet(
                                                 .size(28.dp)
                                                 .clip(RoundedCornerShape(8.dp))
                                                 .background(sem.danger.copy(alpha = 0.10f), RoundedCornerShape(8.dp))
-                                                .clickable { viewModel.removeSavedCentralAccount(acc.userId) },
+                                                .clickable { pendingRemoveCentral = acc.userId to title },
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
@@ -558,6 +560,19 @@ fun AccountSwitcherSheet(
             }
         }
     }
+
+    pendingRemoveCentral?.let { (userId, label) ->
+        ConfirmRemoveAccountDialog(
+            title = "Odebrat účet?",
+            message = "Účet „$label“ bude odebrán z tohoto zařízení.",
+            confirmLabel = "Odebrat",
+            onConfirm = {
+                pendingRemoveCentral = null
+                viewModel.removeSavedCentralAccount(userId)
+            },
+            onDismiss = { pendingRemoveCentral = null }
+        )
+    }
 }
 
 @Composable
@@ -577,6 +592,20 @@ private fun SchoolAccountsManagerContent(
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var localError by remember { mutableStateOf<String?>(null) }
+    var pendingRemoveSchool by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    pendingRemoveSchool?.let { (accId, label) ->
+        ConfirmRemoveAccountDialog(
+            title = "Odpojit školní účet?",
+            message = "Školní účet „$label“ bude odpojen.",
+            confirmLabel = "Odpojit",
+            onConfirm = {
+                pendingRemoveSchool = null
+                viewModel.removeSchoolAccount(accId)
+            },
+            onDismiss = { pendingRemoveSchool = null }
+        )
+    }
 
     LaunchedEffect(Unit) {
         viewModel.preloadSchools()
@@ -621,6 +650,7 @@ private fun SchoolAccountsManagerContent(
                         Box(
                             modifier = Modifier
                                 .size(30.dp)
+                                .clip(RoundedCornerShape(8.dp))
                                 .clickable { viewModel.setPrimaryAccount(acc.id) },
                             contentAlignment = Alignment.Center
                         ) {
@@ -635,7 +665,10 @@ private fun SchoolAccountsManagerContent(
                     Box(
                         modifier = Modifier
                             .size(30.dp)
-                            .clickable { viewModel.removeSchoolAccount(acc.id) },
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                pendingRemoveSchool = acc.id to acc.name.ifBlank { acc.username }
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(Icons.Rounded.Delete, contentDescription = "Odebrat", tint = sem.danger, modifier = Modifier.size(16.dp))
@@ -905,5 +938,81 @@ private fun SheetInputField(
             cursorBrush = SolidColor(sem.accentBlue),
             modifier = Modifier.fillMaxWidth()
         )
+    }
+}
+
+@Composable
+private fun ConfirmRemoveAccountDialog(
+    title: String,
+    message: String,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sem = LocalStudentColors.current
+    val bg = if (sem.isDark) Color(0xFF16161B) else Color.White
+    val border = if (sem.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f)
+    val cancelBg = if (sem.isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.05f)
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(bg, RoundedCornerShape(18.dp))
+                .border(0.75.dp, border, RoundedCornerShape(18.dp))
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = title,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = MiuixTheme.colorScheme.onSurface
+            )
+            Text(
+                text = message,
+                fontSize = 13.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(cancelBg)
+                        .clickable(onClick = onDismiss)
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Zrušit",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MiuixTheme.colorScheme.onSurface
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(sem.danger.copy(alpha = 0.14f))
+                        .border(0.75.dp, sem.danger.copy(alpha = 0.28f), RoundedCornerShape(11.dp))
+                        .clickable(onClick = onConfirm)
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = confirmLabel,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = sem.danger
+                    )
+                }
+            }
+        }
     }
 }
