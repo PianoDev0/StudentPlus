@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -1626,7 +1627,7 @@ fun PhoneCompactWidgetsBar(
                         size = if (statCount == 1) DashboardWidgetSize.WIDE else DashboardWidgetSize.COMPACT,
                         uiState = uiState,
                         compactText = compactStats,
-                        modifier = Modifier.weight(1f).height(44.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 44.dp),
                         onClick = {
                             onHapticTick()
                             onOpenStrava()
@@ -1640,7 +1641,7 @@ fun PhoneCompactWidgetsBar(
                 size = DashboardWidgetSize.WIDE,
                 uiState = uiState,
                 compactText = false,
-                modifier = Modifier.fillMaxWidth().height(44.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
                 onClick = {
                     onHapticTick()
                     onOpenStrava()
@@ -2394,7 +2395,7 @@ private fun MealWidgetCard(
                 }
             }
         } else if (!isTall && isNarrow) {
-            // 1x1: compact lunch + short name or status
+            // 1x1: compact lunch + up to 2 lines so long dish names stay readable
             Column(
                 modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.Center
@@ -2409,17 +2410,18 @@ private fun MealWidgetCard(
                         uiState.stravaData == null -> "Jídelna"
                         else -> "Neobj."
                     },
-                    fontSize = 12.sp,
+                    fontSize = 11.5.sp,
+                    lineHeight = 14.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (hasOrdered) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         } else if (!isTall) {
-            // 2x1: clean row with today's lunch and credit
+            // 2x1: clean row with today's lunch (parens stripped) and credit
             Row(
-                modifier = Modifier.fillMaxSize().padding(horizontal = if (compactText) 10.dp else 14.dp),
+                modifier = Modifier.fillMaxSize().padding(horizontal = if (compactText) 10.dp else 14.dp, vertical = 7.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -2449,14 +2451,15 @@ private fun MealWidgetCard(
                         )
                         Text(
                             text = when {
-                                hasOrdered -> mealTitleText.ifBlank { primaryMeal?.name ?: "Objednáno" }
+                                hasOrdered -> shortMealText.ifBlank { mealTitleText.ifBlank { "Objednáno" } }
                                 uiState.stravaData == null -> "Otevřít jídelníček"
                                 else -> "Nic neobjednáno"
                             },
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
+                            lineHeight = 14.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (hasOrdered) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }

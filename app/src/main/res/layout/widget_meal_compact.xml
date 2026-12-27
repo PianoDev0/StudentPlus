@@ -51,11 +51,14 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
+        android:breakStrategy="balanced"
         android:ellipsize="end"
-        android:maxLines="1"
+        android:hyphenationFrequency="none"
+        android:lineSpacingExtra="1dp"
+        android:maxLines="2"
         android:text="Jídelna"
         android:textColor="#FFFFFFFF"
-        android:textSize="13.5sp"
+        android:textSize="12sp"
         android:textStyle="bold" />
 
 </LinearLayout>
