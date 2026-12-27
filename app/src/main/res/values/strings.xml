@@ -1,5 +1,7 @@
 <resources>
     <string name="app_name">Student+</string>
     <string name="widget_timetable_name">Rozvrh hodin</string>
-    <string name="widget_timetable_description">Přehled denního rozvrhu hodin s vyznačením probíhající hodiny a suplování</string>
+    <string name="widget_timetable_description">Kompaktní přehled denního rozvrhu s probíhající hodinou a suplováním</string>
+    <string name="widget_meal_name">Jídelna</string>
+    <string name="widget_meal_description">Denní oběd a stav objednávky ze Strava.cz nebo EduPage</string>
 </resources>

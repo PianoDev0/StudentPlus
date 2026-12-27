@@ -8,6 +8,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
+import android.os.Bundle
+import android.view.View
 import android.widget.RemoteViews
 import cz.jonas.bakaplus.R
 import cz.jonas.bakaplus.notifications.LessonAlarmScheduler
@@ -23,6 +25,16 @@ class TimetableWidgetProvider : AppWidgetProvider() {
             updateWidget(context, appWidgetManager, appWidgetId)
         }
         super.onUpdate(context, appWidgetManager, appWidgetIds)
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle
+    ) {
+        updateWidget(context, appWidgetManager, appWidgetId)
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -137,17 +149,19 @@ class TimetableWidgetProvider : AppWidgetProvider() {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val rawData = prefs.getString(KEY_TIMETABLE_DATA, null)
             val totalDays = getTotalDaysCount(prefs)
-            val dayIndex = prefs.getInt(KEY_DAY_INDEX, getDefaultDayIndex(prefs))
+            val defaultIdx = getDefaultDayIndex(prefs)
+            val dayIndex = prefs.getInt(KEY_DAY_INDEX, defaultIdx)
                 .coerceIn(0, (totalDays - 1).coerceAtLeast(0))
+            val options = appWidgetManager.getAppWidgetOptions(appWidgetId)
+            val minHeightDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110)
 
             val launchIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("targetTab", "dashboard")
             }
             val launchPi = PendingIntent.getActivity(
                 context, 0, launchIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            views.setOnClickPendingIntent(R.id.widget_title_group, launchPi)
-            views.setOnClickPendingIntent(R.id.btn_widget_open, launchPi)
             views.setOnClickPendingIntent(R.id.widget_empty, launchPi)
 
             views.setOnClickPendingIntent(
@@ -166,14 +180,24 @@ class TimetableWidgetProvider : AppWidgetProvider() {
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
             )
+            // Tapping the day title jumps back to today when browsing another day, or opens the app when already on today.
             views.setOnClickPendingIntent(
                 R.id.btn_widget_today,
-                PendingIntent.getBroadcast(
-                    context, 3,
-                    Intent(context, TimetableWidgetProvider::class.java).apply { action = ACTION_TODAY },
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
+                if (dayIndex != defaultIdx) {
+                    PendingIntent.getBroadcast(
+                        context, 3,
+                        Intent(context, TimetableWidgetProvider::class.java).apply { action = ACTION_TODAY },
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                } else {
+                    launchPi
+                }
             )
+            views.setTextViewText(
+                R.id.text_widget_hint,
+                if (dayIndex != defaultIdx) "Klepni pro dnes" else "Rozvrh"
+            )
+            views.setViewVisibility(R.id.text_widget_hint, if (minHeightDp < 90) View.GONE else View.VISIBLE)
 
             val dayNames = arrayOf("Pondělí", "Úterý", "Středa", "Čtvrtek", "Pátek")
             var currentDayTitle = dayNames[dayIndex % 5]

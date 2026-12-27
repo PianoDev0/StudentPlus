@@ -67,6 +67,7 @@ import cz.jonas.bakaplus.notifications.AccountNotifConfig
 import cz.jonas.bakaplus.notifications.LessonAlarmScheduler
 import cz.jonas.bakaplus.notifications.NotificationPrefs
 import cz.jonas.bakaplus.studentApp
+import cz.jonas.bakaplus.widget.MealWidgetProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -819,6 +820,10 @@ class AppViewModel(
             }
             "transit" -> {
                 openMenuSection(MenuSection.TRANSIT)
+                selectMainTabById("menu")
+            }
+            "strava" -> {
+                openMenuSection(MenuSection.STRAVA)
                 selectMainTabById("menu")
             }
             "chat" -> {
@@ -1765,7 +1770,10 @@ class AppViewModel(
                     loadTransitConnections()
                 }
                 val w = _uiState.value.widgetsPrefs
-                if (w.showMeal || w.effectiveLayout().any { it.type == DashboardWidgetType.MEAL }) {
+                if (w.showMeal ||
+                    w.effectiveLayout().any { it.type == DashboardWidgetType.MEAL } ||
+                    MealWidgetProvider.hasPinnedWidget(studentApp)
+                ) {
                     ensureStravaLoadedForWidget()
                 }
             }
@@ -3112,6 +3120,7 @@ class AppViewModel(
                             stravaChanges = emptyMap()
                         )
                     }
+                    MealWidgetProvider.syncMealData(studentApp, data)
                     if (showFeedback) notifyToast("Jídelníček aktualizován")
                 }
                 .onFailure { err ->
@@ -3161,6 +3170,7 @@ class AppViewModel(
                             stravaLoading = false
                         )
                     }
+                    MealWidgetProvider.clearMealData(studentApp)
                     notifyToast("Strava.cz odpojena")
                 }
                 .onFailure { err ->
@@ -3251,6 +3261,7 @@ class AppViewModel(
                             stravaChanges = newChanges
                         )
                     }
+                    _uiState.value.stravaData?.let { MealWidgetProvider.syncMealData(studentApp, it) }
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(stravaStagingVeta = null) }
@@ -3767,6 +3778,7 @@ class AppViewModel(
                         withContext(Dispatchers.IO) { repo.clearCachedSession(deletedUserId) }
                     }
                     qeroManager.clearAllOnStudentLogout()
+                    MealWidgetProvider.clearMealData(studentApp)
                     settings.clearSession()
                     rawDashboard = null
                     excludedMarkKeys.clear()
@@ -3990,6 +4002,7 @@ class AppViewModel(
                 withContext(Dispatchers.IO) { repo.clearCachedSession(removedUserId) }
             }
             qeroManager.clearAllOnStudentLogout()
+            MealWidgetProvider.clearMealData(studentApp)
             settings.clearSession()
             rawDashboard = null
             excludedMarkKeys.clear()

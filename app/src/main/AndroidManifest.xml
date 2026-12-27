@@ -91,5 +91,20 @@
             android:permission="android.permission.BIND_REMOTEVIEWS"
             android:exported="false" />
 
+        <receiver
+            android:name=".widget.MealWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_meal_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="cz.jonas.bakaplus.MEAL_WIDGET_PREV_DAY" />
+                <action android:name="cz.jonas.bakaplus.MEAL_WIDGET_NEXT_DAY" />
+                <action android:name="cz.jonas.bakaplus.MEAL_WIDGET_TODAY" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/meal_widget_info" />
+        </receiver>
+
     </application>
 </manifest>
