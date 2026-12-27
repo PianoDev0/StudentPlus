@@ -397,6 +397,12 @@ class AppViewModel(
                 ) {
                     bootedOffline = false
                     refreshAll(silent = true)
+                } else if (!online && prevOnline && _uiState.value.isAuthenticated) {
+                    if (rawDashboard != null || _uiState.value.timetableDays.isNotEmpty()) {
+                        notifyToast("Offline · uložená data")
+                    } else {
+                        notifyToast("Jsi offline", true)
+                    }
                 }
                 prevOnline = online
             }
@@ -750,6 +756,8 @@ class AppViewModel(
     private val _toasts = MutableStateFlow<List<ToastMessage>>(emptyList())
     val toasts: StateFlow<List<ToastMessage>> = _toasts.asStateFlow()
     private var nextToastSeq = 1L
+    private var lastToastText = ""
+    private var lastToastAtMs = 0L
 
     fun selectMainPage(page: Int) {
         savedStateHandle[KEY_SELECTED_PAGE] = page.coerceIn(0, MainTab.entries.lastIndex)
@@ -899,8 +907,8 @@ class AppViewModel(
 
             if (token.isBlank()) {
                 _uiState.update { it.copy(isBootstrapped = true, isAuthenticated = false) }
-                preloadSchools()
                 if (studentApp.networkMonitor.checkOnlineNow()) {
+                    preloadSchools()
                     checkForUpdates(silent = true)
                 }
                 return@launch
@@ -923,9 +931,9 @@ class AppViewModel(
                 val cachedTt = if (cachedSession != null) repo.getCachedTimetable(resolvedAccId, currentWeekDateIso(0)) else null
                 if (cachedDash != null || cachedTt != null) {
                     publishComputedData(cachedDash, cachedTt ?: emptyList())
-                    notifyToast("Offline režim – zobrazena uložená data")
+                    notifyToast("Offline · uložená data")
                 } else {
-                    notifyToast("Jsi offline — zkontroluj připojení k internetu.", true)
+                    notifyToast("Jsi offline", true)
                 }
                 _uiState.update { it.copy(isLoading = false, isRefreshing = false, isOnline = false) }
                 return@launch
@@ -992,6 +1000,7 @@ class AppViewModel(
                                             qeroManager.retryIfPending()
                                         }
                                         .onFailure { err ->
+                                            if (isCancelledError(err)) return@onFailure
                                             if (err is ApiException && err.isSessionExpired) {
                                                 handleExpiredSession()
                                             } else if (err is ApiException && err.isProviderAuthExpired) {
@@ -1048,12 +1057,7 @@ class AppViewModel(
                             } else null
                             if (cachedDash != null || cachedTt != null) {
                                 publishComputedData(cachedDash, cachedTt ?: emptyList())
-                                val msg = if (err is NetworkException && err.isTimeout) {
-                                    "Server neodpovídá – zobrazena uložená data"
-                                } else {
-                                    "Offline režim – zobrazena uložená data"
-                                }
-                                notifyToast(msg)
+                                notifyToast(fallbackCacheToastMessage(err))
                             } else {
                                 notifyToast(err.message ?: "Nepodařilo se spojit se serverem", true)
                             }
@@ -1655,8 +1659,12 @@ class AppViewModel(
                     publishComputedData(dash, tt)
                 }
                 _uiState.update { it.copy(isLoading = false, isRefreshing = false, isTimetableLoading = false, isOnline = false) }
-                if (showFeedback) {
-                    notifyToast("Jsi offline – zobrazena uložená data")
+                if (showFeedback || !silent) {
+                    if (dash != null || tt.isNotEmpty()) {
+                        notifyToast("Offline · uložená data")
+                    } else {
+                        notifyToast("Jsi offline", true)
+                    }
                 }
                 return@launch
             }
@@ -1732,6 +1740,7 @@ class AppViewModel(
                             qeroManager.retryIfPending()
                         }
                         .onFailure { err ->
+                            if (isCancelledError(err)) return@onFailure
                             hadError = true
                             if (err is ApiException && err.isSessionExpired) {
                                 handleExpiredSession()
@@ -1743,12 +1752,7 @@ class AppViewModel(
                                     dash = offlineDash
                                     publishComputedData(offlineDash, _uiState.value.timetableDays.ifEmpty { tt })
                                     if (!silent) {
-                                        val msg = if (err is NetworkException && err.isTimeout) {
-                                            "Server neodpovídá – zobrazena uložená data"
-                                        } else {
-                                            "Offline režim – zobrazena uložená data"
-                                        }
-                                        notifyToast(msg)
+                                        notifyToast(fallbackCacheToastMessage(err))
                                     }
                                 } else if (!silent) {
                                     notifyToast(err.message ?: "Nepodařilo se načíst data", true)
@@ -1789,6 +1793,33 @@ class AppViewModel(
 
         timetableJob?.cancel()
         timetableJob = viewModelScope.launch {
+            val dateIso = if (permanent) null else currentWeekDateIso(weekOffset)
+            val type = if (permanent) "permanent" else "actual"
+            val cacheKey = if (permanent) "permanent" else (dateIso ?: "actual")
+
+            // Fail fast when offline without clearing the current timetable or waiting for a timeout.
+            if (!studentApp.networkMonitor.checkOnlineNow()) {
+                val cached = withContext(Dispatchers.IO) { repo.getCachedTimetable(accountId, cacheKey) }
+                if (cached != null) {
+                    recordTimetableDaysForTransit(cached, permanent)
+                }
+                _uiState.update { st ->
+                    st.copy(
+                        weekOffset = weekOffset,
+                        isPermanentTimetable = permanent,
+                        timetableDays = cached ?: emptyList(),
+                        isTimetableLoading = false,
+                        isOnline = false
+                    )
+                }
+                if (cached != null) {
+                    notifyToast("Offline · uložený rozvrh")
+                } else {
+                    notifyToast("Offline · týden není uložen", true)
+                }
+                return@launch
+            }
+
             _uiState.update {
                 it.copy(
                     weekOffset = weekOffset,
@@ -1797,9 +1828,6 @@ class AppViewModel(
                     isTimetableLoading = true
                 )
             }
-            val dateIso = if (permanent) null else currentWeekDateIso(weekOffset)
-            val type = if (permanent) "permanent" else "actual"
-            val cacheKey = if (permanent) "permanent" else (dateIso ?: "actual")
 
             // Network-first — local cache is used only as a fallback on error/offline
             repo.fetchTimetable(token, accountId, type, dateIso)
@@ -1829,12 +1857,12 @@ class AppViewModel(
                     }
                 }
                 .onFailure { err ->
-                    if (_uiState.value.activeAccountId != accountId) return@onFailure
+                    if (isCancelledError(err) || _uiState.value.activeAccountId != accountId) return@onFailure
                     val cached = withContext(Dispatchers.IO) { repo.getCachedTimetable(accountId, cacheKey) }
                     if (cached != null) {
                         recordTimetableDaysForTransit(cached, permanent)
                         _uiState.update { it.copy(timetableDays = cached, isTimetableLoading = false) }
-                        notifyToast("Offline rozvrh z mezipaměti")
+                        notifyToast(fallbackCacheToastMessage(err, isTimetableOnly = true))
                     } else {
                         _uiState.update { it.copy(isTimetableLoading = false) }
                         notifyToast(err.message ?: "Chyba načítání rozvrhu", true)
@@ -3139,19 +3167,41 @@ class AppViewModel(
         }
     }
 
+    private fun isCancelledError(err: Throwable): Boolean =
+        err is kotlinx.coroutines.CancellationException ||
+            err.cause is kotlinx.coroutines.CancellationException ||
+            err.message?.contains("canceled", ignoreCase = true) == true ||
+            err.message?.contains("cancelled", ignoreCase = true) == true
+
+    private fun fallbackCacheToastMessage(err: Throwable, isTimetableOnly: Boolean = false): String {
+        val isOffline = (err is NetworkException && err.isOffline) || !studentApp.networkMonitor.checkOnlineNow()
+        return when {
+            isOffline -> if (isTimetableOnly) "Offline · uložený rozvrh" else "Offline · uložená data"
+            err is NetworkException && err.isTimeout -> "Školní server neodpovídá"
+            err is ApiException && err.statusCode >= 500 -> "Chyba školního serveru"
+            else -> "Chyba školního serveru"
+        }
+    }
+
     fun notifyToast(message: String, isError: Boolean = false) {
         val clean = message.trim()
         if (clean.isEmpty()) return
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        if (clean == lastToastText && nowMs - lastToastAtMs < 1500L) return
+        lastToastText = clean
+        lastToastAtMs = nowMs
         val id = nextToastSeq++
         val tone = when {
             isError -> ToastTone.ERROR
-            clean.startsWith("Offline", ignoreCase = true) -> ToastTone.INFO
+            clean.contains("offline", ignoreCase = true) ||
+                clean.contains("školního serveru", ignoreCase = true) ||
+                clean.contains("školní server", ignoreCase = true) -> ToastTone.INFO
             else -> ToastTone.SUCCESS
         }
         val msg = ToastMessage(id = id, text = clean, tone = tone)
-        _toasts.update { cur -> (cur + msg).takeLast(2) }
+        _toasts.update { cur -> (cur + msg).takeLast(1) }
         viewModelScope.launch {
-            kotlinx.coroutines.delay(if (isError) 3600L else 2600L)
+            kotlinx.coroutines.delay(if (isError) 3600L else 2800L)
             dismissToast(id)
         }
     }
