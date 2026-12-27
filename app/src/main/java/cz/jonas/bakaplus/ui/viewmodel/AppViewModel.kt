@@ -3731,11 +3731,18 @@ class AppViewModel(
     fun deleteCentralAccount(password: String, onResult: (Boolean, String?) -> Unit) {
         val token = settings.sessionToken
         if (token.isBlank()) return
+        val deletedUserId = _uiState.value.centralUser?.id ?: settings.activeUserId
         viewModelScope.launch {
             repo.deleteCentralAccount(token, password)
                 .onSuccess {
                     settingsSyncJob?.cancel()
-                    withContext(Dispatchers.IO) { repo.clearAllCache() }
+                    pruneSavedCentralAccountAfterLogout(deletedUserId, token)
+                    if (loadSavedCentralAccounts().isEmpty()) {
+                        withContext(Dispatchers.IO) { repo.clearAllCache() }
+                    } else {
+                        withContext(Dispatchers.IO) { repo.clearCachedSession(deletedUserId) }
+                    }
+                    qeroManager.clearAllOnStudentLogout()
                     settings.clearSession()
                     rawDashboard = null
                     excludedMarkKeys.clear()

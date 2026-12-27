@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
@@ -1175,82 +1176,87 @@ fun LoginScreen(
                             .background(dividerColor)
                     )
 
-                    Column(
+                    SelectionContainer(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp, vertical = 20.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        Text(
-                            "${legalTerms.subtitle} · verze ${legalTerms.version} · $formattedDate · ${legalTerms.license}",
-                            fontSize = 12.5.sp,
-                            color = subText
-                        )
-
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            legalTerms.sections.forEachIndexed { idx, section ->
-                                if (idx > 0) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(1.dp)
-                                            .background(dividerColor)
-                                    )
-                                }
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Text(
-                                        section.title,
-                                        fontSize = 14.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = primaryColor
-                                    )
-                                    Text(
-                                        section.body,
-                                        fontSize = 13.5.sp,
-                                        lineHeight = 20.sp,
-                                        color = bodyColor
-                                    )
-                                }
-                            }
-                        }
-
-                        Box(
+                        Column(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(1.dp)
-                                .background(dividerColor)
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 20.dp, vertical = 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             Text(
-                                "Otevřít na webu",
+                                "${legalTerms.subtitle} · verze ${legalTerms.version} · $formattedDate · ${legalTerms.license}",
                                 fontSize = 12.5.sp,
-                                color = primaryColor.copy(alpha = 0.8f),
-                                textDecoration = TextDecoration.Underline,
-                                modifier = Modifier.clickable {
-                                    runCatching { uriHandler.openUri("https://baka.hyperlandia.cz/terms") }
-                                }
+                                color = subText
                             )
-                            Text(
-                                "GitHub (${legalTerms.license})",
-                                fontSize = 12.5.sp,
-                                color = primaryColor.copy(alpha = 0.8f),
-                                textDecoration = TextDecoration.Underline,
-                                modifier = Modifier.clickable {
-                                    runCatching { uriHandler.openUri(legalTerms.repoUrl) }
+
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                legalTerms.sections.forEachIndexed { idx, section ->
+                                    if (idx > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(1.dp)
+                                                .background(dividerColor)
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Text(
+                                            section.title,
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = primaryColor
+                                        )
+                                        Text(
+                                            section.body,
+                                            fontSize = 13.5.sp,
+                                            lineHeight = 20.sp,
+                                            color = bodyColor
+                                        )
+                                    }
                                 }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(1.dp)
+                                    .background(dividerColor)
                             )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "Otevřít na webu",
+                                    fontSize = 12.5.sp,
+                                    color = primaryColor.copy(alpha = 0.8f),
+                                    textDecoration = TextDecoration.Underline,
+                                    modifier = Modifier.clickable {
+                                        runCatching { uriHandler.openUri("https://baka.hyperlandia.cz/terms") }
+                                    }
+                                )
+                                Text(
+                                    "GitHub (${legalTerms.license})",
+                                    fontSize = 12.5.sp,
+                                    color = primaryColor.copy(alpha = 0.8f),
+                                    textDecoration = TextDecoration.Underline,
+                                    modifier = Modifier.clickable {
+                                        runCatching { uriHandler.openUri(legalTerms.repoUrl) }
+                                    }
+                                )
+                            }
                         }
                     }
 
