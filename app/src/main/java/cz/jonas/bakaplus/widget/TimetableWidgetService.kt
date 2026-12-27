@@ -64,10 +64,8 @@ private class TimetableRemoteViewsFactory(
         val prefs = context.getSharedPreferences(TimetableWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE)
         val rawData = prefs.getString(TimetableWidgetProvider.KEY_TIMETABLE_DATA, null) ?: return
         val totalDays = TimetableWidgetProvider.getTotalDaysCount(prefs)
-        val dayIndex = prefs.getInt(
-            TimetableWidgetProvider.KEY_DAY_INDEX,
-            TimetableWidgetProvider.getDefaultDayIndex(prefs)
-        ).coerceIn(0, (totalDays - 1).coerceAtLeast(0))
+        val dayIndex = TimetableWidgetProvider.getEffectiveDayIndex(prefs)
+            .coerceIn(0, (totalDays - 1).coerceAtLeast(0))
 
         runCatching {
             val days = JSONObject(rawData).optJSONArray("days") ?: return

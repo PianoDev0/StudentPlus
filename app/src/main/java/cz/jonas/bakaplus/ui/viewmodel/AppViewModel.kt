@@ -972,7 +972,7 @@ class AppViewModel(
                                             if (_uiState.value.activeAccountId != accId) return@onSuccess
                                             liveTt = days
                                             publishComputedData(liveDash, days)
-                                            withContext(Dispatchers.IO) { repo.syncTimetableWidget(days) }
+                                            syncWidgetWithWeeks(accId, days, allowNetworkNextWeek = true)
                                         }
                                         .onFailure {
                                             if (_uiState.value.activeAccountId != accId) return@onFailure
@@ -1705,9 +1705,9 @@ class AppViewModel(
                                 }
                             }
                             if (reqWeekOffset == 0 && !reqPermanent) {
-                                withContext(Dispatchers.IO) {
-                                    repo.syncTimetableWidget(days)
-                                }
+                                syncWidgetWithWeeks(accountId, days, allowNetworkNextWeek = true)
+                            } else if (reqWeekOffset == 1 && !reqPermanent) {
+                                syncWidgetWithWeeks(accountId, days, allowNetworkNextWeek = false)
                             }
                         }
                         .onFailure {
@@ -1823,7 +1823,9 @@ class AppViewModel(
                         }
                     }
                     if (weekOffset == 0 && !permanent) {
-                        withContext(Dispatchers.IO) { repo.syncTimetableWidget(days) }
+                        syncWidgetWithWeeks(accountId, days, allowNetworkNextWeek = true)
+                    } else if (weekOffset == 1 && !permanent) {
+                        syncWidgetWithWeeks(accountId, days, allowNetworkNextWeek = false)
                     }
                 }
                 .onFailure { err ->
@@ -2315,6 +2317,80 @@ class AppViewModel(
         days.forEach { d ->
             val iso = d.date?.take(10)?.takeIf { it.length == 10 } ?: return@forEach
             cachedUpcomingTimetableByDate[iso] = d
+        }
+    }
+
+    // Merge current week (0) and next week (1) for the home screen widget so weekends and Friday evenings show next Monday accurately.
+    private suspend fun syncWidgetWithWeeks(
+        accountId: String,
+        primaryDays: List<TimetableDay>,
+        allowNetworkNextWeek: Boolean
+    ) {
+        recordTimetableDaysForTransit(primaryDays, permanent = false)
+        val week0Iso = currentWeekDateIso(0)
+        val week1Iso = currentWeekDateIso(1)
+        val nextSundayIso = LocalDate.now()
+            .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+            .plusDays(13)
+            .format(DateTimeFormatter.ISO_LOCAL_DATE)
+
+        val mergedNow = withContext(Dispatchers.IO) {
+            val map = LinkedHashMap<String, TimetableDay>()
+            repo.getCachedTimetable(accountId, week0Iso)?.forEach { d ->
+                val iso = d.date?.take(10)?.takeIf { it.length == 10 } ?: return@forEach
+                map[iso] = d
+            }
+            repo.getCachedTimetable(accountId, week1Iso)?.forEach { d ->
+                val iso = d.date?.take(10)?.takeIf { it.length == 10 } ?: return@forEach
+                map[iso] = d
+            }
+            primaryDays.forEach { d ->
+                val iso = d.date?.take(10)?.takeIf { it.length == 10 } ?: return@forEach
+                map[iso] = d
+            }
+            val list = map.entries
+                .filter { it.key in week0Iso..nextSundayIso }
+                .sortedBy { it.key }
+                .map { it.value }
+            val result = list.ifEmpty { primaryDays }
+            repo.syncTimetableWidget(result)
+            list
+        }
+
+        val hasWeek1 = mergedNow.any { (it.date?.take(10) ?: "") >= week1Iso }
+        val now = LocalTime.now()
+        val dow = LocalDate.now().dayOfWeek
+        val needsFreshNextWeek = dow == DayOfWeek.SATURDAY ||
+            dow == DayOfWeek.SUNDAY ||
+            (dow == DayOfWeek.FRIDAY && now.hour >= 16) ||
+            !hasWeek1
+
+        val token = settings.sessionToken
+        if (allowNetworkNextWeek && needsFreshNextWeek && token.isNotBlank() && accountId.isNotBlank()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                repo.fetchTimetable(token, accountId, "actual", week1Iso).onSuccess { nextWeekDays ->
+                    if (_uiState.value.activeAccountId != accountId) return@onSuccess
+                    withContext(Dispatchers.Main) {
+                        recordTimetableDaysForTransit(nextWeekDays, permanent = false)
+                    }
+                    val map = LinkedHashMap<String, TimetableDay>()
+                    mergedNow.forEach { d ->
+                        val iso = d.date?.take(10)?.takeIf { it.length == 10 } ?: return@forEach
+                        map[iso] = d
+                    }
+                    nextWeekDays.forEach { d ->
+                        val iso = d.date?.take(10)?.takeIf { it.length == 10 } ?: return@forEach
+                        map[iso] = d
+                    }
+                    val updated = map.entries
+                        .filter { it.key in week0Iso..nextSundayIso }
+                        .sortedBy { it.key }
+                        .map { it.value }
+                    if (updated.isNotEmpty()) {
+                        repo.syncTimetableWidget(updated)
+                    }
+                }
+            }
         }
     }
 
