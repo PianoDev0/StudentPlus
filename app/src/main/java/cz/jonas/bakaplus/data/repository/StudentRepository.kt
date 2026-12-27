@@ -8,6 +8,7 @@ import cz.jonas.bakaplus.data.model.DashboardDataResponse
 import cz.jonas.bakaplus.data.model.HistorySubjectGroup
 import cz.jonas.bakaplus.data.model.KomensMessage
 import cz.jonas.bakaplus.data.model.KomensMessageTypeRaw
+import cz.jonas.bakaplus.data.model.LegalTermsDocument
 import cz.jonas.bakaplus.data.model.LatestReleaseInfo
 import cz.jonas.bakaplus.data.model.LinkAccountResponse
 import cz.jonas.bakaplus.data.model.SchoolInfo
@@ -29,9 +30,17 @@ data class DownloadedAttachment(
 
 interface StudentRepository {
     suspend fun getSchools(): Result<List<SchoolInfo>>
+    suspend fun getLegalTerms(): Result<LegalTermsDocument>
 
     suspend fun loginCentral(identifier: String, password: String): Result<SessionPayload>
-    suspend fun registerCentral(email: String, username: String, password: String, displayName: String): Result<SessionPayload>
+    suspend fun registerCentral(
+        email: String,
+        username: String,
+        password: String,
+        displayName: String,
+        acceptedTerms: Boolean = true,
+        termsVersion: String = "1.0"
+    ): Result<SessionPayload>
     suspend fun loginOneTime(
         baseUrl: String,
         username: String,

@@ -14,6 +14,7 @@ import cz.jonas.bakaplus.data.model.HistoryLessonEntry
 import cz.jonas.bakaplus.data.model.HistorySubjectGroup
 import cz.jonas.bakaplus.data.model.KomensMessage
 import cz.jonas.bakaplus.data.model.KomensMessageTypeRaw
+import cz.jonas.bakaplus.data.model.LegalTermsDocument
 import cz.jonas.bakaplus.data.model.LatestReleaseInfo
 import cz.jonas.bakaplus.data.model.LinkAccountResponse
 import cz.jonas.bakaplus.data.model.SchoolInfo
@@ -67,6 +68,13 @@ class StudentRepositoryImpl(
         }
     }
 
+    override suspend fun getLegalTerms(): Result<LegalTermsDocument> = runCatching {
+        val raw = api.getString("/api/legal/terms")
+        withContext(Dispatchers.Default) {
+            json.decodeFromString(LegalTermsDocument.serializer(), raw)
+        }
+    }
+
     override suspend fun loginCentral(identifier: String, password: String): Result<SessionPayload> = runCatching {
         val body = JSONObject()
             .put("identifier", identifier.trim())
@@ -79,13 +87,17 @@ class StudentRepositoryImpl(
         email: String,
         username: String,
         password: String,
-        displayName: String
+        displayName: String,
+        acceptedTerms: Boolean,
+        termsVersion: String
     ): Result<SessionPayload> = runCatching {
         val body = JSONObject()
             .put("email", email.trim())
             .put("username", username.trim())
             .put("password", password)
             .put("displayName", displayName.trim())
+            .put("acceptedTerms", acceptedTerms)
+            .put("termsVersion", termsVersion.trim().ifBlank { "1.0" })
             .toString()
         api.postJson("/api/auth/register", body, SessionPayload.serializer())
     }

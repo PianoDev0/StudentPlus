@@ -583,3 +583,51 @@ data class LatestReleaseInfo(
     val changelog: String = "",
     val releaseUrl: String? = null
 )
+
+@Immutable
+@Serializable
+data class LegalTermsSection(
+    val id: String = "",
+    val title: String = "",
+    val body: String = ""
+)
+
+@Immutable
+@Serializable
+data class LegalTermsDocument(
+    val version: String = "1.0",
+    val updatedAt: String = "2026-12-27",
+    val title: String = "Podmínky používání",
+    val subtitle: String = "Student+ · neoficiální open-source klient",
+    val license: String = "MIT",
+    val repoUrl: String = "https://github.com/PianoDev0/StudentPlus",
+    val checkboxLabel: String = "Souhlasím s podmínkami používání",
+    val sections: List<LegalTermsSection> = emptyList()
+) {
+    companion object {
+        val FALLBACK = LegalTermsDocument(
+            sections = listOf(
+                LegalTermsSection(
+                    id = "affiliation",
+                    title = "Neoficiální projekt",
+                    body = "Student+ je nezávislý komunitní klient pro systémy Bakaláři, EduPage, Strava.cz a volitelně Qero Chat. Není napojený, sponzorovaný ani schválený žádnou z těchto společností ani žádnou školou."
+                ),
+                LegalTermsSection(
+                    id = "license",
+                    title = "Licence MIT",
+                    body = "Aplikace je zdarma a její zdrojový kód je veřejný pod licencí MIT na GitHubu. Služba je poskytována „tak, jak je“ bez záruky nepřetržité dostupnosti nebo bezchybnosti — za oficiální zdroj údajů vždy považujte svůj školní systém."
+                ),
+                LegalTermsSection(
+                    id = "storage",
+                    title = "Co ukládáme na serveru",
+                    body = "Ukládáme uživatelské jméno, e-mail, zahashované heslo, aktivní relace a synchronizovaná nastavení (pokud jsou zapnutá). U propojených služeb držíme jen šifrované přístupové tokeny (školní účet, Strava.cz, případně Qero Chat) a pro push notifikace token zařízení (FCM). Hesla ke škole ani ke Strava.cz se po ověření neukládají. Pro detekci nových známek, úkolů a zpráv ukládáme jen osolené hashe a ID přečtených zpráv — žádné reklamy, sledování ani prodej dat."
+                ),
+                LegalTermsSection(
+                    id = "deletion",
+                    title = "Smazání účtu a dat",
+                    body = "Svůj účet můžete kdykoliv trvale smazat přímo v nastavení aplikace nebo webu. Tím se odstraní profil, relace, tokeny zařízení, uložené hashe, propojené školní tokeny, Strava.cz i Qero Chat."
+                )
+            )
+        )
+    }
+}

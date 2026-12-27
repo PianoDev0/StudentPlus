@@ -19,6 +19,7 @@ import cz.jonas.bakaplus.data.model.HomeworkItem
 import cz.jonas.bakaplus.data.model.KomensMessage
 import cz.jonas.bakaplus.data.model.KomensMessageTypeRaw
 import cz.jonas.bakaplus.data.model.LatestReleaseInfo
+import cz.jonas.bakaplus.data.model.LegalTermsDocument
 import cz.jonas.bakaplus.data.model.LinkChoice
 import cz.jonas.bakaplus.data.model.LinkedSchoolAccount
 import cz.jonas.bakaplus.data.model.MarkItem
@@ -228,6 +229,7 @@ data class AppUiState(
     val activeAccountId: String = "",
     val studentDisplayName: String = "",
     val schools: List<SchoolInfo> = emptyList(),
+    val legalTerms: LegalTermsDocument? = null,
     val pendingLinkChoices: List<LinkChoice> = emptyList(),
 
     val activeMenuSection: MenuSection = MenuSection.MAIN,
@@ -1060,6 +1062,17 @@ class AppViewModel(
         }
     }
 
+    fun preloadLegalTerms() {
+        if (_uiState.value.legalTerms != null) return
+        viewModelScope.launch {
+            repo.getLegalTerms().onSuccess { doc ->
+                if (doc.sections.isNotEmpty()) {
+                    _uiState.update { it.copy(legalTerms = doc) }
+                }
+            }
+        }
+    }
+
     fun loginCentral(identifier: String, password: String) {
         if (identifier.isBlank() || password.isBlank()) {
             _uiState.update { it.copy(authError = "Vyplň jméno/e-mail i heslo.") }
@@ -1077,10 +1090,17 @@ class AppViewModel(
         }
     }
 
-    fun registerCentral(email: String, username: String, password: String, displayName: String) {
+    fun registerCentral(
+        email: String,
+        username: String,
+        password: String,
+        displayName: String,
+        acceptedTerms: Boolean = true,
+        termsVersion: String = "1.0"
+    ) {
         viewModelScope.launch {
             _uiState.update { it.copy(authLoading = true, authError = null) }
-            repo.registerCentral(email, username, password, displayName)
+            repo.registerCentral(email, username, password, displayName, acceptedTerms, termsVersion)
                 .onSuccess { res ->
                     onAuthSucceeded(res, isGuest = false)
                 }
@@ -3678,6 +3698,9 @@ class AppViewModel(
         if (token.isBlank()) return
         val acc = _uiState.value.linkedAccounts.firstOrNull { it.id == accountId } ?: return
         val next = !acc.syncSettingsEnabled
+        if (!next) {
+            settingsSyncJob?.cancel()
+        }
         _uiState.update { state ->
             state.copy(
                 linkedAccounts = state.linkedAccounts.map {

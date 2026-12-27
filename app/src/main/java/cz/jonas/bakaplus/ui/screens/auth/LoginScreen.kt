@@ -1,11 +1,14 @@
 package cz.jonas.bakaplus.ui.screens.auth
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,6 +28,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -33,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Info
@@ -51,11 +56,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -69,7 +77,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cz.jonas.bakaplus.data.model.LegalTermsDocument
 import cz.jonas.bakaplus.data.model.SchoolInfo
+import cz.jonas.bakaplus.system.LocalHaptic
 import cz.jonas.bakaplus.ui.components.matchesSearch
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
@@ -86,18 +96,23 @@ fun LoginScreen(
     uiState: AppUiState,
     initialMode: Int = 0,
     onLoadSchools: () -> Unit,
+    onLoadLegalTerms: () -> Unit = {},
     onLoginCentral: (String, String) -> Unit,
-    onRegisterCentral: (String, String, String, String) -> Unit,
+    onRegisterCentral: (String, String, String, String, Boolean, String) -> Unit,
     onLoginOneTime: (baseUrl: String, username: String, password: String, provider: String) -> Unit,
     onQuickLogin: (userId: String) -> Unit = {},
     onForgotPassword: (identifier: String, onDone: (Boolean, String, String?) -> Unit) -> Unit = { _, cb -> cb(false, "Nedostupné", null) },
     onResetPassword: (identifier: String, code: String, newPassword: String, onDone: (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Nedostupné") },
     onCancel: (() -> Unit)? = null
 ) {
-    LaunchedEffect(Unit) { onLoadSchools() }
+    LaunchedEffect(Unit) {
+        onLoadSchools()
+        onLoadLegalTerms()
+    }
 
     val sem = LocalStudentColors.current
     val isDark = sem.isDark
+    val haptic = LocalHaptic.current
 
     // Modes: 0 = login, 1 = register, 2 = onetime, 3 = forgot
     var mode by remember(initialMode) { mutableIntStateOf(initialMode) }
@@ -128,6 +143,10 @@ fun LoginScreen(
     var edupageSubdomain by remember { mutableStateOf("") }
 
     var showPrivacyInfo by remember { mutableStateOf(false) }
+    var showTermsSheet by remember { mutableStateOf(false) }
+    var acceptedTerms by remember { mutableStateOf(false) }
+    val legalTerms = uiState.legalTerms ?: LegalTermsDocument.FALLBACK
+    val uriHandler = LocalUriHandler.current
 
     val isAccountPickerView = onCancel == null && uiState.savedCentralAccounts.isNotEmpty() && !showManualAuth
     val effectiveError = localError ?: uiState.authError
@@ -390,56 +409,108 @@ fun LoginScreen(
                         }
                     }
                 } else {
-                    // Sliding pill tab switcher (Login | Register) or back header
+                    // Android-style segmented pill switcher (Login | Register) or back header
                     if (mode == 0 || mode == 1) {
+                        val trackBg = if (isDark) Color(0xFF16161B) else Color(0xFFECEEF1)
+                        val trackBorder = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
+                        val pillBg = if (isDark) Color(0xFF2D2D36) else Color.White
+                        val pillBorder = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.06f)
+                        val activeLabelColor = if (isDark) Color.White else Color(0xFF18181B)
+                        val inactiveLabelColor = if (isDark) Color.White.copy(alpha = 0.56f) else Color(0xFF71717A)
+                        val loginLabelColor by animateColorAsState(
+                            targetValue = if (mode == 0) activeLabelColor else inactiveLabelColor,
+                            animationSpec = tween(durationMillis = 180),
+                            label = "loginLabelColor"
+                        )
+                        val registerLabelColor by animateColorAsState(
+                            targetValue = if (mode == 1) activeLabelColor else inactiveLabelColor,
+                            animationSpec = tween(durationMillis = 180),
+                            label = "registerLabelColor"
+                        )
+
                         BoxWithConstraints(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(if (isDark) Color(0xFF121215) else Color.Black.copy(alpha = 0.05f), RoundedCornerShape(12.dp))
-                                .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                                .clip(CircleShape)
+                                .background(trackBg, CircleShape)
+                                .border(1.dp, trackBorder, CircleShape)
                                 .padding(4.dp)
                         ) {
                             val halfW = maxWidth / 2
                             val halfWPx = with(LocalDensity.current) { halfW.toPx() }
                             val slideState = animateFloatAsState(
                                 targetValue = if (mode == 1) 1f else 0f,
-                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
+                                animationSpec = spring(
+                                    stiffness = Spring.StiffnessMediumLow,
+                                    dampingRatio = 0.86f
+                                ),
                                 label = "loginTabSlide"
                             )
                             Box(
                                 modifier = Modifier
                                     .graphicsLayer { translationX = slideState.value * halfWPx }
                                     .width(halfW)
-                                    .height(38.dp)
-                                    .background(Color(0xFF2563EB), RoundedCornerShape(9.dp))
+                                    .height(40.dp)
+                                    .shadow(
+                                        elevation = if (isDark) 4.dp else 3.dp,
+                                        shape = CircleShape,
+                                        ambientColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.12f),
+                                        spotColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.12f)
+                                    )
+                                    .background(pillBg, CircleShape)
+                                    .border(1.dp, pillBorder, CircleShape)
                             )
-                            Row(Modifier.fillMaxWidth().height(38.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(40.dp)
+                            ) {
                                 Box(
-                                    modifier = Modifier.weight(1f).fillMaxHeight().clickable {
-                                        mode = 0
-                                        localError = null
-                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .clip(CircleShape)
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null
+                                        ) {
+                                            if (mode != 0) {
+                                                haptic("tick")
+                                                mode = 0
+                                                localError = null
+                                            }
+                                        },
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = "Přihlášení",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (mode == 0) Color.White else subText
+                                        fontSize = 13.5.sp,
+                                        fontWeight = if (mode == 0) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = loginLabelColor
                                     )
                                 }
                                 Box(
-                                    modifier = Modifier.weight(1f).fillMaxHeight().clickable {
-                                        mode = 1
-                                        localError = null
-                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .clip(CircleShape)
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null
+                                        ) {
+                                            if (mode != 1) {
+                                                haptic("tick")
+                                                mode = 1
+                                                localError = null
+                                            }
+                                        },
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = "Registrace",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (mode == 1) Color.White else subText
+                                        fontSize = 13.5.sp,
+                                        fontWeight = if (mode == 1) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = registerLabelColor
                                     )
                                 }
                             }
@@ -715,6 +786,81 @@ fun LoginScreen(
                             )
                         }
 
+                        if (mode == 1) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 2.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .background(
+                                            if (acceptedTerms) {
+                                                if (isDark) Color.White else Color(0xFF18181B)
+                                            } else {
+                                                Color.Transparent
+                                            },
+                                            RoundedCornerShape(6.dp)
+                                        )
+                                        .border(
+                                            width = 1.5.dp,
+                                            color = if (acceptedTerms) {
+                                                if (isDark) Color.White else Color(0xFF18181B)
+                                            } else {
+                                                if (isDark) Color.White.copy(alpha = 0.28f) else Color(0xFFA1A1AA)
+                                            },
+                                            shape = RoundedCornerShape(6.dp)
+                                        )
+                                        .clickable { acceptedTerms = !acceptedTerms },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (acceptedTerms) {
+                                        Icon(
+                                            Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = if (isDark) Color(0xFF09090B) else Color.White,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    val labelColor = if (isDark) Color.White.copy(alpha = 0.65f) else Color(0xFF52525B)
+                                    val linkColor = if (isDark) Color.White.copy(alpha = 0.92f) else Color(0xFF18181B)
+                                    Text(
+                                        text = buildAnnotatedString {
+                                            withStyle(SpanStyle(color = labelColor)) {
+                                                append("Souhlasím s ")
+                                            }
+                                            withStyle(
+                                                SpanStyle(
+                                                    color = linkColor,
+                                                    fontWeight = FontWeight.Medium,
+                                                    textDecoration = TextDecoration.Underline
+                                                )
+                                            ) {
+                                                append("podmínkami používání")
+                                            }
+                                            withStyle(SpanStyle(color = labelColor.copy(alpha = 0.7f))) {
+                                                append(" (MIT)")
+                                            }
+                                        },
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp,
+                                        modifier = Modifier.clickable {
+                                            onLoadLegalTerms()
+                                            showTermsSheet = true
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
                         if (!effectiveError.isNullOrBlank()) {
                             LoginErrorBox(
                                 message = effectiveError,
@@ -740,8 +886,17 @@ fun LoginScreen(
                                                 localError = "Vyplň jméno (min. 3 znaky), e-mail a heslo (min. 6 znaků)."
                                             } else if (password != confirmPassword) {
                                                 localError = "Hesla se neshodují."
+                                            } else if (!acceptedTerms) {
+                                                localError = "Pro registraci musíš souhlasit s podmínkami používání."
                                             } else {
-                                                onRegisterCentral(email.trim(), username.trim(), password, displayName.trim().ifBlank { username.trim() })
+                                                onRegisterCentral(
+                                                    email.trim(),
+                                                    username.trim(),
+                                                    password,
+                                                    displayName.trim().ifBlank { username.trim() },
+                                                    true,
+                                                    legalTerms.version
+                                                )
                                             }
                                         }
                                         2 -> {
@@ -931,6 +1086,161 @@ fun LoginScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Rozumím", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        // Minimalist server-driven terms and privacy bottom sheet
+        OverlayBottomSheet(
+            show = showTermsSheet,
+            backgroundColor = sem.sheetBackground,
+            onDismissRequest = { showTermsSheet = false }
+        ) {
+            val dividerColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
+            val bodyColor = if (isDark) Color.White.copy(alpha = 0.68f) else Color(0xFF52525B)
+            val primaryColor = if (isDark) Color.White else Color(0xFF18181B)
+            val onPrimaryColor = if (isDark) Color(0xFF09090B) else Color.White
+            val formattedDate = remember(legalTerms.updatedAt) {
+                val parts = legalTerms.updatedAt.trim().split("-")
+                if (parts.size == 3) "${parts[2].toIntOrNull() ?: parts[2]}. ${parts[1].toIntOrNull() ?: parts[1]}. ${parts[0]}"
+                else legalTerms.updatedAt
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .heightIn(max = 580.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            legalTerms.title,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = primaryColor
+                        )
+                        Text(
+                            "Verze ${legalTerms.version} · $formattedDate · ${legalTerms.license}",
+                            fontSize = 12.sp,
+                            color = subText
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .background(if (isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.05f), RoundedCornerShape(10.dp))
+                            .clickable { showTermsSheet = false },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Zavřít", modifier = Modifier.size(16.dp))
+                    }
+                }
+
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    legalTerms.sections.forEachIndexed { idx, section ->
+                        if (idx > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(1.dp)
+                                    .background(dividerColor)
+                            )
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                section.title,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = primaryColor
+                            )
+                            Text(
+                                section.body,
+                                fontSize = 12.5.sp,
+                                lineHeight = 18.sp,
+                                color = bodyColor
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(dividerColor)
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Otevřít na webu",
+                        fontSize = 12.sp,
+                        color = primaryColor.copy(alpha = 0.8f),
+                        textDecoration = TextDecoration.Underline,
+                        modifier = Modifier.clickable {
+                            runCatching { uriHandler.openUri("https://baka.hyperlandia.cz/terms") }
+                        }
+                    )
+                    Text(
+                        "GitHub (${legalTerms.license})",
+                        fontSize = 12.sp,
+                        color = primaryColor.copy(alpha = 0.8f),
+                        textDecoration = TextDecoration.Underline,
+                        modifier = Modifier.clickable {
+                            runCatching { uriHandler.openUri(legalTerms.repoUrl) }
+                        }
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(primaryColor, RoundedCornerShape(12.dp))
+                            .clickable {
+                                acceptedTerms = true
+                                showTermsSheet = false
+                            }
+                            .padding(vertical = 11.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "Souhlasím",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = onPrimaryColor
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showTermsSheet = false }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "Zavřít",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = subText
+                        )
+                    }
                 }
             }
         }
