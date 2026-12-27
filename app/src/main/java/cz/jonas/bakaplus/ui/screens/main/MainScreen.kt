@@ -576,7 +576,8 @@ private fun MenuSlotContainer(
                     uiState = uiState,
                     bottomPadding = bottomPadding,
                     onOpenSection = viewModel::openMenuSection,
-                    onOpenAccountSwitcher = viewModel::openSchoolLinkSheet
+                    onOpenAccountSwitcher = viewModel::openSchoolLinkSheet,
+                    onHideTips = { viewModel.setHideTips(true) }
                 )
             }
         }

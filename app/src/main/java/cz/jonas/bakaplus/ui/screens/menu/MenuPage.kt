@@ -15,10 +15,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Email
@@ -36,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -68,7 +71,8 @@ fun MenuPage(
     uiState: AppUiState,
     bottomPadding: PaddingValues,
     onOpenSection: (MenuSection) -> Unit,
-    onOpenAccountSwitcher: () -> Unit
+    onOpenAccountSwitcher: () -> Unit,
+    onHideTips: () -> Unit = {}
 ) {
     val tiles = remember(
         uiState.unreadMessagesCount,
@@ -348,6 +352,7 @@ fun MenuPage(
             item(key = "did_you_know_tip") {
                 val tips = remember {
                     listOf(
+                        "Widgety" to ("Widgety Rozvrhu a Jídelny na plochu" to "Podrž prst na ploše → Widgety → Student+. Rozvrh funguje i v menší/čtvercové velikosti a Jídelna ukazuje objednaný oběd."),
                         "Rozvrh" to ("Rychlé přepnutí na stálý rozvrh" to "Na Přehledu můžeš kdykoli přepnout mezi aktuálním týdnem se suplováním a stálým rozvrhem."),
                         "Ovládání" to ("Okna zavřeš tažením dolů" to "Když otevřeš detail hodiny, známky, zprávy nebo účtů, stačí sheet stáhnout prstem dolů."),
                         "Komunikace" to ("Nástěnka v Komens" to "Školní oznámení z nástěnky najdeš v Menu → Komens na samostatné záložce Nástěnka."),
@@ -390,13 +395,36 @@ fun MenuPage(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Text(
-                                    text = "Další tip →",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    maxLines = 1
-                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Další tip →",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        maxLines = 1
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                            .background(MiuixTheme.colorScheme.surfaceContainerHigh)
+                                            .clickable {
+                                                haptic("tick")
+                                                onHideTips()
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Skrýt tipy",
+                                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
                             }
                         Text(contentPair.first, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
                         Text(

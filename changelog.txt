@@ -1,17 +1,16 @@
-**Student+ v3.2.3:**
+**Student+ v3.2.4:**
 
 **Přidáno:**
-- Podmínky používání při registraci (serverside, fullscreen s výběrem textu)
-- Výzva k připojení školního účtu u nového účtu
-- Anonymní denní ping pro přehled aktivních instalací
+- Nový widget Jídelny na domovskou obrazovku (zobrazuje jídlo a jestli je objednané, s přepínáním dnů v rozšířené velikosti)
+- Tip na widgety v kartě tipů v Menu (včetně jasného tlačítka X pro skrytí tipů)
 
 **Vylepšeno:**
-- Modernější přepínač Přihlášení / Registrace a připojování školy (EduPage bez subdomény)
-- Fullscreen potvrzení smazání účtu s checkboxem
-- Kompaktnější přepínač účtů a úspornější Menu
-- Vypnutí synchronizace smaže nastavení ze serveru
-- Qero Chat je nově výchozí skrytý
+- Přepracovaný widget Rozvrhu na domovské obrazovce (lepší ovladatelnost, menší minimální rozměry, neutrální tmavý vzhled, klepnutí na den vrátí na dnešek)
+- Lepší zalamování dlouhých názvů jídel ve widgetu v aplikaci i na domovské obrazovce
+- Čistší zobrazení hlavičky v podmínkách používání (bez teček a s pevnými mezerami)
 
 **Opraveno:**
-- Smazání účtu ho neodhlásilo z přepínače účtů
-- Přepnutí účtu občas nehodilo na Přehled
+- Skryté názvy předmětů u úzkého / čtvercového (1:1) widgetu Rozvrhu
+- Widget Rozvrhu o víkendu a v pátek večer ukazuje správně nadcházející pondělí příštího týdne
+- Dělení názvu jídla u čárky uvnitř závorky (např. suroviny)
+- Roztahování karty Jídelny přes rozvrh na mobilu
