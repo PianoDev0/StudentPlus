@@ -1,8 +1,17 @@
-**Student+ v3.2.2:**
+**Student+ v3.2.3:**
+
+**Přidáno:**
+- Podmínky používání při registraci (serverside, fullscreen s výběrem textu)
+- Výzva k připojení školního účtu u nového účtu
+- Anonymní denní ping pro přehled aktivních instalací
 
 **Vylepšeno:**
-- Připojení školního účtu a subdoména EduPage
+- Modernější přepínač Přihlášení / Registrace a připojování školy (EduPage bez subdomény)
+- Fullscreen potvrzení smazání účtu s checkboxem
+- Kompaktnější přepínač účtů a úspornější Menu
+- Vypnutí synchronizace smaže nastavení ze serveru
+- Qero Chat je nově výchozí skrytý
 
 **Opraveno:**
-- Offline přepínání mezi účty a mazání cache
-- Widget autobusu přes prázdniny
+- Smazání účtu ho neodhlásilo z přepínače účtů
+- Přepnutí účtu občas nehodilo na Přehled

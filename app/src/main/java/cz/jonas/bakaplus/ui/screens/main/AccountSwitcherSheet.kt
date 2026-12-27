@@ -42,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
@@ -276,6 +277,7 @@ fun AccountSwitcherSheet(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
                             .background(cardBg, RoundedCornerShape(14.dp))
                             .border(1.dp, borderColor, RoundedCornerShape(14.dp))
                     ) {
@@ -380,6 +382,7 @@ fun AccountSwitcherSheet(
                                         Box(
                                             modifier = Modifier
                                                 .size(28.dp)
+                                                .clip(RoundedCornerShape(8.dp))
                                                 .background(
                                                     if (isPrimary) Color(0xFFF59E0B).copy(alpha = 0.14f)
                                                     else Color.Transparent,
@@ -401,26 +404,11 @@ fun AccountSwitcherSheet(
                                         }
                                     }
 
-                                    val notifColor = if (acc.notificationsEnabled) sem.positive else sem.warning
-                                    Box(
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .background(notifColor.copy(alpha = 0.10f), RoundedCornerShape(8.dp))
-                                            .clickable { viewModel.toggleCentralAccountNotifications(acc.userId) },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = if (acc.notificationsEnabled) Icons.Rounded.Notifications else Icons.Rounded.NotificationsOff,
-                                            contentDescription = if (acc.notificationsEnabled) "Ztlumit notifikace" else "Zapnout notifikace",
-                                            tint = notifColor,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                    }
-
                                     if (!isActive) {
                                         Box(
                                             modifier = Modifier
                                                 .size(28.dp)
+                                                .clip(RoundedCornerShape(8.dp))
                                                 .background(sem.danger.copy(alpha = 0.10f), RoundedCornerShape(8.dp))
                                                 .clickable { viewModel.removeSavedCentralAccount(acc.userId) },
                                             contentAlignment = Alignment.Center
@@ -447,6 +435,7 @@ fun AccountSwitcherSheet(
                     Column(
                         modifier = Modifier
                             .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
                             .background(cardBg, RoundedCornerShape(14.dp))
                             .border(1.dp, borderColor, RoundedCornerShape(14.dp))
                             .clickable { showSchoolManager = true }
@@ -479,6 +468,7 @@ fun AccountSwitcherSheet(
                     Column(
                         modifier = Modifier
                             .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
                             .background(cardBg, RoundedCornerShape(14.dp))
                             .border(1.dp, borderColor, RoundedCornerShape(14.dp))
                             .clickable {
@@ -516,6 +506,7 @@ fun AccountSwitcherSheet(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
                             .background(primaryBg, RoundedCornerShape(12.dp))
                             .clickable { showSchoolManager = true }
                             .padding(vertical = 11.dp),
@@ -532,6 +523,7 @@ fun AccountSwitcherSheet(
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
                             .background(cardBg, RoundedCornerShape(12.dp))
                             .border(1.dp, borderColor, RoundedCornerShape(12.dp))
                             .clickable { viewModel.startAddAccount() }
@@ -547,6 +539,7 @@ fun AccountSwitcherSheet(
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
                             .background(sem.danger.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
                             .border(1.dp, sem.danger.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
                             .clickable {
