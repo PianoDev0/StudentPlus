@@ -3,6 +3,9 @@ package cz.jonas.bakaplus.ui.screens.menu
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.os.Build
+import android.os.Bundle
+import android.widget.RemoteViews
+import cz.jonas.bakaplus.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -91,12 +94,19 @@ fun MenuPage(
     val context = LocalContext.current
     val sem = LocalStudentColors.current
     var showWidgetPickerSheet by remember { mutableStateOf(false) }
-    val pinHomeWidget: (Class<*>) -> Unit = { providerClass ->
+    val pinHomeWidget: (Class<*>, Int) -> Unit = { providerClass, previewLayoutRes ->
         showWidgetPickerSheet = false
         val mgr = AppWidgetManager.getInstance(context)
         val provider = ComponentName(context, providerClass)
+        // Supply a static preview RemoteViews so launchers like Samsung One UI never show "Can't add widget" in the pin dialog.
+        val extras = Bundle().apply {
+            putParcelable(
+                AppWidgetManager.EXTRA_APPWIDGET_PREVIEW,
+                RemoteViews(context.packageName, previewLayoutRes)
+            )
+        }
         val pinned = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && mgr.isRequestPinAppWidgetSupported) {
-            runCatching { mgr.requestPinAppWidget(provider, null, null) }.getOrDefault(false)
+            runCatching { mgr.requestPinAppWidget(provider, extras, null) }.getOrDefault(false)
         } else {
             false
         }
@@ -413,14 +423,14 @@ fun MenuPage(
                                     Icon(
                                         imageVector = Icons.Rounded.Lightbulb,
                                         contentDescription = null,
-                                        tint = Color(0xFFF59E0B),
+                                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Text(
                                         text = "Víš, že…? • $tag",
                                         fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFF59E0B),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -463,12 +473,13 @@ fun MenuPage(
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                         )
                         if (tag == "Widgety") {
-                            Spacer(Modifier.height(4.dp))
+                            Spacer(Modifier.height(6.dp))
+                            val btnBorder = if (sem.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0xFFF59E0B).copy(alpha = 0.16f))
-                                    .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.30f), RoundedCornerShape(10.dp))
+                                    .background(MiuixTheme.colorScheme.surfaceContainerHigh)
+                                    .border(1.dp, btnBorder, RoundedCornerShape(10.dp))
                                     .clickable {
                                         haptic("tick")
                                         showWidgetPickerSheet = true
@@ -480,14 +491,14 @@ fun MenuPage(
                                 Icon(
                                     imageVector = Icons.Rounded.Add,
                                     contentDescription = null,
-                                    tint = Color(0xFFF59E0B),
+                                    tint = MiuixTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
                                     text = "Přidat na plochu",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (sem.isDark) Color(0xFFFCD34D) else Color(0xFFB45309)
+                                    color = MiuixTheme.colorScheme.onSurface
                                 )
                             }
                         }
@@ -538,22 +549,20 @@ fun MenuPage(
             }
             WidgetPickerOptionRow(
                 icon = Icons.Rounded.CalendarMonth,
-                tint = sem.accentBlue,
                 title = "Widget Rozvrhu",
                 subtitle = "Aktuální den i další týden, šipky na přepínání dnů",
                 onClick = {
                     haptic("tick")
-                    pinHomeWidget(TimetableWidgetProvider::class.java)
+                    pinHomeWidget(TimetableWidgetProvider::class.java, R.layout.widget_timetable_preview)
                 }
             )
             WidgetPickerOptionRow(
                 icon = Icons.Rounded.Restaurant,
-                tint = Color(0xFFF97316),
                 title = "Widget Jídelny",
                 subtitle = "Dnešní oběd, stav objednávky a přepínání dnů",
                 onClick = {
                     haptic("tick")
-                    pinHomeWidget(MealWidgetProvider::class.java)
+                    pinHomeWidget(MealWidgetProvider::class.java, R.layout.widget_meal_preview)
                 }
             )
             Text(
@@ -570,7 +579,6 @@ fun MenuPage(
 @Composable
 private fun WidgetPickerOptionRow(
     icon: ImageVector,
-    tint: Color,
     title: String,
     subtitle: String,
     onClick: () -> Unit
@@ -592,13 +600,13 @@ private fun WidgetPickerOptionRow(
             modifier = Modifier
                 .size(36.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(tint.copy(alpha = 0.14f)),
+                .background(MiuixTheme.colorScheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = tint,
+                tint = MiuixTheme.colorScheme.onSurface,
                 modifier = Modifier.size(19.dp)
             )
         }

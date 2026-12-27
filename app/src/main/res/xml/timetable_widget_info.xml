@@ -2,6 +2,7 @@
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:initialKeyguardLayout="@layout/widget_timetable"
     android:initialLayout="@layout/widget_timetable"
+    android:previewLayout="@layout/widget_timetable_preview"
     android:minWidth="140dp"
     android:minHeight="60dp"
     android:minResizeWidth="140dp"
