@@ -126,6 +126,7 @@ import cz.jonas.bakaplus.ui.components.rememberCurrentMinute
 import cz.jonas.bakaplus.ui.components.transitModeColor
 import cz.jonas.bakaplus.ui.components.transitModeIcon
 import cz.jonas.bakaplus.ui.components.transitModeLabel
+import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
 import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
 import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
@@ -246,7 +247,8 @@ private fun formatDurationMin(minutes: Int): String = when {
 fun TransitScreen(
     uiState: AppUiState,
     viewModel: AppViewModel,
-    bottomPadding: PaddingValues
+    bottomPadding: PaddingValues,
+    mainPageIndex: Int = -1
 ) {
     val pagerState = rememberPagerState(initialPage = if (uiState.openTransitOnSettings) 1 else 0, pageCount = { 2 })
     val subPagerCtrl = rememberSyncedPagerController(pagerState)
@@ -274,6 +276,9 @@ fun TransitScreen(
     val defaultViewConfig = LocalViewConfiguration.current
     val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.65f)
 
+    if (mainPageIndex >= 0) {
+        SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
+    }
     Box(modifier = Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
             HorizontalPager(
@@ -284,7 +289,10 @@ fun TransitScreen(
                 modifier = Modifier.fillMaxSize()
             ) { activeTab ->
                 CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
-                    Box(modifier = Modifier.fillMaxSize()) {
+                    if (mainPageIndex >= 0) {
+        SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
+    }
+    Box(modifier = Modifier.fillMaxSize()) {
                         if (activeTab == 0) {
                             TransitIdosPlannerTab(
                                 uiState = uiState,

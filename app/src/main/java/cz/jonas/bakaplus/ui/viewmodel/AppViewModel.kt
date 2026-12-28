@@ -52,12 +52,16 @@ import cz.jonas.bakaplus.ui.components.ToastTone
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import cz.jonas.bakaplus.data.repository.AppThemeMode
+import cz.jonas.bakaplus.data.repository.ALL_BOTTOM_NAV_TAB_IDS
 import cz.jonas.bakaplus.data.repository.DEFAULT_BOTTOM_NAV_ORDER
 import cz.jonas.bakaplus.data.repository.DashboardWidgetSize
 import cz.jonas.bakaplus.data.repository.DashboardWidgetTile
 import cz.jonas.bakaplus.data.repository.DashboardWidgetType
 import cz.jonas.bakaplus.data.repository.DashboardWidgetsPrefs
 import cz.jonas.bakaplus.data.repository.HIDEABLE_MENU_SECTION_KEYS
+import cz.jonas.bakaplus.data.repository.MAX_BOTTOM_NAV_TABS
+import cz.jonas.bakaplus.data.repository.MIN_BOTTOM_NAV_TABS
+import cz.jonas.bakaplus.data.repository.REQUIRED_BOTTOM_NAV_TABS
 import cz.jonas.bakaplus.data.repository.decodeStringListJson
 import cz.jonas.bakaplus.data.repository.decodeWidgetLayoutJson
 import cz.jonas.bakaplus.data.repository.encodeStringListJson
@@ -178,6 +182,8 @@ data class UiMarkSubject(
 
 enum class MenuSection(val title: String, val key: String) {
     MAIN("Menu", "main"),
+    MARKS("Známky", "marks"),
+    HOMEWORKS("Úkoly", "homeworks"),
     KOMENS("Komens", "komens"),
     HISTORY("Učivo", "history"),
     ABSENCE("Absence", "absence"),
@@ -712,6 +718,10 @@ class AppViewModel(
 
     fun openMenuSection(section: MenuSection) {
         _uiState.update { it.copy(activeMenuSection = section) }
+        ensureMenuSectionLoaded(section)
+    }
+
+    fun ensureMenuSectionLoaded(section: MenuSection) {
         when (section) {
             MenuSection.KOMENS -> {
                 if (_uiState.value.receivedMessages.isEmpty() && !_uiState.value.isLoading && !_uiState.value.isRefreshing) {
@@ -744,6 +754,19 @@ class AppViewModel(
             }
             else -> Unit
         }
+    }
+
+    fun onNavSlotVisited(slotId: String) {
+        val sec = when (slotId) {
+            "komens" -> MenuSection.KOMENS
+            "absence" -> MenuSection.ABSENCE
+            "omluvenky" -> MenuSection.OMLUVENKY
+            "history" -> MenuSection.HISTORY
+            "strava" -> MenuSection.STRAVA
+            "transit" -> MenuSection.TRANSIT
+            else -> return
+        }
+        ensureMenuSectionLoaded(sec)
     }
 
     fun closeMenuSection() {
@@ -782,10 +805,27 @@ class AppViewModel(
 
     fun setChatPlacement(placement: String) {
         val norm = if (placement in setOf("navbar", "menu", "hidden")) placement else "menu"
+        val currentTabs = settings.bottomNavOrder.toMutableList()
+        if (norm == "navbar" && "chat" !in currentTabs) {
+            if (currentTabs.size >= MAX_BOTTOM_NAV_TABS) {
+                notifyToast("Spodní lišta je plná (max $MAX_BOTTOM_NAV_TABS) – nejdřív odeber jinou záložku", true)
+                return
+            }
+            val menuPos = currentTabs.indexOf("menu")
+            if (menuPos >= 0) currentTabs.add(menuPos, "chat") else currentTabs.add("chat")
+        } else if (norm != "navbar" && "chat" in currentTabs) {
+            currentTabs.remove("chat")
+        }
+        val normalizedTabs = normalizeBottomNavOrder(currentTabs)
         settings.chatPlacement = norm
+        settings.bottomNavOrder = normalizedTabs
         _uiState.update { state ->
             val nextSection = if (norm != "menu" && state.activeMenuSection == MenuSection.CHAT) MenuSection.MAIN else state.activeMenuSection
-            state.copy(chatPlacement = norm, activeMenuSection = nextSection)
+            state.copy(
+                chatPlacement = norm,
+                bottomNavOrder = normalizedTabs,
+                activeMenuSection = nextSection
+            )
         }
         val label = when (norm) {
             "navbar" -> "V dolní liště"
@@ -827,18 +867,68 @@ class AppViewModel(
     fun setBottomNavOrder(order: List<String>, toastMessage: String? = null) {
         val normalized = normalizeBottomNavOrder(order)
         settings.bottomNavOrder = normalized
-        _uiState.update { it.copy(bottomNavOrder = normalized) }
+        val nextChatPlacement = when {
+            "chat" in normalized && settings.chatPlacement != "navbar" -> "navbar"
+            "chat" !in normalized && settings.chatPlacement == "navbar" -> "menu"
+            else -> settings.chatPlacement
+        }
+        if (nextChatPlacement != settings.chatPlacement) {
+            settings.chatPlacement = nextChatPlacement
+        }
+        _uiState.update { state ->
+            val nextSection = if (nextChatPlacement == "navbar" && state.activeMenuSection == MenuSection.CHAT) {
+                MenuSection.MAIN
+            } else {
+                state.activeMenuSection
+            }
+            state.copy(
+                bottomNavOrder = normalized,
+                chatPlacement = nextChatPlacement,
+                activeMenuSection = nextSection
+            )
+        }
         if (!toastMessage.isNullOrBlank()) notifyToast(toastMessage)
         scheduleCloudSettingsSync()
     }
 
+    fun toggleBottomNavTab(tabId: String) {
+        if (tabId !in ALL_BOTTOM_NAV_TAB_IDS || tabId in REQUIRED_BOTTOM_NAV_TABS) return
+        val current = _uiState.value.bottomNavOrder
+        if (tabId in current) {
+            if (current.size <= MIN_BOTTOM_NAV_TABS) return
+            setBottomNavOrder(current.filterNot { it == tabId }, "Odebráno ze spodní lišty")
+        } else {
+            if (current.size >= MAX_BOTTOM_NAV_TABS) {
+                notifyToast("Spodní lišta je plná (max $MAX_BOTTOM_NAV_TABS) – uprav v Nastavení", true)
+                return
+            }
+            val next = current.toMutableList()
+            val menuPos = next.indexOf("menu")
+            if (menuPos >= 0) next.add(menuPos, tabId) else next.add(tabId)
+            setBottomNavOrder(next, "Připnuto do spodní lišty")
+        }
+    }
+
     fun resetBottomNavOrder() {
-        setBottomNavOrder(DEFAULT_BOTTOM_NAV_ORDER, "Výchozí pořadí spodní lišty obnoveno")
+        setBottomNavOrder(DEFAULT_BOTTOM_NAV_ORDER, "Výchozí spodní lišta obnovena")
     }
 
     fun initialMainPage(): Int = savedStateHandle[KEY_SELECTED_PAGE] ?: settings.defaultTab.index
 
-    fun currentMainTabId(): String = MainTab.fromIndex(savedStateHandle[KEY_SELECTED_PAGE] ?: settings.defaultTab.index).id
+    fun recordActiveTabId(tabId: String) {
+        if (tabId !in ALL_BOTTOM_NAV_TAB_IDS) return
+        savedStateHandle[KEY_SELECTED_TAB_ID] = tabId
+        val mainTab = MainTab.entries.firstOrNull { it.id == tabId }
+        if (mainTab != null) {
+            selectMainPage(mainTab.index)
+        }
+    }
+
+    fun currentMainTabId(): String {
+        val savedId = savedStateHandle.get<String>(KEY_SELECTED_TAB_ID)
+        if (!savedId.isNullOrBlank() && savedId in ALL_BOTTOM_NAV_TAB_IDS) return savedId
+        return MainTab.fromIndex(savedStateHandle[KEY_SELECTED_PAGE] ?: settings.defaultTab.index).id
+    }
 
     private var nextTabNavSeq = 1L
     private val _pendingTabNav = MutableStateFlow<TabNavRequest?>(null)
@@ -859,17 +949,34 @@ class AppViewModel(
     }
 
     fun selectMainTabById(tabId: String) {
-        val normalized = if (tabId == "chat") "chat" else MainTab.fromId(tabId).id
-        if (normalized != "chat") {
-            selectMainPage(MainTab.fromId(normalized).index)
-        }
+        val normalized = if (tabId in ALL_BOTTOM_NAV_TAB_IDS) tabId else "dashboard"
+        recordActiveTabId(normalized)
         _pendingTabNav.value = TabNavRequest(normalized, nextTabNavSeq++)
+    }
+
+    private fun isTabPinnedAndVisible(tabId: String, state: AppUiState): Boolean {
+        if (tabId !in state.bottomNavOrder) return false
+        return when (tabId) {
+            "chat", "transit" -> !state.isGuest
+            "omluvenky" -> state.canExcuse
+            else -> true
+        }
+    }
+
+    private fun openTabOrMenuSection(tabId: String, section: MenuSection, state: AppUiState) {
+        if (isTabPinnedAndVisible(tabId, state)) {
+            closeMenuSection()
+            selectMainTabById(tabId)
+            ensureMenuSectionLoaded(section)
+        } else {
+            openMenuSection(section)
+            selectMainTabById("menu")
+        }
     }
 
     fun openMarksForSubject(subject: String) {
         val cleanSubject = subject.trim().takeIf { it.isNotBlank() }
-        closeMenuSection()
-        selectMainTabById("marks")
+        openTabOrMenuSection("marks", MenuSection.MARKS, _uiState.value)
         _uiState.update {
             it.copy(
                 pendingDeepLink = NotificationDeepLink(
@@ -910,31 +1017,17 @@ class AppViewModel(
                 ?.takeIf { it.isNotBlank() }
 
         when (cleanTab) {
-            "komens" -> {
-                openMenuSection(MenuSection.KOMENS)
-                selectMainTabById("menu")
-            }
-            "absence" -> {
-                openMenuSection(MenuSection.ABSENCE)
-                selectMainTabById("menu")
-            }
-            "transit" -> {
-                openMenuSection(MenuSection.TRANSIT)
-                selectMainTabById("menu")
-            }
-            "strava" -> {
-                openMenuSection(MenuSection.STRAVA)
-                selectMainTabById("menu")
-            }
-            "chat" -> {
-                if (state.chatPlacement == "navbar" && !state.isGuest) {
-                    selectMainTabById("chat")
-                } else {
-                    openMenuSection(MenuSection.CHAT)
-                    selectMainTabById("menu")
-                }
-            }
-            "marks", "homeworks", "dashboard", "menu" -> {
+            "komens" -> openTabOrMenuSection("komens", MenuSection.KOMENS, state)
+            "absence" -> openTabOrMenuSection("absence", MenuSection.ABSENCE, state)
+            "transit" -> openTabOrMenuSection("transit", MenuSection.TRANSIT, state)
+            "strava" -> openTabOrMenuSection("strava", MenuSection.STRAVA, state)
+            "history" -> openTabOrMenuSection("history", MenuSection.HISTORY, state)
+            "measures" -> openTabOrMenuSection("measures", MenuSection.MEASURES, state)
+            "omluvenky" -> openTabOrMenuSection("omluvenky", MenuSection.OMLUVENKY, state)
+            "chat" -> openTabOrMenuSection("chat", MenuSection.CHAT, state)
+            "marks" -> openTabOrMenuSection("marks", MenuSection.MARKS, state)
+            "homeworks" -> openTabOrMenuSection("homeworks", MenuSection.HOMEWORKS, state)
+            "dashboard", "menu" -> {
                 closeMenuSection()
                 selectMainTabById(cleanTab)
             }
@@ -3678,7 +3771,7 @@ class AppViewModel(
             put("customDisplayName", settings.customDisplayName)
             put("chatPlacement", settings.chatPlacement)
             put("hiddenMenuSections", JSONArray(encodeStringListJson(settings.hiddenMenuSections.sorted())))
-            put("bottomNavOrder", JSONArray(encodeStringListJson(settings.bottomNavOrder)))
+            put("bottomNavTabs", JSONArray(encodeStringListJson(settings.bottomNavOrder)))
             put("hideTips", settings.hideTips)
             put("showRecordedHighlight", settings.showRecordedHighlight)
             put("customWeights", activeWeightsObj)
@@ -3742,10 +3835,29 @@ class AppViewModel(
                 settings.hiddenMenuSections = list.filter { it in HIDEABLE_MENU_SECTION_KEYS }.toSet()
             }
         }
-        obj["bottomNavOrder"]?.let { el ->
+        val tabsEl = obj["bottomNavTabs"]
+        if (tabsEl != null) {
             runCatching {
-                val list = el.jsonArray.mapNotNull { it.jsonPrimitive.content.trim().takeIf { s -> s.isNotEmpty() } }
-                if (list.isNotEmpty()) settings.bottomNavOrder = normalizeBottomNavOrder(list)
+                val list = tabsEl.jsonArray.mapNotNull { it.jsonPrimitive.content.trim().takeIf { s -> s.isNotEmpty() } }
+                if (list.isNotEmpty()) {
+                    val normalized = normalizeBottomNavOrder(list)
+                    settings.bottomNavOrder = normalized
+                    if ("chat" in normalized && settings.chatPlacement != "navbar") {
+                        settings.chatPlacement = "navbar"
+                    } else if ("chat" !in normalized && settings.chatPlacement == "navbar") {
+                        settings.chatPlacement = "menu"
+                    }
+                }
+            }
+        } else {
+            obj["bottomNavOrder"]?.let { el ->
+                runCatching {
+                    val list = el.jsonArray.mapNotNull { it.jsonPrimitive.content.trim().takeIf { s -> s.isNotEmpty() } }
+                    if (list.isNotEmpty()) {
+                        val filtered = if (settings.chatPlacement == "navbar") list else list.filterNot { it == "chat" }
+                        settings.bottomNavOrder = normalizeBottomNavOrder(filtered)
+                    }
+                }
             }
         }
         obj["hideTips"]?.jsonPrimitive?.booleanOrNull?.let { settings.hideTips = it }
@@ -4104,9 +4216,26 @@ class AppViewModel(
                     .filter { it in HIDEABLE_MENU_SECTION_KEYS }
                     .toSet()
             }
-            s.optJSONArray("bottomNavOrder")?.let { arr ->
-                val list = decodeStringListJson(arr.toString())
-                if (list.isNotEmpty()) settings.bottomNavOrder = normalizeBottomNavOrder(list)
+            val backupTabs = s.optJSONArray("bottomNavTabs")
+            if (backupTabs != null) {
+                val list = decodeStringListJson(backupTabs.toString())
+                if (list.isNotEmpty()) {
+                    val normalized = normalizeBottomNavOrder(list)
+                    settings.bottomNavOrder = normalized
+                    if ("chat" in normalized && settings.chatPlacement != "navbar") {
+                        settings.chatPlacement = "navbar"
+                    } else if ("chat" !in normalized && settings.chatPlacement == "navbar") {
+                        settings.chatPlacement = "menu"
+                    }
+                }
+            } else {
+                s.optJSONArray("bottomNavOrder")?.let { arr ->
+                    val list = decodeStringListJson(arr.toString())
+                    if (list.isNotEmpty()) {
+                        val filtered = if (settings.chatPlacement == "navbar") list else list.filterNot { it == "chat" }
+                        settings.bottomNavOrder = normalizeBottomNavOrder(filtered)
+                    }
+                }
             }
             if (s.has("hideTips")) settings.hideTips = s.optBoolean("hideTips", false)
             if (s.has("showRecordedHighlight")) settings.showRecordedHighlight = s.optBoolean("showRecordedHighlight", true)
@@ -4632,5 +4761,6 @@ class AppViewModel(
 
     companion object {
         private const val KEY_SELECTED_PAGE = "selected_main_page"
+        private const val KEY_SELECTED_TAB_ID = "selected_main_tab_id"
     }
 }

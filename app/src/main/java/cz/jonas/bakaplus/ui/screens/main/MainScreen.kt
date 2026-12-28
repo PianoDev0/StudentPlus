@@ -45,12 +45,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.DirectionsBus
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.EventBusy
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -130,6 +137,13 @@ private enum class NavSlot(val id: String, val label: String, val icon: ImageVec
     TIMETABLE("dashboard", "Přehled", Icons.Rounded.Home),
     MARKS("marks", "Známky", Icons.Rounded.School),
     HOMEWORKS("homeworks", "Úkoly", Icons.Rounded.Checklist),
+    KOMENS("komens", "Komens", Icons.Rounded.Email),
+    STRAVA("strava", "Jídelna", Icons.Rounded.Restaurant),
+    TRANSIT("transit", "Spoje", Icons.Rounded.DirectionsBus),
+    ABSENCE("absence", "Absence", Icons.Rounded.EventBusy),
+    HISTORY("history", "Učivo", Icons.Rounded.History),
+    MEASURES("measures", "Opatření", Icons.Rounded.Star),
+    OMLUVENKY("omluvenky", "Omluvenky", Icons.Rounded.EditNote),
     CHAT("chat", "Chat", Icons.AutoMirrored.Rounded.Chat),
     MENU("menu", "Menu", Icons.Rounded.Menu)
 }
@@ -145,13 +159,18 @@ fun MainScreen(
     val windowLayout = LocalWindowLayout.current
     val haptic = LocalHaptic.current
     val qeroState by viewModel.qeroState.collectAsStateWithLifecycle()
-    val showChatInNavbar = !uiState.isGuest && uiState.chatPlacement == "navbar"
 
-    val visibleSlots = remember(uiState.bottomNavOrder, showChatInNavbar) {
+    val visibleSlots = remember(uiState.bottomNavOrder, uiState.isGuest, uiState.canExcuse) {
         val byId = NavSlot.entries.associateBy { it.id }
         uiState.bottomNavOrder
             .mapNotNull { byId[it] }
-            .filter { it != NavSlot.CHAT || showChatInNavbar }
+            .filter { slot ->
+                when (slot) {
+                    NavSlot.CHAT, NavSlot.TRANSIT -> !uiState.isGuest
+                    NavSlot.OMLUVENKY -> uiState.canExcuse
+                    else -> true
+                }
+            }
             .ifEmpty {
                 listOf(NavSlot.TIMETABLE, NavSlot.MARKS, NavSlot.HOMEWORKS, NavSlot.MENU)
             }
@@ -201,20 +220,14 @@ fun MainScreen(
                 val slot = latestVisibleSlots.getOrNull(page)
                 if (slot != null) {
                     activeSlotId = slot.id
-                }
-                if (slot != null && slot != NavSlot.CHAT) {
-                    val mapped = when (slot) {
-                        NavSlot.TIMETABLE -> 0
-                        NavSlot.MARKS -> 1
-                        NavSlot.HOMEWORKS -> 2
-                        NavSlot.MENU -> 3
-                        NavSlot.CHAT -> 3
-                    }
-                    viewModel.selectMainPage(mapped)
+                    viewModel.recordActiveTabId(slot.id)
+                    viewModel.onNavSlotVisited(slot.id)
                 }
                 // Reset subsection when leaving Menu so returning to Menu doesn't reopen a stale sub-tab
                 val activeDeepTab = viewModel.uiState.value.pendingDeepLink?.targetTab
-                val deepLinkTargetsMenu = activeDeepTab == "komens" || activeDeepTab == "absence" || activeDeepTab == "transit" || activeDeepTab == "chat"
+                val deepLinkTargetsMenu = activeDeepTab != null &&
+                    activeDeepTab != "dashboard" &&
+                    latestVisibleSlots.none { it.id == activeDeepTab }
                 if (slot == NavSlot.MENU) {
                     programmaticMenuTarget = false
                 } else if (!programmaticMenuTarget && !deepLinkTargetsMenu && currentMenuSection != MenuSection.MAIN) {
@@ -316,6 +329,20 @@ fun MainScreen(
             }
         }
 
+        val openSectionOrTab: (MenuSection) -> Unit = { section ->
+            val tabIdx = visibleSlots.indexOfFirst { it.id == section.key }
+            if (tabIdx >= 0) {
+                programmaticMenuTarget = false
+                viewModel.closeMenuSection()
+                viewModel.ensureMenuSectionLoaded(section)
+                if (mainPagerState.selectedPage != tabIdx) {
+                    mainPagerState.animateToPage(tabIdx)
+                }
+            } else {
+                openMenuSectionFromAnywhere(section)
+            }
+        }
+
         val onSelectNavIndex: (Int) -> Unit = { idx ->
             val tapped = visibleSlots.getOrNull(idx)
             if (idx != mainPagerState.selectedPage || (tapped == NavSlot.MENU && isInMenuSubview)) {
@@ -382,13 +409,13 @@ fun MainScreen(
                                 when {
                                     activeSlot == NavSlot.CHAT || (isInMenuSubview && uiState.activeMenuSection == MenuSection.CHAT) ->
                                         viewModel.qeroManager.refreshAll(showFeedback = true)
-                                    isInMenuSubview && uiState.activeMenuSection == MenuSection.STRAVA ->
+                                    activeSlot == NavSlot.STRAVA || (isInMenuSubview && uiState.activeMenuSection == MenuSection.STRAVA) ->
                                         viewModel.loadStravaMenu(showFeedback = true)
-                                    isInMenuSubview && uiState.activeMenuSection == MenuSection.HISTORY ->
+                                    activeSlot == NavSlot.HISTORY || (isInMenuSubview && uiState.activeMenuSection == MenuSection.HISTORY) ->
                                         viewModel.loadHistory(showFeedback = true)
-                                    isInMenuSubview && uiState.activeMenuSection == MenuSection.TRANSIT ->
+                                    activeSlot == NavSlot.TRANSIT || (isInMenuSubview && uiState.activeMenuSection == MenuSection.TRANSIT) ->
                                         viewModel.loadTransitConnections(showFeedback = true)
-                                    isInMenuSubview && uiState.activeMenuSection == MenuSection.ABSENCE ->
+                                    activeSlot == NavSlot.ABSENCE || (isInMenuSubview && uiState.activeMenuSection == MenuSection.ABSENCE) ->
                                         viewModel.loadAbsenceDetails(showFeedback = true)
                                     else -> viewModel.refreshAll(silent = false, showFeedback = true)
                                 }
@@ -464,7 +491,7 @@ fun MainScreen(
                                                 uiState = uiState,
                                                 bottomPadding = contentBottomPad,
                                                 onLinkSchool = viewModel::openSchoolLinkSheet,
-                                                onOpenStrava = { openMenuSectionFromAnywhere(MenuSection.STRAVA) }
+                                                onOpenStrava = { openSectionOrTab(MenuSection.STRAVA) }
                                             )
                                         } else {
                                             TimetablePage(
@@ -473,20 +500,12 @@ fun MainScreen(
                                                 bottomPadding = contentBottomPad,
                                                 onLoadWeek = { offset, permanent -> viewModel.loadTimetableWeek(offset, permanent) },
                                                 onTimetableTouchChanged = { touching -> isTouchingTimetable = touching },
-                                                onOpenMarksTab = {
-                                                    val idx = visibleSlots.indexOf(NavSlot.MARKS)
-                                                    if (idx >= 0) mainPagerState.animateToPage(idx)
-                                                },
-                                                onOpenSubjectMarks = { subj ->
-                                                    viewModel.openMarksForSubject(subj)
-                                                },
-                                                onOpenHomeworksTab = {
-                                                    val idx = visibleSlots.indexOf(NavSlot.HOMEWORKS)
-                                                    if (idx >= 0) mainPagerState.animateToPage(idx)
-                                                },
-                                                onOpenTransit = { openMenuSectionFromAnywhere(MenuSection.TRANSIT) },
-                                                onOpenKomens = { openMenuSectionFromAnywhere(MenuSection.KOMENS) },
-                                                onOpenStrava = { openMenuSectionFromAnywhere(MenuSection.STRAVA) },
+                                                onOpenMarksTab = { openSectionOrTab(MenuSection.MARKS) },
+                                                onOpenSubjectMarks = { subj -> viewModel.openMarksForSubject(subj) },
+                                                onOpenHomeworksTab = { openSectionOrTab(MenuSection.HOMEWORKS) },
+                                                onOpenTransit = { openSectionOrTab(MenuSection.TRANSIT) },
+                                                onOpenKomens = { openSectionOrTab(MenuSection.KOMENS) },
+                                                onOpenStrava = { openSectionOrTab(MenuSection.STRAVA) },
                                                 onTogglePrivacyBlur = viewModel::togglePrivacyBlurPeek,
                                                 onToast = viewModel::notifyToast
                                             )
@@ -496,7 +515,7 @@ fun MainScreen(
                                                 uiState = uiState,
                                                 bottomPadding = contentBottomPad,
                                                 onLinkSchool = viewModel::openSchoolLinkSheet,
-                                                onOpenStrava = { openMenuSectionFromAnywhere(MenuSection.STRAVA) }
+                                                onOpenStrava = { openSectionOrTab(MenuSection.STRAVA) }
                                             )
                                         } else {
                                             MarksPage(
@@ -518,7 +537,7 @@ fun MainScreen(
                                                 uiState = uiState,
                                                 bottomPadding = contentBottomPad,
                                                 onLinkSchool = viewModel::openSchoolLinkSheet,
-                                                onOpenStrava = { openMenuSectionFromAnywhere(MenuSection.STRAVA) }
+                                                onOpenStrava = { openSectionOrTab(MenuSection.STRAVA) }
                                             )
                                         } else {
                                             HomeworksPage(
@@ -529,6 +548,90 @@ fun MainScreen(
                                                 mainPageIndex = page
                                             )
                                         }
+                                        NavSlot.KOMENS -> if (needsSchoolLink) {
+                                            UnlinkedSchoolOnboarding(
+                                                uiState = uiState,
+                                                bottomPadding = contentBottomPad,
+                                                onLinkSchool = viewModel::openSchoolLinkSheet,
+                                                onOpenStrava = { openSectionOrTab(MenuSection.STRAVA) }
+                                            )
+                                        } else {
+                                            KomensScreen(
+                                                uiState = uiState,
+                                                viewModel = viewModel,
+                                                bottomPadding = contentBottomPad,
+                                                mainPageIndex = page
+                                            )
+                                        }
+                                        NavSlot.STRAVA -> StravaScreen(
+                                            uiState = uiState,
+                                            viewModel = viewModel,
+                                            bottomPadding = contentBottomPad
+                                        )
+                                        NavSlot.TRANSIT -> TransitScreen(
+                                            uiState = uiState,
+                                            viewModel = viewModel,
+                                            bottomPadding = contentBottomPad,
+                                            mainPageIndex = page
+                                        )
+                                        NavSlot.ABSENCE -> if (needsSchoolLink) {
+                                            UnlinkedSchoolOnboarding(
+                                                uiState = uiState,
+                                                bottomPadding = contentBottomPad,
+                                                onLinkSchool = viewModel::openSchoolLinkSheet,
+                                                onOpenStrava = { openSectionOrTab(MenuSection.STRAVA) }
+                                            )
+                                        } else {
+                                            AbsenceScreen(
+                                                uiState = uiState,
+                                                viewModel = viewModel,
+                                                bottomPadding = contentBottomPad,
+                                                onOpenOmluvenky = { openSectionOrTab(MenuSection.OMLUVENKY) },
+                                                mainPageIndex = page
+                                            )
+                                        }
+                                        NavSlot.HISTORY -> if (needsSchoolLink) {
+                                            UnlinkedSchoolOnboarding(
+                                                uiState = uiState,
+                                                bottomPadding = contentBottomPad,
+                                                onLinkSchool = viewModel::openSchoolLinkSheet,
+                                                onOpenStrava = { openSectionOrTab(MenuSection.STRAVA) }
+                                            )
+                                        } else {
+                                            HistoryScreen(
+                                                uiState = uiState,
+                                                viewModel = viewModel,
+                                                bottomPadding = contentBottomPad
+                                            )
+                                        }
+                                        NavSlot.MEASURES -> if (needsSchoolLink) {
+                                            UnlinkedSchoolOnboarding(
+                                                uiState = uiState,
+                                                bottomPadding = contentBottomPad,
+                                                onLinkSchool = viewModel::openSchoolLinkSheet,
+                                                onOpenStrava = { openSectionOrTab(MenuSection.STRAVA) }
+                                            )
+                                        } else {
+                                            MeasuresScreen(
+                                                uiState = uiState,
+                                                bottomPadding = contentBottomPad
+                                            )
+                                        }
+                                        NavSlot.OMLUVENKY -> if (needsSchoolLink) {
+                                            UnlinkedSchoolOnboarding(
+                                                uiState = uiState,
+                                                bottomPadding = contentBottomPad,
+                                                onLinkSchool = viewModel::openSchoolLinkSheet,
+                                                onOpenStrava = { openSectionOrTab(MenuSection.STRAVA) }
+                                            )
+                                        } else {
+                                            OmluvenkyScreen(
+                                                uiState = uiState,
+                                                viewModel = viewModel,
+                                                bottomPadding = contentBottomPad,
+                                                mainPageIndex = page
+                                            )
+                                        }
                                         NavSlot.CHAT -> QeroChatScreen(
                                             viewModel = viewModel,
                                             bottomPadding = contentBottomPad
@@ -536,7 +639,8 @@ fun MainScreen(
                                         NavSlot.MENU -> MenuSlotContainer(
                                             uiState = uiState,
                                             viewModel = viewModel,
-                                            bottomPadding = contentBottomPad
+                                            bottomPadding = contentBottomPad,
+                                            onOpenStrava = { openSectionOrTab(MenuSection.STRAVA) }
                                         )
                                     }
                                 }
@@ -549,7 +653,7 @@ fun MainScreen(
                 AccountSwitcherSheet(
                     uiState = uiState,
                     viewModel = viewModel,
-                    onOpenStrava = { viewModel.openMenuSection(MenuSection.STRAVA) },
+                    onOpenStrava = { openSectionOrTab(MenuSection.STRAVA) },
                     onOpenMenuTab = {
                         scope.launch {
                             if (mainPagerState.selectedPage != menuIdx) {
@@ -566,8 +670,13 @@ fun MainScreen(
 private fun MenuSlotContainer(
     uiState: AppUiState,
     viewModel: AppViewModel,
-    bottomPadding: PaddingValues
+    bottomPadding: PaddingValues,
+    onOpenStrava: () -> Unit
 ) {
+    val needsSchoolLink = uiState.isBootstrapped &&
+        !uiState.isLoading &&
+        !uiState.isGuest &&
+        uiState.linkedAccounts.isEmpty()
     val activeSection = uiState.activeMenuSection
     val progressState = animateFloatAsState(
         targetValue = if (activeSection == MenuSection.MAIN) 0f else 1f,
@@ -595,6 +704,7 @@ private fun MenuSlotContainer(
                     onOpenSection = viewModel::openMenuSection,
                     onOpenAccountSwitcher = viewModel::openSchoolLinkSheet,
                     onHideSection = { sec -> viewModel.setMenuSectionHidden(sec, true) },
+                    onTogglePinToBottomNav = { sec -> viewModel.toggleBottomNavTab(sec.key) },
                     onHideTips = { viewModel.setHideTips(true) },
                     onToast = { msg, err -> viewModel.notifyToast(msg, err) }
                 )
@@ -613,6 +723,42 @@ private fun MenuSlotContainer(
             ) {
                 when (activeSection) {
                     MenuSection.MAIN -> Unit
+                    MenuSection.MARKS -> if (needsSchoolLink) {
+                        UnlinkedSchoolOnboarding(
+                            uiState = uiState,
+                            bottomPadding = bottomPadding,
+                            onLinkSchool = viewModel::openSchoolLinkSheet,
+                            onOpenStrava = onOpenStrava
+                        )
+                    } else {
+                        MarksPage(
+                            uiState = uiState,
+                            bottomPadding = bottomPadding,
+                            onToggleExcludeMark = viewModel::toggleExcludeMark,
+                            onAddSimulatedMark = viewModel::addSimulatedMark,
+                            onRemoveSimulatedMark = viewModel::removeSimulatedMark,
+                            onResetSimulation = viewModel::resetSubjectSimulation,
+                            onSetCustomWeight = viewModel::setCustomMarkWeight,
+                            onTogglePrivacyBlur = viewModel::togglePrivacyBlurPeek,
+                            onConsumeDeepLink = viewModel::consumeDeepLink,
+                            onToast = viewModel::notifyToast
+                        )
+                    }
+                    MenuSection.HOMEWORKS -> if (needsSchoolLink) {
+                        UnlinkedSchoolOnboarding(
+                            uiState = uiState,
+                            bottomPadding = bottomPadding,
+                            onLinkSchool = viewModel::openSchoolLinkSheet,
+                            onOpenStrava = onOpenStrava
+                        )
+                    } else {
+                        HomeworksPage(
+                            uiState = uiState,
+                            bottomPadding = bottomPadding,
+                            onToggleHomework = viewModel::toggleHomework,
+                            onToast = viewModel::notifyToast
+                        )
+                    }
                     MenuSection.KOMENS -> KomensScreen(uiState, viewModel, bottomPadding)
                     MenuSection.HISTORY -> HistoryScreen(uiState, viewModel, bottomPadding)
                     MenuSection.ABSENCE -> AbsenceScreen(
@@ -648,6 +794,7 @@ private fun MainBottomBar(
     unreadChatCount: Int,
     blurBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop?
 ) {
+    val komensPinned = NavSlot.KOMENS in slots
     NavigationBar(
         color = if (blurBackdrop != null) Color.Transparent else MiuixTheme.colorScheme.surface,
         modifier = if (blurBackdrop != null) {
@@ -664,7 +811,8 @@ private fun MainBottomBar(
         slots.forEachIndexed { idx, slot ->
             val badgeCount = when (slot) {
                 NavSlot.HOMEWORKS -> pendingHomeworkCount
-                NavSlot.MENU -> unreadMessagesCount
+                NavSlot.KOMENS -> unreadMessagesCount
+                NavSlot.MENU -> if (komensPinned) 0 else unreadMessagesCount
                 NavSlot.CHAT -> unreadChatCount
                 else -> 0
             }
@@ -700,6 +848,7 @@ private fun MainNavigationRail(
     val inactiveTint = MiuixTheme.colorScheme.onSurfaceVariantSummary
     val activeBg = activeTint.copy(alpha = if (sem.isDark) 0.12f else 0.08f)
 
+    val komensPinned = NavSlot.KOMENS in slots
     Row(modifier = Modifier.fillMaxHeight()) {
         Column(
             modifier = Modifier
@@ -716,7 +865,8 @@ private fun MainNavigationRail(
                 val selected = selectedPage == idx
                 val badgeCount = when (slot) {
                     NavSlot.HOMEWORKS -> pendingHomeworkCount
-                    NavSlot.MENU -> unreadMessagesCount
+                    NavSlot.KOMENS -> unreadMessagesCount
+                    NavSlot.MENU -> if (komensPinned) 0 else unreadMessagesCount
                     NavSlot.CHAT -> unreadChatCount
                     else -> 0
                 }

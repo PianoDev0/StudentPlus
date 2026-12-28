@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.EditNote
@@ -37,6 +38,8 @@ import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.EventBusy
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Settings
@@ -59,6 +62,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cz.jonas.bakaplus.data.repository.HIDEABLE_MENU_SECTION_KEYS
+import cz.jonas.bakaplus.data.repository.MAX_BOTTOM_NAV_TABS
 import cz.jonas.bakaplus.system.LocalHaptic
 import cz.jonas.bakaplus.ui.components.ContextMenuAction
 import cz.jonas.bakaplus.ui.components.ContextMenuState
@@ -93,6 +98,7 @@ fun MenuPage(
     onOpenSection: (MenuSection) -> Unit,
     onOpenAccountSwitcher: () -> Unit,
     onHideSection: (MenuSection) -> Unit = {},
+    onTogglePinToBottomNav: (MenuSection) -> Unit = {},
     onHideTips: () -> Unit = {},
     onToast: (String, Boolean) -> Unit = { _, _ -> }
 ) {
@@ -122,6 +128,7 @@ fun MenuPage(
     }
     val tiles = remember(
         uiState.unreadMessagesCount,
+        uiState.pendingHomeworkCount,
         uiState.measures.size,
         uiState.stravaSummary.isLinked,
         uiState.stravaSummary.cislo,
@@ -129,11 +136,34 @@ fun MenuPage(
         uiState.isGuest,
         uiState.chatPlacement,
         uiState.hiddenMenuSections,
+        uiState.bottomNavOrder,
         uiState.transitConfig.enabled,
         uiState.transitConfig.fromStop,
         uiState.transitConfig.toStop
     ) {
         buildList {
+            if ("marks" !in uiState.bottomNavOrder) {
+                add(
+                    MenuTile(
+                        title = "Známky",
+                        subtitle = "Přehled známek a průměrů",
+                        icon = Icons.Rounded.School,
+                        tint = Color(0xFF3B82F6),
+                        section = MenuSection.MARKS
+                    )
+                )
+            }
+            if ("homeworks" !in uiState.bottomNavOrder) {
+                add(
+                    MenuTile(
+                        title = "Úkoly",
+                        subtitle = if (uiState.pendingHomeworkCount > 0) "${uiState.pendingHomeworkCount} nesplněných" else "Domácí úkoly",
+                        icon = Icons.Rounded.Checklist,
+                        tint = Color(0xFF14B8A6),
+                        section = MenuSection.HOMEWORKS
+                    )
+                )
+            }
             add(
                 MenuTile(
                     title = "Komens",
@@ -214,7 +244,10 @@ fun MenuPage(
                 )
             }
         }.filter { tile ->
-            tile.section == MenuSection.CHAT || tile.section.key !in uiState.hiddenMenuSections
+            tile.section == MenuSection.CHAT ||
+                tile.section == MenuSection.MARKS ||
+                tile.section == MenuSection.HOMEWORKS ||
+                tile.section.key !in uiState.hiddenMenuSections
         }
     }
 
@@ -263,24 +296,51 @@ fun MenuPage(
                         },
                         onLongClick = {
                             haptic("medium")
-                            contextMenuState = ContextMenuState(
-                                title = tile.title,
-                                subtitle = tile.subtitle,
-                                actions = listOf(
+                            val isPinned = tile.section.key in uiState.bottomNavOrder
+                            val navFull = uiState.bottomNavOrder.size >= MAX_BOTTOM_NAV_TABS
+                            val canHide = tile.section == MenuSection.CHAT || tile.section.key in HIDEABLE_MENU_SECTION_KEYS
+                            val actions = buildList {
+                                add(
                                     ContextMenuAction(
                                         label = "Otevřít",
                                         icon = tile.icon,
                                         primary = true,
                                         onSelect = { onOpenSection(tile.section) }
-                                    ),
-                                    ContextMenuAction(
-                                        label = "Skrýt z menu",
-                                        sublabel = "Znovu zapneš v Nastavení",
-                                        icon = Icons.Rounded.VisibilityOff,
-                                        destructive = true,
-                                        onSelect = { onHideSection(tile.section) }
                                     )
                                 )
+                                add(
+                                    if (isPinned) {
+                                        ContextMenuAction(
+                                            label = "Odebrat ze spodní lišty",
+                                            sublabel = "Zůstane v Menu",
+                                            icon = Icons.Rounded.Remove,
+                                            onSelect = { onTogglePinToBottomNav(tile.section) }
+                                        )
+                                    } else {
+                                        ContextMenuAction(
+                                            label = "Připnout do spodní lišty",
+                                            sublabel = if (navFull) "Spodní lišta je plná ($MAX_BOTTOM_NAV_TABS/$MAX_BOTTOM_NAV_TABS)" else "Rychlý přístup dole",
+                                            icon = Icons.Rounded.PushPin,
+                                            onSelect = { onTogglePinToBottomNav(tile.section) }
+                                        )
+                                    }
+                                )
+                                if (canHide) {
+                                    add(
+                                        ContextMenuAction(
+                                            label = "Skrýt z menu",
+                                            sublabel = "Znovu zapneš v Nastavení",
+                                            icon = Icons.Rounded.VisibilityOff,
+                                            destructive = true,
+                                            onSelect = { onHideSection(tile.section) }
+                                        )
+                                    )
+                                }
+                            }
+                            contextMenuState = ContextMenuState(
+                                title = tile.title,
+                                subtitle = tile.subtitle,
+                                actions = actions
                             )
                         }
                     ) {

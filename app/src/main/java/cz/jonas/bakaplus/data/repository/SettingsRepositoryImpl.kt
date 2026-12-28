@@ -87,7 +87,8 @@ class SettingsRepositoryImpl(context: Context) : SettingsRepository {
             "widget_layout_json",
             "chatPlacement",
             "hiddenMenuSections",
-            "bottomNavOrder"
+            "bottomNavOrder",
+            "bottomNavTabs"
         )
         prefs.edit {
             val all = prefs.all
@@ -208,8 +209,30 @@ class SettingsRepositoryImpl(context: Context) : SettingsRepository {
         }
 
     override var bottomNavOrder: List<String>
-        get() = normalizeBottomNavOrder(decodeStringListJson(readStringScoped("bottomNavOrder", "")))
-        set(value) = writeStringScoped("bottomNavOrder", encodeStringListJson(normalizeBottomNavOrder(value)))
+        get() {
+            val v2Raw = readStringScoped("bottomNavTabs", "")
+            if (v2Raw.isNotBlank()) {
+                val decoded = decodeStringListJson(v2Raw)
+                if (decoded.isNotEmpty()) return normalizeBottomNavOrder(decoded)
+            }
+            val legacyRaw = readStringScoped("bottomNavOrder", "")
+            if (legacyRaw.isNotBlank()) {
+                val decoded = decodeStringListJson(legacyRaw)
+                if (decoded.isNotEmpty()) {
+                    val filtered = if (chatPlacement == "navbar") decoded else decoded.filterNot { it == "chat" }
+                    return normalizeBottomNavOrder(filtered)
+                }
+            }
+            return if (chatPlacement == "navbar") {
+                normalizeBottomNavOrder(listOf("dashboard", "marks", "chat", "homeworks", "menu"))
+            } else {
+                DEFAULT_BOTTOM_NAV_ORDER
+            }
+        }
+        set(value) {
+            val normalized = normalizeBottomNavOrder(value)
+            writeStringScoped("bottomNavTabs", encodeStringListJson(normalized))
+        }
 
     override var savedCentralAccountsJson: String
         get() = prefs.getString("savedCentralAccountsJson", "[]") ?: "[]"

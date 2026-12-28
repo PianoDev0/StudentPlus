@@ -60,6 +60,7 @@ import cz.jonas.bakaplus.ui.components.LocalWindowLayout
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.SubjectIconBadge
+import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
 import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
 import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
 import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
@@ -122,7 +123,8 @@ fun AbsenceScreen(
     uiState: AppUiState,
     viewModel: AppViewModel,
     bottomPadding: PaddingValues,
-    onOpenOmluvenky: () -> Unit
+    onOpenOmluvenky: () -> Unit,
+    mainPageIndex: Int = -1
 ) {
     val sem = LocalStudentColors.current
     val absence = uiState.absence
@@ -175,6 +177,9 @@ fun AbsenceScreen(
     val defaultViewConfig = LocalViewConfiguration.current
     val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.25f)
 
+    if (mainPageIndex >= 0) {
+        SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
+    }
     Box(modifier = Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
         HorizontalPager(

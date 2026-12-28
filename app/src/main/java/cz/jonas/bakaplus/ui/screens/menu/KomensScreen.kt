@@ -110,6 +110,7 @@ import cz.jonas.bakaplus.ui.components.StudentSearchBar
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.matchesSearch
+import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
 import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
 import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
@@ -316,7 +317,8 @@ private fun AnnotatedString.Builder.addAutoLinks(
 fun KomensScreen(
     uiState: AppUiState,
     viewModel: AppViewModel,
-    bottomPadding: PaddingValues
+    bottomPadding: PaddingValues,
+    mainPageIndex: Int = -1
 ) {
     val sem = LocalStudentColors.current
     val haptic = LocalHaptic.current
@@ -425,6 +427,9 @@ fun KomensScreen(
                 }
             )
 
+            if (mainPageIndex >= 0) {
+                SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
+            }
             val defaultViewConfig = LocalViewConfiguration.current
             val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.25f)
             CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {

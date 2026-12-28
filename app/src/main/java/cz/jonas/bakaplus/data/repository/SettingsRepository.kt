@@ -166,7 +166,27 @@ data class DashboardWidgetsPrefs(
     }
 }
 
-val DEFAULT_BOTTOM_NAV_ORDER: List<String> = listOf("dashboard", "marks", "chat", "homeworks", "menu")
+const val MIN_BOTTOM_NAV_TABS = 2
+const val MAX_BOTTOM_NAV_TABS = 5
+
+val REQUIRED_BOTTOM_NAV_TABS: Set<String> = setOf("dashboard", "menu")
+
+val ALL_BOTTOM_NAV_TAB_IDS: List<String> = listOf(
+    "dashboard",
+    "marks",
+    "homeworks",
+    "komens",
+    "strava",
+    "transit",
+    "absence",
+    "history",
+    "measures",
+    "omluvenky",
+    "chat",
+    "menu"
+)
+
+val DEFAULT_BOTTOM_NAV_ORDER: List<String> = listOf("dashboard", "marks", "homeworks", "menu")
 
 val HIDEABLE_MENU_SECTION_KEYS: Set<String> = setOf(
     "komens",
@@ -179,16 +199,22 @@ val HIDEABLE_MENU_SECTION_KEYS: Set<String> = setOf(
 )
 
 fun normalizeBottomNavOrder(raw: List<String>): List<String> {
-    val allowed = DEFAULT_BOTTOM_NAV_ORDER.toSet()
+    val allowed = ALL_BOTTOM_NAV_TAB_IDS.toSet()
     val seen = LinkedHashSet<String>()
     for (id in raw) {
         val clean = id.trim()
         if (clean in allowed) seen.add(clean)
     }
-    for (id in DEFAULT_BOTTOM_NAV_ORDER) {
-        seen.add(id)
+    if (seen.isEmpty()) return DEFAULT_BOTTOM_NAV_ORDER
+    val result = seen.toMutableList()
+    if ("dashboard" !in result) result.add(0, "dashboard")
+    if ("menu" !in result) result.add("menu")
+    while (result.size > MAX_BOTTOM_NAV_TABS) {
+        val removeIdx = result.indexOfLast { it !in REQUIRED_BOTTOM_NAV_TABS }
+        if (removeIdx < 0) break
+        result.removeAt(removeIdx)
     }
-    return seen.toList()
+    return result
 }
 
 fun encodeStringListJson(items: List<String>): String {
