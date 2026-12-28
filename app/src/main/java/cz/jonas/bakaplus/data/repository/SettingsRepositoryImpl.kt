@@ -85,7 +85,9 @@ class SettingsRepositoryImpl(context: Context) : SettingsRepository {
             "widget_show_download_btn",
             "widget_show_transit",
             "widget_layout_json",
-            "chatPlacement"
+            "chatPlacement",
+            "hiddenMenuSections",
+            "bottomNavOrder"
         )
         prefs.edit {
             val all = prefs.all
@@ -195,6 +197,19 @@ class SettingsRepositoryImpl(context: Context) : SettingsRepository {
             else -> "hidden"
         }
         set(value) = writeStringScoped("chatPlacement", if (value in setOf("navbar", "menu", "hidden")) value else "hidden")
+
+    override var hiddenMenuSections: Set<String>
+        get() = decodeStringListJson(readStringScoped("hiddenMenuSections", ""))
+            .filter { it in HIDEABLE_MENU_SECTION_KEYS }
+            .toSet()
+        set(value) {
+            val clean = value.filter { it in HIDEABLE_MENU_SECTION_KEYS }.sorted()
+            writeStringScoped("hiddenMenuSections", encodeStringListJson(clean))
+        }
+
+    override var bottomNavOrder: List<String>
+        get() = normalizeBottomNavOrder(decodeStringListJson(readStringScoped("bottomNavOrder", "")))
+        set(value) = writeStringScoped("bottomNavOrder", encodeStringListJson(normalizeBottomNavOrder(value)))
 
     override var savedCentralAccountsJson: String
         get() = prefs.getString("savedCentralAccountsJson", "[]") ?: "[]"

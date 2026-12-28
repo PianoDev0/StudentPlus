@@ -52,12 +52,17 @@ import cz.jonas.bakaplus.ui.components.ToastTone
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import cz.jonas.bakaplus.data.repository.AppThemeMode
+import cz.jonas.bakaplus.data.repository.DEFAULT_BOTTOM_NAV_ORDER
 import cz.jonas.bakaplus.data.repository.DashboardWidgetSize
 import cz.jonas.bakaplus.data.repository.DashboardWidgetTile
 import cz.jonas.bakaplus.data.repository.DashboardWidgetType
 import cz.jonas.bakaplus.data.repository.DashboardWidgetsPrefs
+import cz.jonas.bakaplus.data.repository.HIDEABLE_MENU_SECTION_KEYS
+import cz.jonas.bakaplus.data.repository.decodeStringListJson
 import cz.jonas.bakaplus.data.repository.decodeWidgetLayoutJson
+import cz.jonas.bakaplus.data.repository.encodeStringListJson
 import cz.jonas.bakaplus.data.repository.encodeWidgetLayoutJson
+import cz.jonas.bakaplus.data.repository.normalizeBottomNavOrder
 import cz.jonas.bakaplus.data.repository.MainTab
 import cz.jonas.bakaplus.data.repository.SettingsRepository
 import cz.jonas.bakaplus.data.repository.SettingsRepositoryImpl
@@ -171,18 +176,30 @@ data class UiMarkSubject(
     val entries: List<UiMarkEntry>
 )
 
-enum class MenuSection(val title: String) {
-    MAIN("Menu"),
-    KOMENS("Komens"),
-    HISTORY("Učivo"),
-    ABSENCE("Absence"),
-    MEASURES("Opatření"),
-    OMLUVENKY("Omluvenky"),
-    STRAVA("Jídelna"),
-    TRANSIT("Spoje"),
-    SETTINGS("Nastavení"),
-    CHAT("Chat")
+enum class MenuSection(val title: String, val key: String) {
+    MAIN("Menu", "main"),
+    KOMENS("Komens", "komens"),
+    HISTORY("Učivo", "history"),
+    ABSENCE("Absence", "absence"),
+    MEASURES("Opatření", "measures"),
+    OMLUVENKY("Omluvenky", "omluvenky"),
+    STRAVA("Jídelna", "strava"),
+    TRANSIT("Spoje", "transit"),
+    SETTINGS("Nastavení", "settings"),
+    CHAT("Chat", "chat");
+
+    companion object {
+        val HIDEABLE_SECTIONS: List<MenuSection> = listOf(
+            KOMENS, HISTORY, ABSENCE, MEASURES, OMLUVENKY, STRAVA, TRANSIT
+        )
+    }
 }
+
+@Immutable
+data class TabNavRequest(
+    val tabId: String,
+    val seq: Long
+)
 
 @Immutable
 data class NotificationDeepLink(
@@ -313,6 +330,8 @@ data class AppUiState(
     val defaultMarksView: String = "subjects",
     val colorMarks: Boolean = false,
     val chatPlacement: String = "hidden",
+    val hiddenMenuSections: Set<String> = emptySet(),
+    val bottomNavOrder: List<String> = DEFAULT_BOTTOM_NAV_ORDER,
     val hapticsEnabled: Boolean = true,
     val enableBlur: Boolean = false,
     val biometricLock: Boolean = false,
@@ -363,6 +382,7 @@ class AppViewModel(
     private var historyJob: Job? = null
     private var transitSearchMainJob: Job? = null
     private var transitSearchPageJob: Job? = null
+    private var switchCentralJob: Job? = null
     private var bootedOffline: Boolean = false
 
     private var rawDashboard: DashboardDataResponse? = null
@@ -640,6 +660,8 @@ class AppViewModel(
             defaultMarksView = settings.defaultMarksView,
             colorMarks = settings.colorMarks,
             chatPlacement = settings.chatPlacement,
+            hiddenMenuSections = settings.hiddenMenuSections,
+            bottomNavOrder = settings.bottomNavOrder,
             hapticsEnabled = settings.hapticsEnabled,
             enableBlur = settings.enableBlur,
             biometricLock = settings.biometricLock,
@@ -667,6 +689,8 @@ class AppViewModel(
                 defaultMarksView = settings.defaultMarksView,
                 colorMarks = settings.colorMarks,
                 chatPlacement = settings.chatPlacement,
+                hiddenMenuSections = settings.hiddenMenuSections,
+                bottomNavOrder = settings.bottomNavOrder,
                 hapticsEnabled = settings.hapticsEnabled,
                 enableBlur = settings.enableBlur,
                 biometricLock = settings.biometricLock,
@@ -772,13 +796,57 @@ class AppViewModel(
         scheduleCloudSettingsSync()
     }
 
+    fun setMenuSectionHidden(section: MenuSection, hidden: Boolean) {
+        if (section == MenuSection.CHAT && hidden) {
+            setChatPlacement("hidden")
+            return
+        }
+        if (section.key !in HIDEABLE_MENU_SECTION_KEYS) return
+        val next = settings.hiddenMenuSections.toMutableSet().apply {
+            if (hidden) add(section.key) else remove(section.key)
+        }.toSet()
+        settings.hiddenMenuSections = next
+        _uiState.update { state ->
+            val nextSection = if (hidden && state.activeMenuSection == section) MenuSection.MAIN else state.activeMenuSection
+            state.copy(hiddenMenuSections = next, activeMenuSection = nextSection)
+        }
+        notifyToast(
+            if (hidden) "${section.title} skryto z menu (zapneš v Nastavení)"
+            else "${section.title} zobrazeno v menu"
+        )
+        scheduleCloudSettingsSync()
+    }
+
+    fun showAllMenuSections() {
+        settings.hiddenMenuSections = emptySet()
+        _uiState.update { it.copy(hiddenMenuSections = emptySet()) }
+        notifyToast("Všechny stránky v Menu zobrazeny")
+        scheduleCloudSettingsSync()
+    }
+
+    fun setBottomNavOrder(order: List<String>, toastMessage: String? = null) {
+        val normalized = normalizeBottomNavOrder(order)
+        settings.bottomNavOrder = normalized
+        _uiState.update { it.copy(bottomNavOrder = normalized) }
+        if (!toastMessage.isNullOrBlank()) notifyToast(toastMessage)
+        scheduleCloudSettingsSync()
+    }
+
+    fun resetBottomNavOrder() {
+        setBottomNavOrder(DEFAULT_BOTTOM_NAV_ORDER, "Výchozí pořadí spodní lišty obnoveno")
+    }
+
     fun initialMainPage(): Int = savedStateHandle[KEY_SELECTED_PAGE] ?: settings.defaultTab.index
 
-    private val _pageRequests = Channel<Int>(Channel.BUFFERED)
-    val pageRequests: Flow<Int> = _pageRequests.receiveAsFlow()
+    fun currentMainTabId(): String = MainTab.fromIndex(savedStateHandle[KEY_SELECTED_PAGE] ?: settings.defaultTab.index).id
 
-    private val _tabIdRequests = Channel<String>(Channel.BUFFERED)
-    val tabIdRequests: Flow<String> = _tabIdRequests.receiveAsFlow()
+    private var nextTabNavSeq = 1L
+    private val _pendingTabNav = MutableStateFlow<TabNavRequest?>(null)
+    val pendingTabNav: StateFlow<TabNavRequest?> = _pendingTabNav.asStateFlow()
+
+    fun consumeTabNavRequest(seq: Long) {
+        _pendingTabNav.update { cur -> if (cur?.seq == seq) null else cur }
+    }
 
     private val _toasts = MutableStateFlow<List<ToastMessage>>(emptyList())
     val toasts: StateFlow<List<ToastMessage>> = _toasts.asStateFlow()
@@ -791,14 +859,11 @@ class AppViewModel(
     }
 
     fun selectMainTabById(tabId: String) {
-        if (tabId == "chat") {
-            _tabIdRequests.trySend("chat")
-            return
+        val normalized = if (tabId == "chat") "chat" else MainTab.fromId(tabId).id
+        if (normalized != "chat") {
+            selectMainPage(MainTab.fromId(normalized).index)
         }
-        val idx = MainTab.fromId(tabId).index
-        selectMainPage(idx)
-        _pageRequests.trySend(idx)
-        _tabIdRequests.trySend(MainTab.fromIndex(idx).id)
+        _pendingTabNav.value = TabNavRequest(normalized, nextTabNavSeq++)
     }
 
     fun openMarksForSubject(subject: String) {
@@ -1227,7 +1292,8 @@ class AppViewModel(
             closeAccountSwitcher()
             return
         }
-        viewModelScope.launch {
+        switchCentralJob?.cancel()
+        switchCentralJob = viewModelScope.launch {
             val isOnline = studentApp.networkMonitor.checkOnlineNow()
             val cachedSession = withContext(Dispatchers.IO) { repo.getCachedSession(userId) }
             val cachedAccId = if (cachedSession != null) resolveAccountId(cachedSession, "") else ""
@@ -1275,6 +1341,7 @@ class AppViewModel(
 
             repo.getSessionMe(target.token)
                 .onSuccess { session ->
+                    if (settings.activeUserId != target.userId) return@onSuccess
                     val accId = resolveAccountId(session, "")
                     settings.activeAccountId = accId
                     customWeightsMap = loadCustomWeights(accId).toMutableMap()
@@ -1291,6 +1358,7 @@ class AppViewModel(
                     notifyToast("Přepnuto na $targetName")
                 }
                 .onFailure { err ->
+                    if (settings.activeUserId != target.userId) return@onFailure
                     _uiState.update { it.copy(isLoading = false, isRefreshing = false, isTimetableLoading = false) }
                     if (cachedSession != null || cachedDash != null || cachedTt != null) {
                         notifyToast("Přepnuto na $targetName (uložená data)")
@@ -1455,6 +1523,7 @@ class AppViewModel(
             _uiState.update { it.copy(authError = "Platnost relace pro @${target.username} vypršela, přihlas se heslem.") }
             return
         }
+        switchCentralJob?.cancel()
         viewModelScope.launch {
             flushAccountData(
                 nextDisplayName = target.displayName.ifBlank { target.username },
@@ -1612,6 +1681,7 @@ class AppViewModel(
         if (accountId == _uiState.value.activeAccountId) return
         val nextAcc = _uiState.value.linkedAccounts.firstOrNull { it.id == accountId }
         val nextName = nextAcc?.name?.ifBlank { nextAcc.username }.orEmpty()
+        switchCentralJob?.cancel()
         viewModelScope.launch {
             flushAccountData(nextDisplayName = nextName)
             settings.activeAccountId = accountId
@@ -3607,6 +3677,8 @@ class AppViewModel(
             put("blurName", settings.blurName)
             put("customDisplayName", settings.customDisplayName)
             put("chatPlacement", settings.chatPlacement)
+            put("hiddenMenuSections", JSONArray(encodeStringListJson(settings.hiddenMenuSections.sorted())))
+            put("bottomNavOrder", JSONArray(encodeStringListJson(settings.bottomNavOrder)))
             put("hideTips", settings.hideTips)
             put("showRecordedHighlight", settings.showRecordedHighlight)
             put("customWeights", activeWeightsObj)
@@ -3663,6 +3735,18 @@ class AppViewModel(
         }
         obj["chatPlacement"]?.jsonPrimitive?.let {
             if (it.isString) settings.chatPlacement = it.content.trim()
+        }
+        obj["hiddenMenuSections"]?.let { el ->
+            runCatching {
+                val list = el.jsonArray.mapNotNull { it.jsonPrimitive.content.trim().takeIf { s -> s.isNotEmpty() } }
+                settings.hiddenMenuSections = list.filter { it in HIDEABLE_MENU_SECTION_KEYS }.toSet()
+            }
+        }
+        obj["bottomNavOrder"]?.let { el ->
+            runCatching {
+                val list = el.jsonArray.mapNotNull { it.jsonPrimitive.content.trim().takeIf { s -> s.isNotEmpty() } }
+                if (list.isNotEmpty()) settings.bottomNavOrder = normalizeBottomNavOrder(list)
+            }
         }
         obj["hideTips"]?.jsonPrimitive?.booleanOrNull?.let { settings.hideTips = it }
         obj["showRecordedHighlight"]?.jsonPrimitive?.booleanOrNull?.let { settings.showRecordedHighlight = it }
@@ -4015,6 +4099,15 @@ class AppViewModel(
             if (s.has("blurName")) settings.blurName = s.optBoolean("blurName", false)
             if (s.has("customDisplayName")) settings.customDisplayName = s.optString("customDisplayName", "").trim().take(48)
             if (s.has("chatPlacement")) settings.chatPlacement = s.optString("chatPlacement", "hidden")
+            s.optJSONArray("hiddenMenuSections")?.let { arr ->
+                settings.hiddenMenuSections = decodeStringListJson(arr.toString())
+                    .filter { it in HIDEABLE_MENU_SECTION_KEYS }
+                    .toSet()
+            }
+            s.optJSONArray("bottomNavOrder")?.let { arr ->
+                val list = decodeStringListJson(arr.toString())
+                if (list.isNotEmpty()) settings.bottomNavOrder = normalizeBottomNavOrder(list)
+            }
             if (s.has("hideTips")) settings.hideTips = s.optBoolean("hideTips", false)
             if (s.has("showRecordedHighlight")) settings.showRecordedHighlight = s.optBoolean("showRecordedHighlight", true)
             if (s.has("includePointMarks")) settings.includePointMarks = s.optBoolean("includePointMarks", false)
@@ -4154,6 +4247,7 @@ class AppViewModel(
     }
 
     fun logout(onLoggedOut: () -> Unit = {}) {
+        switchCentralJob?.cancel()
         viewModelScope.launch {
             settingsSyncJob?.cancel()
             val token = settings.sessionToken
@@ -4201,6 +4295,7 @@ class AppViewModel(
     }
 
     private fun handleExpiredSession() {
+        switchCentralJob?.cancel()
         val token = settings.sessionToken
         val expiredUserId = _uiState.value.centralUser?.id ?: settings.activeUserId
         pruneSavedCentralAccountAfterLogout(expiredUserId, token)

@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -59,8 +60,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cz.jonas.bakaplus.system.LocalHaptic
+import cz.jonas.bakaplus.ui.components.ContextMenuAction
+import cz.jonas.bakaplus.ui.components.ContextMenuState
 import cz.jonas.bakaplus.ui.components.FastCard
 import cz.jonas.bakaplus.ui.components.LocalWindowLayout
+import cz.jonas.bakaplus.ui.components.StudentContextMenuSheet
 import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
@@ -88,12 +92,14 @@ fun MenuPage(
     bottomPadding: PaddingValues,
     onOpenSection: (MenuSection) -> Unit,
     onOpenAccountSwitcher: () -> Unit,
+    onHideSection: (MenuSection) -> Unit = {},
     onHideTips: () -> Unit = {},
     onToast: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val sem = LocalStudentColors.current
     var showWidgetPickerSheet by remember { mutableStateOf(false) }
+    var contextMenuState by remember { mutableStateOf<ContextMenuState?>(null) }
     val pinHomeWidget: (Class<*>, Int) -> Unit = { providerClass, previewLayoutRes ->
         showWidgetPickerSheet = false
         val mgr = AppWidgetManager.getInstance(context)
@@ -122,6 +128,7 @@ fun MenuPage(
         uiState.canExcuse,
         uiState.isGuest,
         uiState.chatPlacement,
+        uiState.hiddenMenuSections,
         uiState.transitConfig.enabled,
         uiState.transitConfig.fromStop,
         uiState.transitConfig.toStop
@@ -206,6 +213,8 @@ fun MenuPage(
                     )
                 )
             }
+        }.filter { tile ->
+            tile.section == MenuSection.CHAT || tile.section.key !in uiState.hiddenMenuSections
         }
     }
 
@@ -251,6 +260,28 @@ fun MenuPage(
                         onClick = {
                             haptic("tick")
                             onOpenSection(tile.section)
+                        },
+                        onLongClick = {
+                            haptic("medium")
+                            contextMenuState = ContextMenuState(
+                                title = tile.title,
+                                subtitle = tile.subtitle,
+                                actions = listOf(
+                                    ContextMenuAction(
+                                        label = "Otevřít",
+                                        icon = tile.icon,
+                                        primary = true,
+                                        onSelect = { onOpenSection(tile.section) }
+                                    ),
+                                    ContextMenuAction(
+                                        label = "Skrýt z menu",
+                                        sublabel = "Znovu zapneš v Nastavení",
+                                        icon = Icons.Rounded.VisibilityOff,
+                                        destructive = true,
+                                        onSelect = { onHideSection(tile.section) }
+                                    )
+                                )
+                            )
                         }
                     ) {
                         Column(
@@ -595,6 +626,11 @@ fun MenuPage(
         }
     }
     }
+
+    StudentContextMenuSheet(
+        state = contextMenuState,
+        onDismiss = { contextMenuState = null }
+    )
 }
 
 @Composable

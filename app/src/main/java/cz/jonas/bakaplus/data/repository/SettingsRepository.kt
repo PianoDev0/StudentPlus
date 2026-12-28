@@ -166,6 +166,50 @@ data class DashboardWidgetsPrefs(
     }
 }
 
+val DEFAULT_BOTTOM_NAV_ORDER: List<String> = listOf("dashboard", "marks", "chat", "homeworks", "menu")
+
+val HIDEABLE_MENU_SECTION_KEYS: Set<String> = setOf(
+    "komens",
+    "history",
+    "absence",
+    "measures",
+    "omluvenky",
+    "strava",
+    "transit"
+)
+
+fun normalizeBottomNavOrder(raw: List<String>): List<String> {
+    val allowed = DEFAULT_BOTTOM_NAV_ORDER.toSet()
+    val seen = LinkedHashSet<String>()
+    for (id in raw) {
+        val clean = id.trim()
+        if (clean in allowed) seen.add(clean)
+    }
+    for (id in DEFAULT_BOTTOM_NAV_ORDER) {
+        seen.add(id)
+    }
+    return seen.toList()
+}
+
+fun encodeStringListJson(items: List<String>): String {
+    val arr = JSONArray()
+    items.forEach { arr.put(it) }
+    return arr.toString()
+}
+
+fun decodeStringListJson(raw: String?): List<String> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return runCatching {
+        val arr = JSONArray(raw)
+        buildList {
+            for (i in 0 until arr.length()) {
+                val v = arr.optString(i).trim()
+                if (v.isNotEmpty()) add(v)
+            }
+        }
+    }.getOrDefault(emptyList())
+}
+
 interface SettingsRepository {
     val prefs: SharedPreferences
 
@@ -189,6 +233,8 @@ interface SettingsRepository {
     var defaultSimWeight: Int
     var widgetsPrefs: DashboardWidgetsPrefs
     var chatPlacement: String
+    var hiddenMenuSections: Set<String>
+    var bottomNavOrder: List<String>
     var savedCentralAccountsJson: String
     var primaryCentralUserId: String
     var autoLoginEnabled: Boolean

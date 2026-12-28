@@ -61,6 +61,7 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckBox
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.DarkMode
@@ -69,17 +70,21 @@ import androidx.compose.material.icons.rounded.DinnerDining
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Eco
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.EventBusy
 import androidx.compose.material.icons.rounded.FreeBreakfast
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LunchDining
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoveToInbox
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
@@ -92,6 +97,7 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.SoupKitchen
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.TouchApp
@@ -136,6 +142,7 @@ import cz.jonas.bakaplus.data.model.StravaDayGroup
 import cz.jonas.bakaplus.data.model.StravaMealItem
 import cz.jonas.bakaplus.data.model.StravaMealStatus
 import cz.jonas.bakaplus.data.repository.AppThemeMode
+import cz.jonas.bakaplus.data.repository.DEFAULT_BOTTOM_NAV_ORDER
 import cz.jonas.bakaplus.data.repository.MainTab
 import cz.jonas.bakaplus.system.DeviceSupport
 import cz.jonas.bakaplus.system.LocalHaptic
@@ -3331,6 +3338,8 @@ fun SettingsScreen(
 
     var showCustomNameSheet by remember { mutableStateOf(false) }
     var customNameDraft by remember { mutableStateOf("") }
+    var showBottomNavSheet by remember { mutableStateOf(false) }
+    var showMenuPagesSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(resendCooldown) {
         if (resendCooldown > 0) {
@@ -3797,6 +3806,45 @@ fun SettingsScreen(
                     options = tabLabels,
                     selectedIndex = selIdx,
                     onSelect = { idx -> viewModel.updateDefaultTab(tabs[idx]) }
+                )
+            }
+            item(key = "row_bottom_nav_order", contentType = "arrow") {
+                val showChatNav = !uiState.isGuest && uiState.chatPlacement == "navbar"
+                val labelMap = mapOf(
+                    "dashboard" to "Přehled",
+                    "marks" to "Známky",
+                    "chat" to "Chat",
+                    "homeworks" to "Úkoly",
+                    "menu" to "Menu"
+                )
+                val activeOrderSummary = remember(uiState.bottomNavOrder, showChatNav) {
+                    uiState.bottomNavOrder
+                        .filter { it != "chat" || showChatNav }
+                        .mapNotNull { labelMap[it] }
+                        .joinToString(" · ")
+                }
+                FastArrowRow(
+                    pos = SettingCardPos.MIDDLE,
+                    icon = Icons.Rounded.SwapHoriz,
+                    title = "Pořadí spodní lišty",
+                    summary = activeOrderSummary,
+                    onClick = { showBottomNavSheet = true }
+                )
+            }
+            item(key = "row_menu_pages", contentType = "arrow") {
+                val visibleHideableKeys = remember(uiState.canExcuse, uiState.isGuest) {
+                    MenuSection.HIDEABLE_SECTIONS.filter { sec ->
+                        (sec != MenuSection.OMLUVENKY || uiState.canExcuse) &&
+                            (sec != MenuSection.TRANSIT || !uiState.isGuest)
+                    }.map { it.key }.toSet()
+                }
+                val hiddenCount = uiState.hiddenMenuSections.count { it in visibleHideableKeys }
+                FastArrowRow(
+                    pos = SettingCardPos.MIDDLE,
+                    icon = Icons.Rounded.GridView,
+                    title = "Stránky v Menu",
+                    summary = if (hiddenCount == 0) "Všechny zobrazeny" else "Skryto: $hiddenCount",
+                    onClick = { showMenuPagesSheet = true }
                 )
             }
             item(key = "row_default_marks", contentType = "dropdown") {
@@ -4666,6 +4714,269 @@ fun SettingsScreen(
     )
 
     val sheetBg = if (sem.isDark) Color.Black else Color.White
+
+    OverlayBottomSheet(
+        show = showBottomNavSheet,
+        title = "Pořadí spodní lišty",
+        backgroundColor = sheetBg,
+        onDismissRequest = { showBottomNavSheet = false }
+    ) {
+        val showChatNav = !uiState.isGuest && uiState.chatPlacement == "navbar"
+        val tabMeta = remember {
+            mapOf(
+                "dashboard" to ("Přehled" to Icons.Rounded.Home),
+                "marks" to ("Známky" to Icons.Rounded.School),
+                "chat" to ("Chat" to Icons.AutoMirrored.Rounded.Chat),
+                "homeworks" to ("Úkoly" to Icons.Rounded.Checklist),
+                "menu" to ("Menu" to Icons.Rounded.Menu)
+            )
+        }
+        val visibleIds = remember(uiState.bottomNavOrder, showChatNav) {
+            uiState.bottomNavOrder.filter { it != "chat" || showChatNav }
+        }
+        val defaultVisibleIds = remember(showChatNav) {
+            DEFAULT_BOTTOM_NAV_ORDER.filter { it != "chat" || showChatNav }
+        }
+        val dividerCol = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
+        val rowBg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color(0xFFF6F7FA)
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(rowBg, RoundedCornerShape(14.dp))
+                    .border(0.75.dp, dividerCol, RoundedCornerShape(14.dp))
+            ) {
+                visibleIds.forEachIndexed { idx, id ->
+                    if (idx > 0) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(0.6.dp)
+                                .background(dividerCol)
+                        )
+                    }
+                    val (label, icon) = tabMeta[id] ?: (id to Icons.Rounded.GridView)
+                    val canMoveUp = idx > 0
+                    val canMoveDown = idx < visibleIds.lastIndex
+                    val swapWith: (Int) -> Unit = { targetIdx ->
+                        val targetId = visibleIds[targetIdx]
+                        val full = uiState.bottomNavOrder.toMutableList()
+                        val fullA = full.indexOf(id)
+                        val fullB = full.indexOf(targetId)
+                        if (fullA >= 0 && fullB >= 0) {
+                            val tmp = full[fullA]
+                            full[fullA] = full[fullB]
+                            full[fullB] = tmp
+                            haptic("tick")
+                            viewModel.setBottomNavOrder(full)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = MiuixTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Text(
+                            text = label,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MiuixTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f))
+                                    .alpha(if (canMoveUp) 1f else 0.3f)
+                                    .clickable(enabled = canMoveUp) { swapWith(idx - 1) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowUp,
+                                    contentDescription = "Nahoru",
+                                    tint = MiuixTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f))
+                                    .alpha(if (canMoveDown) 1f else 0.3f)
+                                    .clickable(enabled = canMoveDown) { swapWith(idx + 1) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "Dolů",
+                                    tint = MiuixTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (visibleIds != defaultVisibleIds) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(rowBg)
+                        .border(0.75.dp, dividerCol, RoundedCornerShape(12.dp))
+                        .clickable {
+                            haptic("tick")
+                            viewModel.resetBottomNavOrder()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Obnovit výchozí",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MiuixTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+    }
+
+    OverlayBottomSheet(
+        show = showMenuPagesSheet,
+        title = "Stránky v Menu",
+        backgroundColor = sheetBg,
+        onDismissRequest = { showMenuPagesSheet = false }
+    ) {
+        val dividerCol = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
+        val rowBg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color(0xFFF6F7FA)
+        val items = remember(uiState.canExcuse, uiState.isGuest) {
+            buildList {
+                add(MenuSection.KOMENS to Icons.Rounded.Email)
+                add(MenuSection.HISTORY to Icons.Rounded.History)
+                add(MenuSection.ABSENCE to Icons.Rounded.EventBusy)
+                add(MenuSection.MEASURES to Icons.Rounded.Star)
+                if (uiState.canExcuse) add(MenuSection.OMLUVENKY to Icons.Rounded.EditNote)
+                add(MenuSection.STRAVA to Icons.Rounded.Restaurant)
+                if (!uiState.isGuest) add(MenuSection.TRANSIT to Icons.Rounded.DirectionsBus)
+            }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Podržením dlaždice v Menu ji můžeš kdykoli skrýt.",
+                fontSize = 12.5.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(rowBg, RoundedCornerShape(14.dp))
+                    .border(0.75.dp, dividerCol, RoundedCornerShape(14.dp))
+            ) {
+                items.forEachIndexed { idx, (section, icon) ->
+                    if (idx > 0) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(0.6.dp)
+                                .background(dividerCol)
+                        )
+                    }
+                    val visible = section.key !in uiState.hiddenMenuSections
+                    val trackColor = if (visible) sem.accentBlue
+                        else if (sem.isDark) Color.White.copy(alpha = 0.16f)
+                        else Color(0xFFCBD5E1)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                haptic("tick")
+                                viewModel.setMenuSectionHidden(section, visible)
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = if (visible) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Text(
+                            text = section.title,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (visible) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(44.dp)
+                                .height(26.dp)
+                                .background(trackColor, pillShape)
+                                .padding(3.dp),
+                            contentAlignment = if (visible) Alignment.CenterEnd else Alignment.CenterStart
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .background(Color.White, CircleShape)
+                            )
+                        }
+                    }
+                }
+            }
+            if (uiState.hiddenMenuSections.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(rowBg)
+                        .border(0.75.dp, dividerCol, RoundedCornerShape(12.dp))
+                        .clickable {
+                            haptic("tick")
+                            viewModel.showAllMenuSections()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Zobrazit vše",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MiuixTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+    }
 
     OverlayBottomSheet(
         show = showCustomNameSheet,

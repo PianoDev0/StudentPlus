@@ -62,7 +62,11 @@ class MainPagerState(
     }
 
     fun animateToPage(targetIndex: Int) {
-        if (targetIndex == selectedPage && abs(pagerState.currentPageOffsetFraction) < 0.001f) return
+        if (targetIndex == selectedPage &&
+            pagerState.currentPage == targetIndex &&
+            pagerState.settledPage == targetIndex &&
+            abs(pagerState.currentPageOffsetFraction) < 0.001f
+        ) return
         navJob?.cancel()
         selectedPage = targetIndex
         isNavigating = true
@@ -85,6 +89,23 @@ class MainPagerState(
                     if (pagerState.currentPage != targetIndex) {
                         selectedPage = pagerState.currentPage
                     }
+                }
+            }
+        }
+    }
+
+    fun snapToPage(targetIndex: Int) {
+        navJob?.cancel()
+        selectedPage = targetIndex
+        isNavigating = false
+        lastChangeWasProgrammatic = true
+        navJob = coroutineScope.launch {
+            val myJob = coroutineContext.job
+            try {
+                pagerState.scrollToPage(targetIndex)
+            } finally {
+                if (navJob == myJob) {
+                    navJob = null
                 }
             }
         }

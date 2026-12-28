@@ -147,98 +147,114 @@ fun MainScreen(
     val qeroState by viewModel.qeroState.collectAsStateWithLifecycle()
     val showChatInNavbar = !uiState.isGuest && uiState.chatPlacement == "navbar"
 
-    val visibleSlots = remember(showChatInNavbar) {
-        if (showChatInNavbar) {
-            // Chat centered in bottom bar (matches Svelte: dashboard, marks, chat, homeworks, menu)
-            listOf(NavSlot.TIMETABLE, NavSlot.MARKS, NavSlot.CHAT, NavSlot.HOMEWORKS, NavSlot.MENU)
-        } else {
-            listOf(NavSlot.TIMETABLE, NavSlot.MARKS, NavSlot.HOMEWORKS, NavSlot.MENU)
-        }
+    val visibleSlots = remember(uiState.bottomNavOrder, showChatInNavbar) {
+        val byId = NavSlot.entries.associateBy { it.id }
+        uiState.bottomNavOrder
+            .mapNotNull { byId[it] }
+            .filter { it != NavSlot.CHAT || showChatInNavbar }
+            .ifEmpty {
+                listOf(NavSlot.TIMETABLE, NavSlot.MARKS, NavSlot.HOMEWORKS, NavSlot.MENU)
+            }
     }
+    val slotsKey = remember(visibleSlots) { visibleSlots.joinToString(",") { it.id } }
 
     val menuIdx = visibleSlots.indexOf(NavSlot.MENU)
     val defaultIdx = remember(visibleSlots, uiState.defaultTab) {
         visibleSlots.indexOfFirst { it.id == uiState.defaultTab.id }.takeIf { it >= 0 } ?: 0
     }
 
-    key(visibleSlots.size) {
-        val safeInitial = remember(visibleSlots.size, initialPage, uiState.activeMenuSection) {
-            if (uiState.activeMenuSection != MenuSection.MAIN) menuIdx
-            else {
-                val desiredId = when (initialPage) {
-                    0 -> NavSlot.TIMETABLE.id
-                    1 -> NavSlot.MARKS.id
-                    2 -> NavSlot.HOMEWORKS.id
-                    else -> NavSlot.MENU.id
-                }
-                visibleSlots.indexOfFirst { it.id == desiredId }.takeIf { it >= 0 } ?: 0
-            }
+    val safeInitial = remember {
+        if (uiState.activeMenuSection != MenuSection.MAIN) menuIdx.coerceAtLeast(0)
+        else {
+            val desiredId = viewModel.currentMainTabId()
+            visibleSlots.indexOfFirst { it.id == desiredId }.takeIf { it >= 0 } ?: 0
         }
-        val pagerState = rememberPagerState(
-            initialPage = safeInitial,
-            pageCount = { visibleSlots.size }
-        )
-        val mainPagerState = rememberMainPagerState(pagerState = pagerState)
-        var activeTouchCount by remember { mutableIntStateOf(0) }
-        var isTouchingTimetable by remember { mutableStateOf(false) }
-        val scope = rememberCoroutineScope()
-        var programmaticMenuTarget by remember { mutableStateOf(false) }
+    }
+    val pagerState = rememberPagerState(
+        initialPage = safeInitial,
+        pageCount = { visibleSlots.size }
+    )
+    val mainPagerState = rememberMainPagerState(pagerState = pagerState)
+    var activeSlotId by remember { mutableStateOf(visibleSlots.getOrNull(safeInitial)?.id ?: NavSlot.TIMETABLE.id) }
+    var activeTouchCount by remember { mutableIntStateOf(0) }
+    var isTouchingTimetable by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var programmaticMenuTarget by remember { mutableStateOf(false) }
 
-        LaunchedEffect(pagerState) {
-            snapshotFlow { pagerState.isScrollInProgress }
-                .distinctUntilChanged()
-                .collect { inProgress ->
-                    if (inProgress) {
-                        mainPagerState.markUserScrollStarted()
-                    }
-                }
-        }
-        EnforcePagerSnap(pagerState = pagerState, isPointerDown = { activeTouchCount > 0 })
-
-        val currentMenuSection by rememberUpdatedState(uiState.activeMenuSection)
-        LaunchedEffect(pagerState, menuIdx) {
-            snapshotFlow { pagerState.settledPage }
-                .distinctUntilChanged()
-                .collect { page ->
-                    val slot = visibleSlots.getOrNull(page)
-                    if (slot != null && slot != NavSlot.CHAT) {
-                        val mapped = when (slot) {
-                            NavSlot.TIMETABLE -> 0
-                            NavSlot.MARKS -> 1
-                            NavSlot.HOMEWORKS -> 2
-                            NavSlot.MENU -> 3
-                            NavSlot.CHAT -> 3
-                        }
-                        viewModel.selectMainPage(mapped)
-                    }
-                    // Reset subsection when leaving Menu so returning to Menu doesn't reopen a stale sub-tab
-                    val activeDeepTab = viewModel.uiState.value.pendingDeepLink?.targetTab
-                    val deepLinkTargetsMenu = activeDeepTab == "komens" || activeDeepTab == "absence" || activeDeepTab == "transit" || activeDeepTab == "chat"
-                    if (page == menuIdx) {
-                        programmaticMenuTarget = false
-                    } else if (!programmaticMenuTarget && !deepLinkTargetsMenu && currentMenuSection != MenuSection.MAIN) {
-                        viewModel.closeMenuSection()
-                    }
-                }
-        }
-        LaunchedEffect(pagerState) {
-            snapshotFlow { pagerState.currentPage }
-                .distinctUntilChanged()
-                .collect { mainPagerState.syncPage() }
-        }
-        val latestVisibleSlots by rememberUpdatedState(visibleSlots)
-        LaunchedEffect(viewModel) {
-            viewModel.tabIdRequests.collect { tabId ->
-                val slots = latestVisibleSlots
-                val idx = slots.indexOfFirst { it.id == tabId }
-                if (idx >= 0 && pagerState.currentPage != idx) {
-                    if (tabId == NavSlot.MENU.id && viewModel.uiState.value.activeMenuSection != MenuSection.MAIN) {
-                        programmaticMenuTarget = true
-                    }
-                    mainPagerState.animateToPage(idx)
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { inProgress ->
+                if (inProgress) {
+                    mainPagerState.markUserScrollStarted()
                 }
             }
+    }
+    EnforcePagerSnap(pagerState = pagerState, isPointerDown = { activeTouchCount > 0 })
+
+    val latestVisibleSlots by rememberUpdatedState(visibleSlots)
+    val currentMenuSection by rememberUpdatedState(uiState.activeMenuSection)
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { page ->
+                val slot = latestVisibleSlots.getOrNull(page)
+                if (slot != null) {
+                    activeSlotId = slot.id
+                }
+                if (slot != null && slot != NavSlot.CHAT) {
+                    val mapped = when (slot) {
+                        NavSlot.TIMETABLE -> 0
+                        NavSlot.MARKS -> 1
+                        NavSlot.HOMEWORKS -> 2
+                        NavSlot.MENU -> 3
+                        NavSlot.CHAT -> 3
+                    }
+                    viewModel.selectMainPage(mapped)
+                }
+                // Reset subsection when leaving Menu so returning to Menu doesn't reopen a stale sub-tab
+                val activeDeepTab = viewModel.uiState.value.pendingDeepLink?.targetTab
+                val deepLinkTargetsMenu = activeDeepTab == "komens" || activeDeepTab == "absence" || activeDeepTab == "transit" || activeDeepTab == "chat"
+                if (slot == NavSlot.MENU) {
+                    programmaticMenuTarget = false
+                } else if (!programmaticMenuTarget && !deepLinkTargetsMenu && currentMenuSection != MenuSection.MAIN) {
+                    viewModel.closeMenuSection()
+                }
+            }
+    }
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.currentPage }
+            .distinctUntilChanged()
+            .collect { mainPagerState.syncPage() }
+    }
+    val pendingTabNav by viewModel.pendingTabNav.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingTabNav, slotsKey) {
+        val req = pendingTabNav ?: return@LaunchedEffect
+        val idx = visibleSlots.indexOfFirst { it.id == req.tabId }
+        viewModel.consumeTabNavRequest(req.seq)
+        if (idx >= 0) {
+            activeSlotId = req.tabId
+            if (req.tabId == NavSlot.MENU.id && viewModel.uiState.value.activeMenuSection != MenuSection.MAIN) {
+                programmaticMenuTarget = true
+            } else if (req.tabId != NavSlot.MENU.id) {
+                programmaticMenuTarget = false
+                if (viewModel.uiState.value.activeMenuSection != MenuSection.MAIN) {
+                    viewModel.closeMenuSection()
+                }
+            }
+            mainPagerState.animateToPage(idx)
         }
+    }
+    LaunchedEffect(slotsKey) {
+        // Pending explicit navigation (e.g. account switch -> dashboard) takes precedence.
+        if (viewModel.pendingTabNav.value != null) return@LaunchedEffect
+        val desiredId = if (currentMenuSection != MenuSection.MAIN) NavSlot.MENU.id else activeSlotId
+        val targetIdx = visibleSlots.indexOfFirst { it.id == desiredId }.takeIf { it >= 0 } ?: 0
+        activeSlotId = visibleSlots[targetIdx].id
+        if (pagerState.currentPage != targetIdx || mainPagerState.selectedPage != targetIdx) {
+            mainPagerState.snapToPage(targetIdx)
+        }
+    }
 
         val defaultViewConfig = LocalViewConfiguration.current
         val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.35f)
@@ -430,17 +446,19 @@ fun MainScreen(
                                 userScrollEnabled = !isInMenuSubview && !isFullscreenChatThread && (!isTouchingTimetable || pagerState.isScrollInProgress),
                                 overscrollEffect = null,
                                 flingBehavior = deliberateFling,
+                                key = { page -> visibleSlots.getOrNull(page)?.id ?: page },
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .padding(top = if (isFullscreenChatThread) 0.dp else innerPadding.calculateTopPadding()),
                                 beyondViewportPageCount = beyondPageCount
                             ) { page ->
                                 CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
+                                    val slot = visibleSlots.getOrNull(page) ?: return@CompositionLocalProvider
                                     val needsSchoolLink = uiState.isBootstrapped &&
                                         !uiState.isLoading &&
                                         !uiState.isGuest &&
                                         uiState.linkedAccounts.isEmpty()
-                                    when (visibleSlots[page]) {
+                                    when (slot) {
                                         NavSlot.TIMETABLE -> if (needsSchoolLink) {
                                             UnlinkedSchoolOnboarding(
                                                 uiState = uiState,
@@ -542,7 +560,6 @@ fun MainScreen(
                 )
             }
         }
-    }
 }
 
 @Composable
@@ -577,6 +594,7 @@ private fun MenuSlotContainer(
                     bottomPadding = bottomPadding,
                     onOpenSection = viewModel::openMenuSection,
                     onOpenAccountSwitcher = viewModel::openSchoolLinkSheet,
+                    onHideSection = { sec -> viewModel.setMenuSectionHidden(sec, true) },
                     onHideTips = { viewModel.setHideTips(true) },
                     onToast = { msg, err -> viewModel.notifyToast(msg, err) }
                 )
