@@ -1,15 +1,14 @@
-**Student+ v3.2.5:**
+**Student+ v3.2.6:**
 
 **Přidáno:**
-- Potvrzení před odebráním nebo odpojením účtu
-- Červená tečka u nenastavených zastávek ve Spojích
-- Otevírání odkazů `/dashboard` a `/login` rovnou v aplikaci
+- Zvýrazňování a otevírání odkazů a e-mailů v Komens
+- Lokální zapamatování posledního otevřeného kontaktu v Qero chatu
 
 **Vylepšeno:**
-- Minimalistické toasty s plynulou animací
-- Přehlednější Spoje na mobilu (sjednocený text, sbalené pokročilé časy, overscroll)
-- Rychlejší reakce při výpadku internetu
+- Zvýraznění zprávy v chatu, na kterou odpovídáš nebo kterou upravuješ
+- „Nastavit zastávky“ z widgetu spojů rovnou otevírá záložku Widget
+- Plynulejší čtení a overscroll v detailu zprávy Komens
 
 **Opraveno:**
-- Chyba zobrazení subtabů při dotyku dvěma prsty
-- Falešné hlášky o offline režimu a timeoutu po deeplinku a znovupřipojení
+- Zaseknutý vertikální scroll v seznamech (Známky, Úkoly, Komens)
+- Duplicitní požadavky Qero chatu při startu aplikace
