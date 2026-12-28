@@ -3324,7 +3324,8 @@ fun SettingsScreen(
     uiState: AppUiState,
     viewModel: AppViewModel,
     bottomPadding: PaddingValues,
-    onOpenRegister: () -> Unit = {}
+    onOpenRegister: () -> Unit = {},
+    onOpenBottomNavEditor: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val sem = LocalStudentColors.current
@@ -3366,7 +3367,6 @@ fun SettingsScreen(
 
     var showCustomNameSheet by remember { mutableStateOf(false) }
     var customNameDraft by remember { mutableStateOf("") }
-    var showBottomNavSheet by remember { mutableStateOf(false) }
     var showMenuPagesSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(resendCooldown) {
@@ -3870,7 +3870,7 @@ fun SettingsScreen(
                     icon = Icons.Rounded.SwapHoriz,
                     title = "Spodní lišta",
                     summary = activeOrderSummary,
-                    onClick = { showBottomNavSheet = true }
+                    onClick = onOpenBottomNavEditor
                 )
             }
             item(key = "row_menu_pages", contentType = "arrow") {
@@ -4758,296 +4758,6 @@ fun SettingsScreen(
     val sheetBg = if (sem.isDark) Color.Black else Color.White
 
     OverlayBottomSheet(
-        show = showBottomNavSheet,
-        title = "Spodní lišta",
-        backgroundColor = sheetBg,
-        onDismissRequest = { showBottomNavSheet = false }
-    ) {
-        val tabMeta = remember {
-            mapOf(
-                "dashboard" to ("Přehled" to Icons.Rounded.Home),
-                "marks" to ("Známky" to Icons.Rounded.School),
-                "homeworks" to ("Úkoly" to Icons.Rounded.Checklist),
-                "komens" to ("Komens" to Icons.Rounded.Email),
-                "strava" to ("Jídelna" to Icons.Rounded.Restaurant),
-                "transit" to ("Spoje" to Icons.Rounded.DirectionsBus),
-                "absence" to ("Absence" to Icons.Rounded.EventBusy),
-                "history" to ("Učivo" to Icons.Rounded.History),
-                "measures" to ("Opatření" to Icons.Rounded.Star),
-                "omluvenky" to ("Omluvenky" to Icons.Rounded.EditNote),
-                "chat" to ("Chat" to Icons.AutoMirrored.Rounded.Chat),
-                "menu" to ("Menu" to Icons.Rounded.Menu)
-            )
-        }
-        val activeIds = remember(uiState.bottomNavOrder, uiState.isGuest, uiState.canExcuse) {
-            uiState.bottomNavOrder.filter { id ->
-                when (id) {
-                    "chat", "transit" -> !uiState.isGuest
-                    "omluvenky" -> uiState.canExcuse
-                    else -> true
-                }
-            }
-        }
-        var draftOrder by remember { mutableStateOf(activeIds) }
-        var draggingId by remember { mutableStateOf<String?>(null) }
-        var dragOffsetY by remember { mutableFloatStateOf(0f) }
-        LaunchedEffect(activeIds, draggingId) {
-            if (draggingId == null) {
-                draftOrder = activeIds
-            }
-        }
-        val availableIds = remember(draftOrder, uiState.isGuest, uiState.canExcuse) {
-            ALL_BOTTOM_NAV_TAB_IDS.filter { id ->
-                id !in draftOrder && when (id) {
-                    "chat", "transit" -> !uiState.isGuest
-                    "omluvenky" -> uiState.canExcuse
-                    else -> true
-                }
-            }
-        }
-        val isFull = draftOrder.size >= MAX_BOTTOM_NAV_TABS
-        val dividerCol = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
-        val rowBg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color(0xFFF6F7FA)
-        val dragRowBg = if (sem.isDark) Color(0xFF23252B) else Color.White
-        val rowHeightDp = 52.dp
-        val rowHeightPx = with(LocalDensity.current) { rowHeightDp.toPx() }
-        val scrollState = rememberScrollState()
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(scrollState, enabled = draggingId == null)
-                .navigationBarsPadding()
-                .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                text = "Aktivní v liště (${draftOrder.size}/$MAX_BOTTOM_NAV_TABS) · tažením změň pořadí",
-                fontSize = 12.5.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-            )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(rowBg, RoundedCornerShape(14.dp))
-                    .border(0.75.dp, dividerCol, RoundedCornerShape(14.dp))
-            ) {
-                draftOrder.forEachIndexed { idx, id ->
-                    androidx.compose.runtime.key(id) {
-                        val (label, icon) = tabMeta[id] ?: (id to Icons.Rounded.GridView)
-                        val isRequired = id in REQUIRED_BOTTOM_NAV_TABS
-                        val isDragging = draggingId == id
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(rowHeightDp)
-                                .zIndex(if (isDragging) 1f else 0f)
-                                .graphicsLayer {
-                                    translationY = if (isDragging) dragOffsetY else 0f
-                                    scaleX = if (isDragging) 1.02f else 1f
-                                    scaleY = if (isDragging) 1.02f else 1f
-                                    shadowElevation = if (isDragging) 12f else 0f
-                                    shape = RoundedCornerShape(if (isDragging) 12.dp else 0.dp)
-                                    clip = isDragging
-                                }
-                                .background(if (isDragging) dragRowBg else Color.Transparent)
-                        ) {
-                            if (idx > 0 && !isDragging) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopCenter)
-                                        .fillMaxWidth()
-                                        .height(0.6.dp)
-                                        .background(dividerCol)
-                                )
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(start = 12.dp, end = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .pointerInput(id) {
-                                            detectVerticalDragGestures(
-                                                onDragStart = {
-                                                    draggingId = id
-                                                    dragOffsetY = 0f
-                                                    haptic("medium")
-                                                },
-                                                onDragEnd = {
-                                                    val finalOrder = draftOrder
-                                                    draggingId = null
-                                                    dragOffsetY = 0f
-                                                    viewModel.setBottomNavOrder(finalOrder)
-                                                },
-                                                onDragCancel = {
-                                                    draggingId = null
-                                                    dragOffsetY = 0f
-                                                    draftOrder = activeIds
-                                                },
-                                                onVerticalDrag = { change, dragAmount ->
-                                                    change.consume()
-                                                    dragOffsetY += dragAmount
-                                                    val curIdx = draftOrder.indexOf(id)
-                                                    if (curIdx >= 0) {
-                                                        val steps = (dragOffsetY / rowHeightPx).roundToInt()
-                                                        val targetIdx = (curIdx + steps).coerceIn(0, draftOrder.lastIndex)
-                                                        if (targetIdx != curIdx) {
-                                                            val next = draftOrder.toMutableList()
-                                                            val moved = next.removeAt(curIdx)
-                                                            next.add(targetIdx, moved)
-                                                            draftOrder = next
-                                                            dragOffsetY -= (targetIdx - curIdx) * rowHeightPx
-                                                            haptic("tick")
-                                                        }
-                                                    }
-                                                }
-                                            )
-                                        },
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DragHandle,
-                                        contentDescription = "Přesunout",
-                                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = if (isDragging) 1f else 0.7f),
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = null,
-                                        tint = MiuixTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                    Text(
-                                        text = label,
-                                        fontSize = 14.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MiuixTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                if (isRequired) {
-                                    Text(
-                                        text = "Pevné",
-                                        fontSize = 11.5.sp,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.7f),
-                                        modifier = Modifier.padding(end = 4.dp)
-                                    )
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(30.dp)
-                                            .clip(CircleShape)
-                                            .background(if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f))
-                                            .clickable {
-                                                val next = draftOrder.filterNot { it == id }
-                                                draftOrder = next
-                                                haptic("tick")
-                                                viewModel.setBottomNavOrder(next)
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = "Odebrat",
-                                            tint = MiuixTheme.colorScheme.onSurface,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if (availableIds.isNotEmpty()) {
-                Text(
-                    text = if (isFull) "Přidat do lišty (plno $MAX_BOTTOM_NAV_TABS/$MAX_BOTTOM_NAV_TABS)" else "Přidat do lišty",
-                    fontSize = 12.5.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                )
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    availableIds.forEach { id ->
-                        val (label, icon) = tabMeta[id] ?: (id to Icons.Rounded.GridView)
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(rowBg)
-                                .border(0.75.dp, dividerCol, RoundedCornerShape(12.dp))
-                                .alpha(if (isFull) 0.45f else 1f)
-                                .clickable(enabled = !isFull) {
-                                    val next = draftOrder.toMutableList()
-                                    val menuPos = next.indexOf("menu")
-                                    if (menuPos >= 0) next.add(menuPos, id) else next.add(id)
-                                    draftOrder = next
-                                    haptic("tick")
-                                    viewModel.setBottomNavOrder(next)
-                                }
-                                .padding(horizontal = 11.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = MiuixTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = label,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MiuixTheme.colorScheme.onSurface
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = "Přidat",
-                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-                    }
-                }
-            }
-            if (activeIds != DEFAULT_BOTTOM_NAV_ORDER) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(42.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(rowBg)
-                        .border(0.75.dp, dividerCol, RoundedCornerShape(12.dp))
-                        .clickable {
-                            haptic("tick")
-                            viewModel.resetBottomNavOrder()
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Obnovit výchozí",
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MiuixTheme.colorScheme.onSurface
-                    )
-                }
-            }
-        }
-    }
-
-    OverlayBottomSheet(
         show = showMenuPagesSheet,
         title = "Stránky v Menu",
         backgroundColor = sheetBg,
@@ -5616,6 +5326,309 @@ private fun DeleteAccountFullscreenDialog(
                             color = subColor
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun BottomNavEditorSheet(
+    show: Boolean,
+    uiState: AppUiState,
+    viewModel: AppViewModel,
+    onDismiss: () -> Unit
+) {
+    val sem = LocalStudentColors.current
+    val haptic = LocalHaptic.current
+    val sheetBg = if (sem.isDark) Color.Black else Color.White
+
+    OverlayBottomSheet(
+        show = show,
+        title = "Spodní lišta",
+        backgroundColor = sheetBg,
+        onDismissRequest = onDismiss
+    ) {
+        val tabMeta = remember {
+            mapOf(
+                "dashboard" to ("Přehled" to Icons.Rounded.Home),
+                "marks" to ("Známky" to Icons.Rounded.School),
+                "homeworks" to ("Úkoly" to Icons.Rounded.Checklist),
+                "komens" to ("Komens" to Icons.Rounded.Email),
+                "strava" to ("Jídelna" to Icons.Rounded.Restaurant),
+                "transit" to ("Spoje" to Icons.Rounded.DirectionsBus),
+                "absence" to ("Absence" to Icons.Rounded.EventBusy),
+                "history" to ("Učivo" to Icons.Rounded.History),
+                "measures" to ("Opatření" to Icons.Rounded.Star),
+                "omluvenky" to ("Omluvenky" to Icons.Rounded.EditNote),
+                "chat" to ("Chat" to Icons.AutoMirrored.Rounded.Chat),
+                "menu" to ("Menu" to Icons.Rounded.Menu)
+            )
+        }
+        val activeIds = remember(uiState.bottomNavOrder, uiState.isGuest, uiState.canExcuse) {
+            uiState.bottomNavOrder.filter { id ->
+                when (id) {
+                    "chat", "transit" -> !uiState.isGuest
+                    "omluvenky" -> uiState.canExcuse
+                    else -> true
+                }
+            }
+        }
+        var draftOrder by remember { mutableStateOf(activeIds) }
+        var draggingId by remember { mutableStateOf<String?>(null) }
+        var dragOffsetY by remember { mutableFloatStateOf(0f) }
+        LaunchedEffect(activeIds, draggingId) {
+            if (draggingId == null) {
+                draftOrder = activeIds
+            }
+        }
+        val availableIds = remember(draftOrder, uiState.isGuest, uiState.canExcuse) {
+            ALL_BOTTOM_NAV_TAB_IDS.filter { id ->
+                id !in draftOrder && when (id) {
+                    "chat", "transit" -> !uiState.isGuest
+                    "omluvenky" -> uiState.canExcuse
+                    else -> true
+                }
+            }
+        }
+        val isFull = draftOrder.size >= MAX_BOTTOM_NAV_TABS
+        val dividerCol = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
+        val rowBg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color(0xFFF6F7FA)
+        val dragRowBg = if (sem.isDark) Color(0xFF23252B) else Color.White
+        val rowHeightDp = 52.dp
+        val rowHeightPx = with(LocalDensity.current) { rowHeightDp.toPx() }
+        val scrollState = rememberScrollState()
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(scrollState, enabled = draggingId == null)
+                .navigationBarsPadding()
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Aktivní v liště (${draftOrder.size}/$MAX_BOTTOM_NAV_TABS) · tažením změň pořadí",
+                fontSize = 12.5.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(rowBg, RoundedCornerShape(14.dp))
+                    .border(0.75.dp, dividerCol, RoundedCornerShape(14.dp))
+            ) {
+                draftOrder.forEachIndexed { idx, id ->
+                    androidx.compose.runtime.key(id) {
+                        val (label, icon) = tabMeta[id] ?: (id to Icons.Rounded.GridView)
+                        val isRequired = id in REQUIRED_BOTTOM_NAV_TABS
+                        val isDragging = draggingId == id
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(rowHeightDp)
+                                .zIndex(if (isDragging) 1f else 0f)
+                                .graphicsLayer {
+                                    translationY = if (isDragging) dragOffsetY else 0f
+                                    scaleX = if (isDragging) 1.02f else 1f
+                                    scaleY = if (isDragging) 1.02f else 1f
+                                    shadowElevation = if (isDragging) 12f else 0f
+                                    shape = RoundedCornerShape(if (isDragging) 12.dp else 0.dp)
+                                    clip = isDragging
+                                }
+                                .background(if (isDragging) dragRowBg else Color.Transparent)
+                        ) {
+                            if (idx > 0 && !isDragging) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .fillMaxWidth()
+                                        .height(0.6.dp)
+                                        .background(dividerCol)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(start = 12.dp, end = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .pointerInput(id) {
+                                            detectVerticalDragGestures(
+                                                onDragStart = {
+                                                    draggingId = id
+                                                    dragOffsetY = 0f
+                                                    haptic("medium")
+                                                },
+                                                onDragEnd = {
+                                                    val finalOrder = draftOrder
+                                                    draggingId = null
+                                                    dragOffsetY = 0f
+                                                    viewModel.setBottomNavOrder(finalOrder)
+                                                },
+                                                onDragCancel = {
+                                                    draggingId = null
+                                                    dragOffsetY = 0f
+                                                    draftOrder = activeIds
+                                                },
+                                                onVerticalDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    dragOffsetY += dragAmount
+                                                    val curIdx = draftOrder.indexOf(id)
+                                                    if (curIdx >= 0) {
+                                                        val steps = (dragOffsetY / rowHeightPx).roundToInt()
+                                                        val targetIdx = (curIdx + steps).coerceIn(0, draftOrder.lastIndex)
+                                                        if (targetIdx != curIdx) {
+                                                            val next = draftOrder.toMutableList()
+                                                            val moved = next.removeAt(curIdx)
+                                                            next.add(targetIdx, moved)
+                                                            draftOrder = next
+                                                            dragOffsetY -= (targetIdx - curIdx) * rowHeightPx
+                                                            haptic("tick")
+                                                        }
+                                                    }
+                                                }
+                                            )
+                                        },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DragHandle,
+                                        contentDescription = "Přesunout",
+                                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = if (isDragging) 1f else 0.7f),
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        tint = MiuixTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                    Text(
+                                        text = label,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MiuixTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (isRequired) {
+                                    Text(
+                                        text = "Pevné",
+                                        fontSize = 11.5.sp,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.7f),
+                                        modifier = Modifier.padding(end = 4.dp)
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(CircleShape)
+                                            .background(if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f))
+                                            .clickable {
+                                                val next = draftOrder.filterNot { it == id }
+                                                draftOrder = next
+                                                haptic("tick")
+                                                viewModel.setBottomNavOrder(next)
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Odebrat",
+                                            tint = MiuixTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (availableIds.isNotEmpty()) {
+                Text(
+                    text = if (isFull) "Přidat do lišty (plno $MAX_BOTTOM_NAV_TABS/$MAX_BOTTOM_NAV_TABS)" else "Přidat do lišty",
+                    fontSize = 12.5.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    availableIds.forEach { id ->
+                        val (label, icon) = tabMeta[id] ?: (id to Icons.Rounded.GridView)
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(rowBg)
+                                .border(0.75.dp, dividerCol, RoundedCornerShape(12.dp))
+                                .alpha(if (isFull) 0.45f else 1f)
+                                .clickable(enabled = !isFull) {
+                                    val next = draftOrder.toMutableList()
+                                    val menuPos = next.indexOf("menu")
+                                    if (menuPos >= 0) next.add(menuPos, id) else next.add(id)
+                                    draftOrder = next
+                                    haptic("tick")
+                                    viewModel.setBottomNavOrder(next)
+                                }
+                                .padding(horizontal = 11.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = label,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MiuixTheme.colorScheme.onSurface
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Přidat",
+                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            if (activeIds != DEFAULT_BOTTOM_NAV_ORDER) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(rowBg)
+                        .border(0.75.dp, dividerCol, RoundedCornerShape(12.dp))
+                        .clickable {
+                            haptic("tick")
+                            viewModel.resetBottomNavOrder()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Obnovit výchozí",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MiuixTheme.colorScheme.onSurface
+                    )
                 }
             }
         }

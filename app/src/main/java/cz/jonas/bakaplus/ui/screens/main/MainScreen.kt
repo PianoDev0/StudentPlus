@@ -100,6 +100,7 @@ import cz.jonas.bakaplus.ui.screens.chat.QeroChatScreen
 import cz.jonas.bakaplus.ui.screens.homeworks.HomeworksPage
 import cz.jonas.bakaplus.ui.screens.marks.MarksPage
 import cz.jonas.bakaplus.ui.screens.menu.AbsenceScreen
+import cz.jonas.bakaplus.ui.screens.menu.BottomNavEditorSheet
 import cz.jonas.bakaplus.ui.screens.menu.HistoryScreen
 import cz.jonas.bakaplus.ui.screens.menu.KomensScreen
 import cz.jonas.bakaplus.ui.screens.menu.MeasuresScreen
@@ -176,6 +177,9 @@ fun MainScreen(
             }
     }
     val slotsKey = remember(visibleSlots) { visibleSlots.joinToString(",") { it.id } }
+    var showBottomNavEditor by remember { mutableStateOf(false) }
+    var syncedSlotsKey by remember { mutableStateOf(slotsKey) }
+    val latestSlotsKey by rememberUpdatedState(slotsKey)
 
     val menuIdx = visibleSlots.indexOf(NavSlot.MENU)
     val defaultIdx = remember(visibleSlots, uiState.defaultTab) {
@@ -218,7 +222,7 @@ fun MainScreen(
             .distinctUntilChanged()
             .collect { page ->
                 val slot = latestVisibleSlots.getOrNull(page)
-                if (slot != null) {
+                if (slot != null && latestSlotsKey == syncedSlotsKey) {
                     activeSlotId = slot.id
                     viewModel.recordActiveTabId(slot.id)
                     viewModel.onNavSlotVisited(slot.id)
@@ -230,7 +234,12 @@ fun MainScreen(
                     latestVisibleSlots.none { it.id == activeDeepTab }
                 if (slot == NavSlot.MENU) {
                     programmaticMenuTarget = false
-                } else if (!programmaticMenuTarget && !deepLinkTargetsMenu && currentMenuSection != MenuSection.MAIN) {
+                } else if (slot != null &&
+                    latestSlotsKey == syncedSlotsKey &&
+                    !programmaticMenuTarget &&
+                    !deepLinkTargetsMenu &&
+                    currentMenuSection != MenuSection.MAIN
+                ) {
                     viewModel.closeMenuSection()
                 }
             }
@@ -260,13 +269,20 @@ fun MainScreen(
     }
     LaunchedEffect(slotsKey) {
         // Pending explicit navigation (e.g. account switch -> dashboard) takes precedence.
-        if (viewModel.pendingTabNav.value != null) return@LaunchedEffect
+        if (viewModel.pendingTabNav.value != null) {
+            syncedSlotsKey = slotsKey
+            return@LaunchedEffect
+        }
         val desiredId = if (currentMenuSection != MenuSection.MAIN) NavSlot.MENU.id else activeSlotId
         val targetIdx = visibleSlots.indexOfFirst { it.id == desiredId }.takeIf { it >= 0 } ?: 0
+        if (currentMenuSection != MenuSection.MAIN) {
+            programmaticMenuTarget = true
+        }
         activeSlotId = visibleSlots[targetIdx].id
         if (pagerState.currentPage != targetIdx || mainPagerState.selectedPage != targetIdx) {
             mainPagerState.snapToPage(targetIdx)
         }
+        syncedSlotsKey = slotsKey
     }
 
         val defaultViewConfig = LocalViewConfiguration.current
@@ -304,7 +320,11 @@ fun MainScreen(
             }
         }
 
-        val activeSlot = visibleSlots.getOrElse(mainPagerState.selectedPage) { NavSlot.TIMETABLE }
+        val activeSlot = if (uiState.activeMenuSection != MenuSection.MAIN) {
+            NavSlot.MENU
+        } else {
+            visibleSlots.getOrElse(mainPagerState.selectedPage) { NavSlot.TIMETABLE }
+        }
         val isInMenuSubview = activeSlot == NavSlot.MENU && uiState.activeMenuSection != MenuSection.MAIN
         val isInChatThread = (activeSlot == NavSlot.CHAT || (isInMenuSubview && uiState.activeMenuSection == MenuSection.CHAT)) &&
             qeroState.isAuthenticated && qeroState.activeChatId != null
@@ -640,7 +660,8 @@ fun MainScreen(
                                             uiState = uiState,
                                             viewModel = viewModel,
                                             bottomPadding = contentBottomPad,
-                                            onOpenStrava = { openSectionOrTab(MenuSection.STRAVA) }
+                                            onOpenStrava = { openSectionOrTab(MenuSection.STRAVA) },
+                                            onOpenBottomNavEditor = { showBottomNavEditor = true }
                                         )
                                     }
                                 }
@@ -662,6 +683,12 @@ fun MainScreen(
                         }
                     }
                 )
+                BottomNavEditorSheet(
+                    show = showBottomNavEditor,
+                    uiState = uiState,
+                    viewModel = viewModel,
+                    onDismiss = { showBottomNavEditor = false }
+                )
             }
         }
 }
@@ -671,7 +698,8 @@ private fun MenuSlotContainer(
     uiState: AppUiState,
     viewModel: AppViewModel,
     bottomPadding: PaddingValues,
-    onOpenStrava: () -> Unit
+    onOpenStrava: () -> Unit,
+    onOpenBottomNavEditor: () -> Unit
 ) {
     val needsSchoolLink = uiState.isBootstrapped &&
         !uiState.isLoading &&
@@ -775,7 +803,8 @@ private fun MenuSlotContainer(
                         uiState = uiState,
                         viewModel = viewModel,
                         bottomPadding = bottomPadding,
-                        onOpenRegister = { viewModel.startAddAccount() }
+                        onOpenRegister = { viewModel.startAddAccount() },
+                        onOpenBottomNavEditor = onOpenBottomNavEditor
                     )
                     MenuSection.CHAT -> QeroChatScreen(viewModel, bottomPadding)
                 }
