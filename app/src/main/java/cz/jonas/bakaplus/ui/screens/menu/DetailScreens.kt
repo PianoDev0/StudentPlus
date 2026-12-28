@@ -490,13 +490,16 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
     var programmaticScrollActive by remember { mutableStateOf(false) }
     var lastScrolledDataRef by remember { mutableStateOf<Any?>(null) }
 
-    LaunchedEffect(Unit) {
-        viewModel.loadStravaCanteens()
-        if (uiState.stravaData == null) viewModel.loadStravaMenu()
-    }
-
     val activeAccount = uiState.linkedAccounts.firstOrNull { it.id == uiState.activeAccountId }
+    val isEdupage = activeAccount?.provider == "edupage"
     val data = uiState.stravaData
+
+    LaunchedEffect(uiState.activeAccountId, uiState.stravaSummary.isLinked, isEdupage) {
+        viewModel.loadStravaCanteens()
+        if (uiState.stravaData == null && (uiState.stravaSummary.isLinked || isEdupage)) {
+            viewModel.loadStravaMenu()
+        }
+    }
     val filteredCanteens = remember(uiState.stravaCanteens, canteenQuery) {
         if (canteenQuery.trim().length < 2) emptyList()
         else uiState.stravaCanteens.filter {
@@ -654,7 +657,9 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
         }
     }
 
-    val needsConnect = showConnectForm || (data == null && !uiState.stravaLoading) || (data != null && !data.linked && !data.available)
+    val canAutoLoad = uiState.stravaSummary.isLinked || isEdupage
+    val isMenuLoading = uiState.stravaLoading && data == null && !showConnectForm && canAutoLoad
+    val needsConnect = showConnectForm || (data == null && !isMenuLoading) || (data != null && !data.linked && !data.available)
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -665,7 +670,7 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
                 .fillMaxSize()
                 .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
         ) {
-        if (uiState.stravaLoading && data == null && !showConnectForm) {
+        if (isMenuLoading) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -674,120 +679,230 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
                 StravaSkeleton()
             }
         } else if (needsConnect) {
+            val isDark = sem.isDark
+            val primaryBg = MiuixTheme.colorScheme.onSurface
+            val primaryFg = if (isDark) Color.Black else Color.White
+            val subtleDivider = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
+            val canSubmit = !uiState.stravaLoading && cislo.isNotBlank() && jmeno.isNotBlank() && heslo.isNotBlank()
+
             LazyColumn(
-                modifier = Modifier.fillMaxSize().overScrollVertical(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .overScrollVertical(),
                 overscrollEffect = null,
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = bottomPadding.calculateBottomPadding() + 20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(
+                    start = 18.dp,
+                    end = 18.dp,
+                    top = 18.dp,
+                    bottom = bottomPadding.calculateBottomPadding() + 28.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 if (showConnectForm && data?.available == true) {
                     item {
-                        Surface(
-                            modifier = Modifier.clickable { showConnectForm = false },
-                            shape = RoundedCornerShape(10.dp),
-                            color = MiuixTheme.colorScheme.surfaceContainerHigh
-                        ) {
-                            Text("← Zpět na EduPage jídelnu", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
-                        }
+                        Text(
+                            text = "← Zpět na EduPage jídelnu",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { showConnectForm = false }
+                                .padding(horizontal = 4.dp, vertical = 4.dp)
+                        )
                     }
                 }
                 item {
-                    FastCard(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .background(Color(0xFFF97316).copy(alpha = 0.16f), RoundedCornerShape(13.dp))
-                                        .border(1.dp, Color(0xFFF97316).copy(alpha = 0.3f), RoundedCornerShape(13.dp)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Rounded.Restaurant, contentDescription = null, tint = Color(0xFFF97316), modifier = Modifier.size(22.dp))
-                                }
-                                Column {
-                                    Text("Připojit Strava.cz", fontSize = 16.sp, fontWeight = FontWeight.Black)
-                                    Text("Objednávání obědů, alergeny a stav konta", fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                                }
-                            }
-                            if (activeAccount?.provider == "edupage" && data?.available == false) {
-                                Text(
-                                    "Tato škola nepoužívá EduPage jídelnu – můžeš připojit Strava.cz.",
-                                    fontSize = 12.sp,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))
-                                        .padding(10.dp)
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .background(
+                                        if (isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.05f),
+                                        RoundedCornerShape(12.dp)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Restaurant,
+                                    contentDescription = null,
+                                    tint = MiuixTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Připojit Strava.cz",
+                                    fontSize = 19.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MiuixTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (isEdupage && data?.available == false) {
+                                        "Škola nepoužívá EduPage jídelnu."
+                                    } else {
+                                        "Přihlas se údaji z jídelny."
+                                    },
+                                    fontSize = 13.sp,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(0.6.dp)
+                                .background(subtleDivider)
+                        )
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             StudentSearchBar(
                                 query = canteenQuery,
                                 onQueryChange = { canteenQuery = it },
-                                placeholder = "Vyhledat jídelnu (město, název, ID)…"
+                                placeholder = "Najít jídelnu podle města nebo ID…"
                             )
-                            filteredCanteens.forEach { c ->
-                                Surface(
+                            if (filteredCanteens.isNotEmpty()) {
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            cislo = c.id
-                                            canteenQuery = ""
-                                        },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MiuixTheme.colorScheme.surfaceContainerHigh
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MiuixTheme.colorScheme.surfaceContainer)
+                                        .border(0.75.dp, subtleDivider, RoundedCornerShape(12.dp))
                                 ) {
-                                    Column(Modifier.padding(10.dp)) {
-                                        Text(c.name, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                        val loc = listOf(c.street, c.city).filter { it.isNotBlank() }.joinToString(", ")
-                                        Text("${if (loc.isNotBlank()) "$loc • " else ""}ID: ${c.id}", fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                    filteredCanteens.forEachIndexed { idx, c ->
+                                        if (idx > 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(0.6.dp)
+                                                    .background(subtleDivider)
+                                            )
+                                        }
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    haptic("tick")
+                                                    cislo = c.id
+                                                    canteenQuery = ""
+                                                }
+                                                .padding(horizontal = 13.dp, vertical = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                                        ) {
+                                            Text(
+                                                text = c.name,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MiuixTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            val loc = listOf(c.street, c.city).filter { it.isNotBlank() }.joinToString(", ")
+                                            Text(
+                                                text = "${if (loc.isNotBlank()) "$loc • " else ""}ID ${c.id}",
+                                                fontSize = 11.5.sp,
+                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Box(Modifier.weight(1f)) {
-                                    TextField(value = cislo, onValueChange = { cislo = it }, label = "ID", modifier = Modifier.fillMaxWidth())
-                                }
-                                Box(Modifier.weight(2f)) {
-                                    TextField(value = jmeno, onValueChange = { jmeno = it }, label = "Uživatel", modifier = Modifier.fillMaxWidth())
-                                }
-                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             TextField(
-                                value = heslo,
-                                onValueChange = { heslo = it },
-                                label = "Heslo",
-                                visualTransformation = PasswordVisualTransformation(),
-                                modifier = Modifier.fillMaxWidth()
+                                value = cislo,
+                                onValueChange = { cislo = it },
+                                label = "ID jídelny",
+                                modifier = Modifier.weight(1f)
                             )
+                            TextField(
+                                value = jmeno,
+                                onValueChange = { jmeno = it },
+                                label = "Uživatel",
+                                modifier = Modifier.weight(1.7f)
+                            )
+                        }
+
+                        TextField(
+                            value = heslo,
+                            onValueChange = { heslo = it },
+                            label = "Heslo",
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Spacer(Modifier.height(2.dp))
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (canSubmit) primaryBg else primaryBg.copy(alpha = 0.25f))
+                                .clickable(enabled = !uiState.stravaLoading) {
+                                    haptic("tick")
+                                    viewModel.connectStrava(cislo, jmeno, heslo)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (uiState.stravaLoading) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CircularProgressIndicator(
+                                        size = 16.dp,
+                                        strokeWidth = 2.dp
+                                    )
+                                    Text(
+                                        text = "Připojuji…",
+                                        color = primaryFg,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = "Připojit účet",
+                                    color = if (canSubmit) primaryFg else primaryFg.copy(alpha = 0.65f),
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp
+                                )
+                            }
+                        }
+
+                        if (isEdupage) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(Color(0xFFF97316).copy(alpha = 0.2f), RoundedCornerShape(12.dp))
-                                    .border(1.dp, Color(0xFFF97316).copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                                    .clickable(enabled = !uiState.stravaLoading) { viewModel.connectStrava(cislo, jmeno, heslo) }
-                                    .padding(vertical = 13.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = if (uiState.stravaLoading) "Připojuji…" else "Přihlásit a propojit účet",
-                                    color = Color(0xFFFB923C),
-                                    fontWeight = FontWeight.Black,
-                                    fontSize = 13.5.sp
-                                )
-                            }
-                            if (activeAccount?.provider == "edupage") {
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth().clickable(enabled = !uiState.stravaLoading) {
+                                    .height(42.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MiuixTheme.colorScheme.surfaceContainer)
+                                    .border(0.75.dp, subtleDivider, RoundedCornerShape(12.dp))
+                                    .clickable(enabled = !uiState.stravaLoading) {
+                                        haptic("tick")
                                         showConnectForm = false
                                         viewModel.loadStravaMenu(preferEdupage = true)
                                     },
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MiuixTheme.colorScheme.surfaceContainerHigh
-                                ) {
-                                    Box(Modifier.padding(vertical = 11.dp), contentAlignment = Alignment.Center) {
-                                        Text("Načíst jídelnu z EduPage", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                }
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Načíst jídelnu z EduPage",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MiuixTheme.colorScheme.onSurface
+                                )
                             }
                         }
                     }

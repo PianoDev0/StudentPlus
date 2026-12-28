@@ -705,7 +705,13 @@ class AppViewModel(
                 }
             }
             MenuSection.HISTORY -> if (_uiState.value.historySubjects.isEmpty()) loadHistory()
-            MenuSection.STRAVA -> if (_uiState.value.stravaData == null) loadStravaMenu()
+            MenuSection.STRAVA -> {
+                val st = _uiState.value
+                val activeProvider = st.linkedAccounts.firstOrNull { it.id == st.activeAccountId }?.provider ?: "bakalari"
+                if (st.stravaData == null && (st.stravaSummary.isLinked || activeProvider == "edupage")) {
+                    loadStravaMenu()
+                }
+            }
             MenuSection.TRANSIT -> {
                 val cfg = _uiState.value.transitConfig
                 if (cfg.fromStop != null && cfg.toStop != null && _uiState.value.transitConnections.isEmpty()) {
@@ -3249,14 +3255,28 @@ class AppViewModel(
         val token = settings.sessionToken
         val accountId = _uiState.value.activeAccountId
         if (token.isBlank() || accountId.isBlank()) return
+        val initialProvider = _uiState.value.linkedAccounts
+            .firstOrNull { it.id == accountId }?.provider ?: "bakalari"
+        val initialCanHaveMenu = preferEdupage || _uiState.value.stravaSummary.isLinked || initialProvider == "edupage"
+        if (!initialCanHaveMenu && !showFeedback) {
+            _uiState.update { it.copy(stravaLoading = false) }
+            return
+        }
         viewModelScope.launch {
-            _uiState.update { it.copy(stravaLoading = true) }
+            if (initialCanHaveMenu) {
+                _uiState.update { it.copy(stravaLoading = true) }
+            }
             val activeProvider = _uiState.value.linkedAccounts
                 .firstOrNull { it.id == accountId }?.provider ?: "bakalari"
             val summary = repo.getStravaStatus(token).getOrNull() ?: _uiState.value.stravaSummary
             val useEdupage = preferEdupage || (!summary.isLinked && activeProvider == "edupage")
             if (_uiState.value.activeAccountId != accountId) return@launch
             _uiState.update { it.copy(stravaSummary = summary) }
+            if (!summary.isLinked && !useEdupage) {
+                _uiState.update { it.copy(stravaData = null, stravaLoading = false, stravaChanges = emptyMap()) }
+                if (showFeedback) notifyToast("Strava.cz není k účtu připojena")
+                return@launch
+            }
             repo.fetchStravaMenu(token, accountId, preferEdupage = useEdupage)
                 .onSuccess { data ->
                     if (_uiState.value.activeAccountId != accountId) return@onSuccess
