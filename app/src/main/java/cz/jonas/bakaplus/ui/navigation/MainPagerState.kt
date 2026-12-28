@@ -149,7 +149,7 @@ fun Modifier.enforceHorizontalSwipeAngle(
             val absX = abs(dx)
             val absY = abs(dy)
             if (state == 0) {
-                if (absY > baseSlop * 0.9f && absY > absX * 1.15f) {
+                if (absY > baseSlop * 1.12f && absY > absX * 1.15f) {
                     state = -1
                 } else if (absX > baseSlop * minHorizontalSlopMultiplier && absX >= absY * minAxisRatio) {
                     state = 1
@@ -157,7 +157,9 @@ fun Modifier.enforceHorizontalSwipeAngle(
             } else if (state == -1 && absX > absY * 1.35f) {
                 state = 0
             }
-            if (state == -1 && absY >= absX * 1.1f && !change.isConsumed) {
+            // Only consume when horizontal movement is actually approaching the pager's touchSlop
+            // so we never abort a child LazyColumn waiting on PointerEventPass.Final during vertical scrolls.
+            if (state == -1 && absX > baseSlop * 0.6f && absY >= absX * 1.1f && !change.isConsumed) {
                 change.consume()
             }
         }
