@@ -1,6 +1,10 @@
 package cz.jonas.bakaplus.ui.screens.menu
 
 import android.content.Intent
+import android.graphics.Typeface
+import android.text.style.StyleSpan
+import android.text.style.URLSpan
+import android.text.style.UnderlineSpan
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -78,15 +82,23 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.text.HtmlCompat
 import cz.jonas.bakaplus.system.LocalHaptic
 import cz.jonas.bakaplus.ui.components.ContextMenuAction
 import cz.jonas.bakaplus.ui.components.ContextMenuState
@@ -139,6 +151,167 @@ private fun komensAvatarTint(name: String): Color {
     return komensAvatarColors[h % komensAvatarColors.size]
 }
 
+private val komensAutoLinkRegex = Regex(
+    """((?:https?://|www\.)[^\s<>"')\]}]+|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})""",
+    RegexOption.IGNORE_CASE
+)
+
+private fun normalizeKomensUrl(raw: String?): String? {
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.isBlank()) return null
+    val lower = trimmed.lowercase()
+    return when {
+        lower.startsWith("https://") || lower.startsWith("http://") ||
+            lower.startsWith("mailto:") || lower.startsWith("tel:") -> trimmed
+        lower.startsWith("www.") -> "https://$trimmed"
+        trimmed.contains("@") && !trimmed.contains("://") && !trimmed.contains(' ') -> "mailto:$trimmed"
+        else -> null
+    }
+}
+
+private fun trimUrlTrailingPunctuation(match: String): String {
+    var end = match.length
+    while (end > 0) {
+        val ch = match[end - 1]
+        if (ch == '.' || ch == ',' || ch == '!' || ch == '?' || ch == ';' || ch == ':' || ch == '…') {
+            end--
+        } else if (ch == ')') {
+            val prefix = match.substring(0, end)
+            if (prefix.count { it == ')' } > prefix.count { it == '(' }) end-- else break
+        } else {
+            break
+        }
+    }
+    return match.substring(0, end)
+}
+
+private fun buildKomensAnnotatedText(
+    rawHtml: String,
+    fallbackPlain: String,
+    linkColor: Color,
+    onOpenLink: (String) -> Unit
+): AnnotatedString {
+    if (rawHtml.isBlank()) {
+        if (fallbackPlain.isBlank()) return AnnotatedString("")
+        return buildAnnotatedString {
+            append(fallbackPlain)
+            addAutoLinks(fallbackPlain, emptyList(), linkColor, onOpenLink)
+        }
+    }
+
+    val spanned = HtmlCompat.fromHtml(rawHtml, HtmlCompat.FROM_HTML_MODE_COMPACT)
+    val rawText = spanned.toString()
+    val start = rawText.indexOfFirst { !it.isWhitespace() }
+    if (start < 0) return AnnotatedString("")
+    val end = rawText.indexOfLast { !it.isWhitespace() } + 1
+
+    // Map original Spanned offsets onto the trimmed/collapsed text so URLSpan and style ranges stay accurate.
+    val origToClean = IntArray(rawText.length + 1)
+    val sb = StringBuilder(end - start)
+    var newlineRun = 0
+    for (i in rawText.indices) {
+        origToClean[i] = sb.length
+        if (i in start until end) {
+            val ch = rawText[i]
+            if (ch == '\n') {
+                newlineRun++
+                if (newlineRun <= 2) sb.append(ch)
+            } else {
+                newlineRun = 0
+                sb.append(ch)
+            }
+        }
+    }
+    origToClean[rawText.length] = sb.length
+    val cleanText = sb.toString()
+    val linkStyles = TextLinkStyles(
+        style = SpanStyle(
+            color = linkColor,
+            textDecoration = TextDecoration.Underline,
+            fontWeight = FontWeight.Medium
+        )
+    )
+
+    return buildAnnotatedString {
+        append(cleanText)
+
+        for (span in spanned.getSpans(0, spanned.length, StyleSpan::class.java)) {
+            val s = origToClean[spanned.getSpanStart(span).coerceIn(0, rawText.length)]
+            val e = origToClean[spanned.getSpanEnd(span).coerceIn(0, rawText.length)]
+            if (s < e) {
+                when (span.style) {
+                    Typeface.BOLD -> addStyle(SpanStyle(fontWeight = FontWeight.Bold), s, e)
+                    Typeface.ITALIC -> addStyle(SpanStyle(fontStyle = FontStyle.Italic), s, e)
+                    Typeface.BOLD_ITALIC -> addStyle(
+                        SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic),
+                        s,
+                        e
+                    )
+                }
+            }
+        }
+
+        for (span in spanned.getSpans(0, spanned.length, UnderlineSpan::class.java)) {
+            val s = origToClean[spanned.getSpanStart(span).coerceIn(0, rawText.length)]
+            val e = origToClean[spanned.getSpanEnd(span).coerceIn(0, rawText.length)]
+            if (s < e) addStyle(SpanStyle(textDecoration = TextDecoration.Underline), s, e)
+        }
+
+        val existingLinkRanges = mutableListOf<IntRange>()
+        for (span in spanned.getSpans(0, spanned.length, URLSpan::class.java)) {
+            val safeUrl = normalizeKomensUrl(span.url) ?: continue
+            val s = origToClean[spanned.getSpanStart(span).coerceIn(0, rawText.length)]
+            val e = origToClean[spanned.getSpanEnd(span).coerceIn(0, rawText.length)]
+            if (s < e) {
+                existingLinkRanges.add(s until e)
+                addLink(
+                    url = LinkAnnotation.Url(
+                        url = safeUrl,
+                        styles = linkStyles,
+                        linkInteractionListener = { onOpenLink(safeUrl) }
+                    ),
+                    start = s,
+                    end = e
+                )
+            }
+        }
+
+        addAutoLinks(cleanText, existingLinkRanges, linkColor, onOpenLink)
+    }
+}
+
+private fun AnnotatedString.Builder.addAutoLinks(
+    text: String,
+    existingRanges: List<IntRange>,
+    linkColor: Color,
+    onOpenLink: (String) -> Unit
+) {
+    val linkStyles = TextLinkStyles(
+        style = SpanStyle(
+            color = linkColor,
+            textDecoration = TextDecoration.Underline,
+            fontWeight = FontWeight.Medium
+        )
+    )
+    for (match in komensAutoLinkRegex.findAll(text)) {
+        val cleaned = trimUrlTrailingPunctuation(match.value)
+        if (cleaned.isEmpty()) continue
+        val s = match.range.first
+        val e = s + cleaned.length
+        if (existingRanges.any { s <= it.last && e > it.first }) continue
+        val safeUrl = normalizeKomensUrl(cleaned) ?: continue
+        addLink(
+            url = LinkAnnotation.Url(
+                url = safeUrl,
+                styles = linkStyles,
+                linkInteractionListener = { onOpenLink(safeUrl) }
+            ),
+            start = s,
+            end = e
+        )
+    }
+}
+
 @Composable
 fun KomensScreen(
     uiState: AppUiState,
@@ -150,6 +323,7 @@ fun KomensScreen(
     val windowLayout = LocalWindowLayout.current
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     var contextMenuState by remember { mutableStateOf<ContextMenuState?>(null) }
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
     val subPagerCtrl = rememberSyncedPagerController(pagerState)
@@ -523,20 +697,19 @@ fun KomensScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
+                        .overScrollVertical()
                         .verticalScroll(rememberScrollState(), overscrollEffect = null)
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        SelectionContainer {
-                            Text(
-                                text = m.raw.subject.ifBlank { "Zpráva" },
-                                fontSize = 21.sp,
-                                lineHeight = 27.sp,
-                                fontWeight = FontWeight.Black,
-                                color = MiuixTheme.colorScheme.onSurface
-                            )
-                        }
+                        Text(
+                            text = m.raw.subject.ifBlank { "Zpráva" },
+                            fontSize = 21.sp,
+                            lineHeight = 27.sp,
+                            fontWeight = FontWeight.Black,
+                            color = MiuixTheme.colorScheme.onSurface
+                        )
                         val party = if (m.raw.sender.isNotBlank()) "Od: ${m.raw.sender}"
                         else if (m.raw.receiver.isNotBlank()) "Komu: ${m.raw.receiver}"
                         else "Komens"
@@ -623,6 +796,18 @@ fun KomensScreen(
                         }
                     }
 
+                    val bodyAnnotated = remember(m.raw.text, m.plainFull, sem.accentBlue) {
+                        buildKomensAnnotatedText(
+                            rawHtml = m.raw.text,
+                            fallbackPlain = m.plainFull,
+                            linkColor = sem.accentBlue,
+                            onOpenLink = { url ->
+                                haptic("tick")
+                                runCatching { uriHandler.openUri(url) }
+                                    .onFailure { viewModel.notifyToast("Odkaz se nepodařilo otevřít", true) }
+                            }
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -632,7 +817,7 @@ fun KomensScreen(
                     ) {
                         SelectionContainer {
                             Text(
-                                text = m.plainFull.ifBlank { "(Bez textu)" },
+                                text = if (bodyAnnotated.isNotEmpty()) bodyAnnotated else AnnotatedString("(Bez textu)"),
                                 fontSize = 14.5.sp,
                                 lineHeight = 22.sp,
                                 color = MiuixTheme.colorScheme.onSurface
