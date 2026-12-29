@@ -1246,9 +1246,9 @@ fun TabletWidgetEditorDialog(
                                 val dayColWidth = 40.dp
                                 val availForRows = maxHeight - headerHeight - (gapDp * rowCount)
                                 val cellSizeDp = (availForRows / rowCount).coerceIn(48.dp, 128.dp)
-                                val dayBg = if (sem.isDark) Color(0xFF141418) else Color(0xFFF1F5F9)
-                                val hdrBg = if (sem.isDark) Color(0xFF232329) else Color(0xFFF1F5F9)
-                                val lessonBg = if (sem.isDark) Color(0xFF1A1A20) else Color(0xFFF8FAFC)
+                                val dayBg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color(0xFFF1F5F9)
+                                val hdrBg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainerHigh else Color(0xFFF1F5F9)
+                                val lessonBg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainerHighest else Color(0xFFF8FAFC)
 
                                 if (cols.isEmpty() || rows.isEmpty()) {
                                     val fallbackShorts = listOf("Po", "Út", "St", "Čt", "Pá")

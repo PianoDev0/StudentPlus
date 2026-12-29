@@ -1358,7 +1358,7 @@ private fun KomensComposeSheet(
                             expanded = recipientsDropdownOpen,
                             onDismissRequest = { recipientsDropdownOpen = false },
                             shape = RoundedCornerShape(16.dp),
-                            containerColor = if (sem.isDark) Color(0xFF18181D) else Color.White,
+                            containerColor = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color.White,
                             border = BorderStroke(1.dp, borderCol),
                             modifier = Modifier
                                 .widthIn(min = 250.dp, max = 340.dp)

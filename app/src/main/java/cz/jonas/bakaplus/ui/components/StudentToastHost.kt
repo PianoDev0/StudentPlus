@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 enum class ToastTone { INFO, SUCCESS, ERROR }
 
@@ -87,7 +88,7 @@ private fun StudentToastPill(
     onDismiss: () -> Unit
 ) {
     val sem = LocalStudentColors.current
-    val bg = if (sem.isDark) Color(0xFF16161B) else Color.White
+    val bg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color.White
     val border = if (sem.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f)
     val contentColor = if (sem.isDark) Color.White else Color(0xFF0F172A)
     val icon = when (toast.tone) {

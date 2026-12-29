@@ -956,7 +956,7 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
                                     isToday && isActive -> sem.accentBlue
                                     isToday -> sem.accentBlue.copy(alpha = 0.80f)
                                     isActive -> if (sem.isDark) sem.accentBlue.copy(alpha = 0.22f) else Color(0xFFDBEAFE)
-                                    else -> if (sem.isDark) Color(0xFF1E1E24) else Color(0xFFF8FAFC)
+                                    else -> if (sem.isDark) MiuixTheme.colorScheme.surfaceContainerHigh else Color(0xFFF8FAFC)
                                 }
                                 val tileBorder = when {
                                     isToday -> sem.accentBlue
@@ -1384,7 +1384,7 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
         }
 
         if (uiState.stravaChanges.isNotEmpty()) {
-            val floatingBg = if (sem.isDark) Color(0xFF141418) else Color.White
+            val floatingBg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainerHigh else Color.White
             val floatingBorder = if (sem.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.10f)
             val kontoColor = if (liveKonto < 0.0) sem.danger else MiuixTheme.colorScheme.onSurface
             val kontoFormatted = String.format(Locale.US, "%.2f Kč", liveKonto).replace(".", ",")
@@ -1874,7 +1874,7 @@ fun OmluvenkyScreen(
         )
     }
 
-    val cardBg = if (sem.isDark) Color(0xFF0E0E10) else MiuixTheme.colorScheme.surfaceContainer
+    val cardBg = MiuixTheme.colorScheme.surfaceContainer
     val subtleBorder = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
     val chipNeutralBg = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.055f)
     val selectedBg = if (sem.isDark) Color.White else Color.Black
@@ -5004,7 +5004,7 @@ private fun TextField(
     visualTransformation: VisualTransformation = VisualTransformation.None
 ) {
     val sem = LocalStudentColors.current
-    val bg = if (sem.isDark) Color(0xFF141418) else Color.White
+    val bg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color.White
     val border = if (sem.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.10f)
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (label.isNotBlank()) {
@@ -5392,8 +5392,8 @@ fun BottomNavEditorSheet(
         val isFull = draftOrder.size >= MAX_BOTTOM_NAV_TABS
         val dividerCol = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
         val rowBg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color(0xFFF6F7FA)
-        val dragRowBg = if (sem.isDark) Color(0xFF23252B) else Color.White
-        val previewBg = if (sem.isDark) Color(0xFF101114) else Color(0xFFF1F3F7)
+        val dragRowBg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainerHighest else Color.White
+        val previewBg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color(0xFFF1F3F7)
         val activePillBg = if (sem.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
         val rowHeightDp = 52.dp
         val rowHeightPx = with(LocalDensity.current) { rowHeightDp.toPx() }

@@ -1125,7 +1125,7 @@ private fun UnlinkedSchoolOnboarding(
         ?: uiState.centralUser?.username?.takeIf { it.isNotBlank() }
     val titleColor = if (isDark) Color.White else Color(0xFF18181B)
     val subColor = if (isDark) Color.White.copy(alpha = 0.56f) else Color(0xFF71717A)
-    val cardBg = if (isDark) Color(0xFF141418) else Color.White
+    val cardBg = if (isDark) MiuixTheme.colorScheme.surfaceContainer else Color.White
     val cardBorder = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
     val primaryBg = if (isDark) Color.White else Color(0xFF18181B)
     val primaryFg = if (isDark) Color(0xFF09090B) else Color.White

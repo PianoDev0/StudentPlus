@@ -238,6 +238,7 @@ fun TimetablePage(
 
     val onSurface = MiuixTheme.colorScheme.onSurface
     val baseCardSurface = MiuixTheme.colorScheme.surfaceContainer
+    val elevatedCardSurface = MiuixTheme.colorScheme.surfaceContainerHigh
     val precomputedRows = remember(
         grid,
         uiState.activeHomeworks,
@@ -246,6 +247,7 @@ fun TimetablePage(
         sem.isDark,
         onSurface,
         baseCardSurface,
+        elevatedCardSurface,
         todayIso
     ) {
         val hwByDate = HashMap<String, MutableList<String>>()
@@ -322,7 +324,7 @@ fun TimetablePage(
                                     textColor = if (!sem.isDark) Color(0xFF075985) else Color(0xFFBAE6FD)
                                 }
                                 else -> {
-                                    bg = if (!sem.isDark) Color(0xFFF1F5F9) else Color(0xFF24242C)
+                                    bg = if (!sem.isDark) Color(0xFFF1F5F9) else elevatedCardSurface
                                     borderColor = if (!sem.isDark) Color(0xFFE2E8F0) else Color.White.copy(alpha = 0.12f)
                                     borderWidthDp = 1f
                                     textColor = onSurface
@@ -804,7 +806,7 @@ fun TimetablePage(
                                     val dayBg = when {
                                         row.isToday && sem.isDark -> Color.White.copy(alpha = 0.12f)
                                         row.isToday -> Color(0xFF111827).copy(alpha = 0.08f)
-                                        sem.isDark -> Color(0xFF141418)
+                                        sem.isDark -> MiuixTheme.colorScheme.surfaceContainer
                                         else -> Color(0xFFF1F5F9)
                                     }
                                     val dayBorder = when {
@@ -965,7 +967,7 @@ fun TimetablePage(
                                 val dayBg = when {
                                     row.isToday && sem.isDark -> Color.White.copy(alpha = 0.12f)
                                     row.isToday -> Color(0xFF111827).copy(alpha = 0.08f)
-                                    sem.isDark -> Color(0xFF141418)
+                                    sem.isDark -> MiuixTheme.colorScheme.surfaceContainer
                                     else -> Color(0xFFF1F5F9)
                                 }
                                 val dayBorder = when {

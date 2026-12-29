@@ -419,7 +419,7 @@ fun LoginScreen(
                 } else {
                     // Android-style segmented pill switcher (Login | Register) or back header
                     if (mode == 0 || mode == 1) {
-                        val trackBg = if (isDark) Color(0xFF16161B) else Color(0xFFECEEF1)
+                        val trackBg = if (isDark) MiuixTheme.colorScheme.surfaceContainer else Color(0xFFECEEF1)
                         val trackBorder = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
                         val pillBg = if (isDark) Color(0xFF2D2D36) else Color.White
                         val pillBorder = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.06f)
@@ -682,7 +682,7 @@ fun LoginScreen(
                                                     .fillMaxWidth()
                                                     .heightIn(max = 180.dp)
                                                     .verticalScroll(rememberScrollState())
-                                                    .background(if (isDark) Color(0xFF1A1A20) else Color.White, RoundedCornerShape(12.dp))
+                                                    .background(if (isDark) MiuixTheme.colorScheme.surfaceContainer else Color.White, RoundedCornerShape(12.dp))
                                                     .border(1.dp, borderColor, RoundedCornerShape(12.dp))
                                             ) {
                                                 filteredSchools.forEach { s ->
@@ -1071,7 +1071,7 @@ fun LoginScreen(
                     Box(
                         modifier = Modifier
                             .size(32.dp)
-                            .background(if (isDark) Color(0xFF1A1A20) else Color(0xFFF1F5F9), RoundedCornerShape(10.dp))
+                            .background(if (isDark) MiuixTheme.colorScheme.surfaceContainer else Color(0xFFF1F5F9), RoundedCornerShape(10.dp))
                             .clickable { showPrivacyInfo = false },
                         contentAlignment = Alignment.Center
                     ) {

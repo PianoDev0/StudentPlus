@@ -142,16 +142,12 @@ fun StudentNativeTheme(
             }
         }
         val baseColors: Colors = MiuixTheme.colorScheme
-        // Pure AMOLED black background/modals, elevated Dark-mode card surfaces everywhere else
+        // Pure black background/surface paired with native Miuix dark container grays (#242424/#292929/#2D2D2D) for IPS contrast
         val finalColors = remember(baseColors, darkTheme) {
             if (darkTheme) {
                 baseColors.copy(
                     background = Color.Black,
-                    surface = Color.Black,
-                    surfaceVariant = Color(0xFF1E1E24),
-                    surfaceContainer = Color(0xFF1A1A20),
-                    surfaceContainerHigh = Color(0xFF24242C),
-                    surfaceContainerHighest = Color(0xFF2E2E38)
+                    surface = Color.Black
                 )
             } else {
                 baseColors

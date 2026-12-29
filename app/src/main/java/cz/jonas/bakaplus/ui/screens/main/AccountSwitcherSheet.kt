@@ -697,8 +697,8 @@ private fun SchoolAccountsManagerContent(
                 }
                 val primaryBg = if (sem.isDark) Color.White else Color(0xFF18181B)
                 val primaryFg = if (sem.isDark) Color(0xFF09090B) else Color.White
-                val trackBg = if (sem.isDark) Color(0xFF16161B) else Color(0xFFECEEF1)
-                val pillBg = if (sem.isDark) Color(0xFF2D2D36) else Color.White
+                val trackBg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color(0xFFECEEF1)
+                val pillBg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainerHighest else Color.White
 
                 Row(
                     modifier = Modifier
@@ -769,7 +769,7 @@ private fun SchoolAccountsManagerContent(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(if (sem.isDark) Color(0xFF141418) else Color.White, RoundedCornerShape(10.dp))
+                                    .background(if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color.White, RoundedCornerShape(10.dp))
                                     .border(1.dp, borderColor, RoundedCornerShape(10.dp))
                             ) {
                                 filteredSchools.take(5).forEachIndexed { idx, s ->
@@ -950,7 +950,7 @@ private fun ConfirmRemoveAccountDialog(
     onDismiss: () -> Unit
 ) {
     val sem = LocalStudentColors.current
-    val bg = if (sem.isDark) Color(0xFF16161B) else Color.White
+    val bg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color.White
     val border = if (sem.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f)
     val cancelBg = if (sem.isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.05f)
 
