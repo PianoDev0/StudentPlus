@@ -577,6 +577,7 @@ class AppViewModel(
         clearCentralUser: Boolean = false
     ) {
         settingsSyncJob?.cancel()
+        hasPendingLocalSettingsSync = false
         refreshJob?.cancel()
         timetableJob?.cancel()
         historyJob?.cancel()
@@ -1146,7 +1147,7 @@ class AppViewModel(
                 val cachedSession = repo.getCachedSession(targetUserId)
                 val resolvedAccId = resolveAccountId(cachedSession, settings.activeAccountId)
                 if (cachedSession != null) {
-                    applySessionPayload(cachedSession, resolvedAccId, persistToken = false)
+                    applySessionPayload(cachedSession, resolvedAccId, persistToken = false, applySettings = false)
                     qeroManager.syncStudentContext(cachedSession.user?.id, token, cachedSession.isGuest, deferNetwork = true)
                 }
                 val cachedDash = if (cachedSession != null) repo.getCachedDashboard(resolvedAccId) else null
@@ -1168,7 +1169,7 @@ class AppViewModel(
             if (cachedSessionHint != null && hintedAccId.isNotBlank()) {
                 val cachedDash = withContext(Dispatchers.IO) { repo.getCachedDashboard(hintedAccId) }
                 if (cachedDash != null) {
-                    applySessionPayload(cachedSessionHint, hintedAccId, persistToken = false)
+                    applySessionPayload(cachedSessionHint, hintedAccId, persistToken = false, applySettings = false)
                     publishComputedData(cachedDash, emptyList())
                 }
             }
@@ -1264,7 +1265,7 @@ class AppViewModel(
                             }
                             val resolvedAccId = if (cachedSession != null) resolveAccountId(cachedSession, settings.activeAccountId) else ""
                             if (cachedSession != null) {
-                                applySessionPayload(cachedSession, resolvedAccId, persistToken = false)
+                                applySessionPayload(cachedSession, resolvedAccId, persistToken = false, applySettings = false)
                                 qeroManager.syncStudentContext(
                                     cachedSession.user?.id,
                                     token,
@@ -1454,7 +1455,7 @@ class AppViewModel(
 
             if (cachedSession != null) {
                 customWeightsMap = loadCustomWeights(cachedAccId).toMutableMap()
-                applySessionPayload(cachedSession, cachedAccId, persistToken = false)
+                applySessionPayload(cachedSession, cachedAccId, persistToken = false, applySettings = false)
                 qeroManager.syncStudentContext(cachedSession.user?.id, target.token, false, deferNetwork = !isOnline)
             }
             selectMainTabById(effectiveDefaultTabId())
@@ -3772,8 +3773,10 @@ class AppViewModel(
     }
 
     private var settingsSyncJob: Job? = null
+    @Volatile
+    private var hasPendingLocalSettingsSync: Boolean = false
 
-    private fun scheduleCloudSettingsSync() {
+    private fun scheduleCloudSettingsSync(immediate: Boolean = false) {
         val state = _uiState.value
         val expectedToken = settings.sessionToken
         val expectedUserId = state.centralUser?.id.orEmpty().ifBlank { settings.activeUserId }
@@ -3782,15 +3785,18 @@ class AppViewModel(
         val activeAcc = state.linkedAccounts.firstOrNull { it.id == expectedAccountId }
             ?: state.linkedAccounts.firstOrNull()
         if (activeAcc != null && !activeAcc.syncSettingsEnabled) return
+        hasPendingLocalSettingsSync = true
         settingsSyncJob?.cancel()
         settingsSyncJob = viewModelScope.launch {
-            kotlinx.coroutines.delay(250)
+            if (!immediate) {
+                kotlinx.coroutines.delay(250)
+            }
             if (settings.sessionToken != expectedToken) return@launch
             val curUserId = _uiState.value.centralUser?.id.orEmpty().ifBlank { settings.activeUserId }
             if (expectedUserId.isNotBlank() && curUserId != expectedUserId) return@launch
             if (_uiState.value.activeAccountId != expectedAccountId) return@launch
             val payload = buildSyncSettingsJsonString(expectedAccountId)
-            repo.saveCentralSettings(expectedToken, payload).onFailure { err ->
+            val centralRes = repo.saveCentralSettings(expectedToken, payload).onFailure { err ->
                 android.util.Log.w("BakaPlusSync", "saveCentralSettings failed: ${err.message}")
             }
             if (expectedAccountId.isNotBlank() && (activeAcc == null || activeAcc.syncSettingsEnabled)) {
@@ -3802,6 +3808,9 @@ class AppViewModel(
                 ).onFailure { err ->
                     android.util.Log.w("BakaPlusSync", "setAccountSyncSettings failed: ${err.message}")
                 }
+            }
+            if (centralRes.isSuccess) {
+                hasPendingLocalSettingsSync = false
             }
         }
     }
@@ -3826,6 +3835,7 @@ class AppViewModel(
             put("amoledMode", settings.themeMode == AppThemeMode.DARK)
             put("nativeThemeMode", settings.themeMode.value)
             put("defaultTab", settings.defaultTabId)
+            put("nativeDefaultTab", settings.defaultTabId)
             put("colorMarks", settings.colorMarks)
             put("defaultMarksView", settings.defaultMarksView)
             put("defaultSimWeight", settings.defaultSimWeight)
@@ -3876,10 +3886,9 @@ class AppViewModel(
                 settings.themeMode = if (light) AppThemeMode.LIGHT else AppThemeMode.DARK
             }
         }
-        obj["defaultTab"]?.jsonPrimitive?.content?.trim()?.let { rawId ->
-            if (rawId in ALL_BOTTOM_NAV_TAB_IDS) {
-                settings.defaultTabId = rawId
-            }
+        val syncedDefaultTab = (obj["nativeDefaultTab"] ?: obj["defaultTab"])?.jsonPrimitive?.content?.trim()
+        if (syncedDefaultTab != null && syncedDefaultTab in ALL_BOTTOM_NAV_TAB_IDS) {
+            settings.defaultTabId = syncedDefaultTab
         }
         obj["defaultMarksView"]?.jsonPrimitive?.content?.let {
             settings.defaultMarksView = it
@@ -4012,7 +4021,7 @@ class AppViewModel(
         settings.defaultTabId = safeId
         _uiState.update { it.copy(defaultTabId = safeId, defaultTab = MainTab.fromId(safeId)) }
         notifyToast("Výchozí obrazovka: ${navTabLabel(safeId)}")
-        scheduleCloudSettingsSync()
+        scheduleCloudSettingsSync(immediate = true)
     }
 
     fun updateDefaultMarksView(view: String) {
@@ -4285,9 +4294,13 @@ class AppViewModel(
             } else if (s.has("lightMode") || s.has("amoledMode")) {
                 settings.themeMode = if (s.optBoolean("lightMode", false)) AppThemeMode.LIGHT else AppThemeMode.DARK
             }
-            if (s.has("defaultTab")) {
-                val rawId = s.optString("defaultTab").trim()
-                if (rawId in ALL_BOTTOM_NAV_TAB_IDS) settings.defaultTabId = rawId
+            val backupDefaultTab = when {
+                s.has("nativeDefaultTab") -> s.optString("nativeDefaultTab").trim()
+                s.has("defaultTab") -> s.optString("defaultTab").trim()
+                else -> ""
+            }
+            if (backupDefaultTab in ALL_BOTTOM_NAV_TAB_IDS) {
+                settings.defaultTabId = backupDefaultTab
             }
             if (s.has("defaultMarksView")) settings.defaultMarksView = s.optString("defaultMarksView")
             if (s.has("colorMarks")) settings.colorMarks = s.optBoolean("colorMarks", false)
@@ -4535,7 +4548,12 @@ class AppViewModel(
         }
     }
 
-    private fun applySessionPayload(payload: SessionPayload, activeAccountId: String, persistToken: Boolean) {
+    private fun applySessionPayload(
+        payload: SessionPayload,
+        activeAccountId: String,
+        persistToken: Boolean,
+        applySettings: Boolean = true
+    ) {
         val targetUserId = payload.user?.id.orEmpty().ifBlank { settings.activeUserId }
         if (!payload.isGuest && targetUserId.isNotBlank() && settings.activeUserId != targetUserId) {
             settings.activeUserId = targetUserId
@@ -4550,7 +4568,7 @@ class AppViewModel(
             ?: "Student"
 
         val hasCloudSettings = payload.settings != null && !payload.isGuest && (activeAcc == null || activeAcc.syncSettingsEnabled)
-        if (hasCloudSettings) {
+        if (applySettings && hasCloudSettings && !hasPendingLocalSettingsSync) {
             applyCloudSettingsObject(payload.settings, activeAccountId, targetUserId)
         } else if (activeAccountId.isNotBlank()) {
             customWeightsMap = loadCustomWeights(activeAccountId).toMutableMap()
