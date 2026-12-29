@@ -68,6 +68,7 @@ class SettingsRepositoryImpl(context: Context) : SettingsRepository {
         val legacyKeys = listOf(
             "native_theme_mode",
             "native_default_tab",
+            "native_default_tab_id",
             "defaultMarksView",
             "colorMarks",
             "hapticsEnabled",
@@ -117,8 +118,24 @@ class SettingsRepositoryImpl(context: Context) : SettingsRepository {
         set(value) = writeIntScoped("native_theme_mode", value.value)
 
     override var defaultTab: MainTab
-        get() = MainTab.fromIndex(readIntScoped("native_default_tab", MainTab.TIMETABLE.index))
-        set(value) = writeIntScoped("native_default_tab", value.index)
+        get() = MainTab.fromId(defaultTabId)
+        set(value) {
+            defaultTabId = value.id
+        }
+
+    override var defaultTabId: String
+        get() {
+            val savedId = readStringScoped("native_default_tab_id", "").trim()
+            if (savedId in ALL_BOTTOM_NAV_TAB_IDS) return savedId
+            return MainTab.fromIndex(readIntScoped("native_default_tab", MainTab.TIMETABLE.index)).id
+        }
+        set(value) {
+            val clean = if (value in ALL_BOTTOM_NAV_TAB_IDS) value else "dashboard"
+            writeStringScoped("native_default_tab_id", clean)
+            MainTab.entries.firstOrNull { it.id == clean }?.let { mt ->
+                writeIntScoped("native_default_tab", mt.index)
+            }
+        }
 
     override var defaultMarksView: String
         get() = if (readStringScoped("defaultMarksView", "subjects") == "recent") "recent" else "subjects"

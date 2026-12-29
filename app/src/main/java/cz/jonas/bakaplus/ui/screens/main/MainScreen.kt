@@ -182,8 +182,8 @@ fun MainScreen(
     val latestSlotsKey by rememberUpdatedState(slotsKey)
 
     val menuIdx = visibleSlots.indexOf(NavSlot.MENU)
-    val defaultIdx = remember(visibleSlots, uiState.defaultTab) {
-        visibleSlots.indexOfFirst { it.id == uiState.defaultTab.id }.takeIf { it >= 0 } ?: 0
+    val defaultIdx = remember(visibleSlots, uiState.defaultTabId) {
+        visibleSlots.indexOfFirst { it.id == uiState.defaultTabId }.takeIf { it >= 0 } ?: 0
     }
 
     val safeInitial = remember {

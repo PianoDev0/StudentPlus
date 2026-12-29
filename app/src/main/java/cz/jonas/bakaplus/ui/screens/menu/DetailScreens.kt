@@ -154,6 +154,7 @@ import cz.jonas.bakaplus.data.repository.DEFAULT_BOTTOM_NAV_ORDER
 import cz.jonas.bakaplus.data.repository.MAX_BOTTOM_NAV_TABS
 import cz.jonas.bakaplus.data.repository.MainTab
 import cz.jonas.bakaplus.data.repository.REQUIRED_BOTTOM_NAV_TABS
+import cz.jonas.bakaplus.data.repository.navTabLabel
 import cz.jonas.bakaplus.system.DeviceSupport
 import cz.jonas.bakaplus.system.LocalHaptic
 import cz.jonas.bakaplus.system.findFragmentActivity
@@ -3333,8 +3334,6 @@ fun SettingsScreen(
     val windowLayout = LocalWindowLayout.current
     val themeModes = AppThemeMode.entries
     val themeLabels = remember { AppThemeMode.entries.map { it.label } }
-    val tabs = MainTab.entries
-    val tabLabels = remember { MainTab.entries.map { it.label } }
     val chatLabels = remember { listOf("V dolní liště", "V menu", "Skrytý") }
     val chatKeys = remember { listOf("navbar", "menu", "hidden") }
     val marksViewLabels = remember { listOf("Předměty", "Nejnovější") }
@@ -3809,50 +3808,7 @@ fun SettingsScreen(
                     onSelect = { idx -> viewModel.updateTheme(themeModes[idx]) }
                 )
             }
-            if (!uiState.isGuest) {
-                item(key = "row_chat_placement", contentType = "dropdown") {
-                    val selIdx = chatKeys.indexOf(uiState.chatPlacement).coerceAtLeast(0)
-                    FastDropdownRow(
-                        pos = SettingCardPos.MIDDLE,
-                        icon = Icons.AutoMirrored.Rounded.Chat,
-                        iconTint = Color(0xFF8B5CF6),
-                        title = "Qero Chat",
-                        summary = "Kde zobrazit chat v aplikaci",
-                        options = chatLabels,
-                        selectedIndex = selIdx,
-                        onSelect = { idx -> viewModel.setChatPlacement(chatKeys[idx]) }
-                    )
-                }
-            }
-            item(key = "row_default_tab", contentType = "dropdown") {
-                val selIdx = tabs.indexOf(uiState.defaultTab).coerceAtLeast(0)
-                FastDropdownRow(
-                    pos = SettingCardPos.MIDDLE,
-                    icon = Icons.Rounded.Home,
-                    title = "Výchozí obrazovka",
-                    summary = "Co se otevře po spuštění",
-                    options = tabLabels,
-                    selectedIndex = selIdx,
-                    onSelect = { idx -> viewModel.updateDefaultTab(tabs[idx]) }
-                )
-            }
             item(key = "row_bottom_nav_order", contentType = "arrow") {
-                val labelMap = remember {
-                    mapOf(
-                        "dashboard" to "Přehled",
-                        "marks" to "Známky",
-                        "homeworks" to "Úkoly",
-                        "komens" to "Komens",
-                        "strava" to "Jídelna",
-                        "transit" to "Spoje",
-                        "absence" to "Absence",
-                        "history" to "Učivo",
-                        "measures" to "Opatření",
-                        "omluvenky" to "Omluvenky",
-                        "chat" to "Chat",
-                        "menu" to "Menu"
-                    )
-                }
                 val activeOrderSummary = remember(uiState.bottomNavOrder, uiState.isGuest, uiState.canExcuse) {
                     uiState.bottomNavOrder
                         .filter { id ->
@@ -3862,8 +3818,7 @@ fun SettingsScreen(
                                 else -> true
                             }
                         }
-                        .mapNotNull { labelMap[it] }
-                        .joinToString(" · ")
+                        .joinToString(" · ") { navTabLabel(it) }
                 }
                 FastArrowRow(
                     pos = SettingCardPos.MIDDLE,
@@ -3871,6 +3826,32 @@ fun SettingsScreen(
                     title = "Spodní lišta",
                     summary = activeOrderSummary,
                     onClick = onOpenBottomNavEditor
+                )
+            }
+            item(key = "row_default_tab", contentType = "dropdown") {
+                val availableTabIds = remember(uiState.bottomNavOrder, uiState.isGuest, uiState.canExcuse) {
+                    uiState.bottomNavOrder.filter { id ->
+                        when (id) {
+                            "chat", "transit" -> !uiState.isGuest
+                            "omluvenky" -> uiState.canExcuse
+                            else -> true
+                        }
+                    }.ifEmpty { listOf("dashboard") }
+                }
+                val availableLabels = remember(availableTabIds) {
+                    availableTabIds.map { navTabLabel(it) }
+                }
+                val selIdx = availableTabIds.indexOf(uiState.defaultTabId).coerceAtLeast(0)
+                FastDropdownRow(
+                    pos = SettingCardPos.MIDDLE,
+                    icon = Icons.Rounded.Home,
+                    title = "Výchozí obrazovka",
+                    summary = "Otevře se po spuštění aplikace",
+                    options = availableLabels,
+                    selectedIndex = selIdx,
+                    onSelect = { idx ->
+                        availableTabIds.getOrNull(idx)?.let { viewModel.updateDefaultTabId(it) }
+                    }
                 )
             }
             item(key = "row_menu_pages", contentType = "arrow") {
@@ -3888,6 +3869,21 @@ fun SettingsScreen(
                     summary = if (hiddenCount == 0) "Všechny zobrazeny" else "Skryto: $hiddenCount",
                     onClick = { showMenuPagesSheet = true }
                 )
+            }
+            if (!uiState.isGuest) {
+                item(key = "row_chat_placement", contentType = "dropdown") {
+                    val selIdx = chatKeys.indexOf(uiState.chatPlacement).coerceAtLeast(0)
+                    FastDropdownRow(
+                        pos = SettingCardPos.MIDDLE,
+                        icon = Icons.AutoMirrored.Rounded.Chat,
+                        iconTint = Color(0xFF8B5CF6),
+                        title = "Qero Chat",
+                        summary = "V liště, v menu nebo skrytý",
+                        options = chatLabels,
+                        selectedIndex = selIdx,
+                        onSelect = { idx -> viewModel.setChatPlacement(chatKeys[idx]) }
+                    )
+                }
             }
             item(key = "row_default_marks", contentType = "dropdown") {
                 val selIdx = if (uiState.defaultMarksView == "recent") 1 else 0
@@ -5350,20 +5346,20 @@ fun BottomNavEditorSheet(
         backgroundColor = sheetBg,
         onDismissRequest = onDismiss
     ) {
-        val tabMeta = remember {
+        val iconMap = remember {
             mapOf(
-                "dashboard" to ("Přehled" to Icons.Rounded.Home),
-                "marks" to ("Známky" to Icons.Rounded.School),
-                "homeworks" to ("Úkoly" to Icons.Rounded.Checklist),
-                "komens" to ("Komens" to Icons.Rounded.Email),
-                "strava" to ("Jídelna" to Icons.Rounded.Restaurant),
-                "transit" to ("Spoje" to Icons.Rounded.DirectionsBus),
-                "absence" to ("Absence" to Icons.Rounded.EventBusy),
-                "history" to ("Učivo" to Icons.Rounded.History),
-                "measures" to ("Opatření" to Icons.Rounded.Star),
-                "omluvenky" to ("Omluvenky" to Icons.Rounded.EditNote),
-                "chat" to ("Chat" to Icons.AutoMirrored.Rounded.Chat),
-                "menu" to ("Menu" to Icons.Rounded.Menu)
+                "dashboard" to Icons.Rounded.Home,
+                "marks" to Icons.Rounded.School,
+                "homeworks" to Icons.Rounded.Checklist,
+                "komens" to Icons.Rounded.Email,
+                "strava" to Icons.Rounded.Restaurant,
+                "transit" to Icons.Rounded.DirectionsBus,
+                "absence" to Icons.Rounded.EventBusy,
+                "history" to Icons.Rounded.History,
+                "measures" to Icons.Rounded.Star,
+                "omluvenky" to Icons.Rounded.EditNote,
+                "chat" to Icons.AutoMirrored.Rounded.Chat,
+                "menu" to Icons.Rounded.Menu
             )
         }
         val activeIds = remember(uiState.bottomNavOrder, uiState.isGuest, uiState.canExcuse) {
@@ -5383,6 +5379,7 @@ fun BottomNavEditorSheet(
                 draftOrder = activeIds
             }
         }
+        val effectiveDefaultId = if (uiState.defaultTabId in draftOrder) uiState.defaultTabId else "dashboard"
         val availableIds = remember(draftOrder, uiState.isGuest, uiState.canExcuse) {
             ALL_BOTTOM_NAV_TAB_IDS.filter { id ->
                 id !in draftOrder && when (id) {
@@ -5396,6 +5393,8 @@ fun BottomNavEditorSheet(
         val dividerCol = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
         val rowBg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color(0xFFF6F7FA)
         val dragRowBg = if (sem.isDark) Color(0xFF23252B) else Color.White
+        val previewBg = if (sem.isDark) Color(0xFF101114) else Color(0xFFF1F3F7)
+        val activePillBg = if (sem.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
         val rowHeightDp = 52.dp
         val rowHeightPx = with(LocalDensity.current) { rowHeightDp.toPx() }
         val scrollState = rememberScrollState()
@@ -5408,6 +5407,62 @@ fun BottomNavEditorSheet(
                 .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Live interactive preview of the bottom bar; tap any tab to set it as startup screen.
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(previewBg, RoundedCornerShape(16.dp))
+                        .border(0.75.dp, dividerCol, RoundedCornerShape(16.dp))
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    draftOrder.forEach { id ->
+                        val icon = iconMap[id] ?: Icons.Rounded.GridView
+                        val label = navTabLabel(id)
+                        val isDefault = id == effectiveDefaultId
+                        val tint = if (isDefault) MiuixTheme.colorScheme.onSurface
+                        else MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.72f)
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (isDefault) activePillBg else Color.Transparent)
+                                .clickable {
+                                    haptic("tick")
+                                    viewModel.updateDefaultTabId(id)
+                                }
+                                .padding(vertical = 7.dp, horizontal = 2.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = label,
+                                tint = tint,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            Text(
+                                text = label,
+                                fontSize = 10.sp,
+                                fontWeight = if (isDefault) FontWeight.SemiBold else FontWeight.Normal,
+                                color = tint,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "Klepnutím v náhledu nastavíš výchozí obrazovku (${navTabLabel(effectiveDefaultId)})",
+                    fontSize = 11.5.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
+
             Text(
                 text = "Aktivní v liště (${draftOrder.size}/$MAX_BOTTOM_NAV_TABS) · tažením změň pořadí",
                 fontSize = 12.5.sp,
@@ -5422,8 +5477,10 @@ fun BottomNavEditorSheet(
             ) {
                 draftOrder.forEachIndexed { idx, id ->
                     androidx.compose.runtime.key(id) {
-                        val (label, icon) = tabMeta[id] ?: (id to Icons.Rounded.GridView)
+                        val icon = iconMap[id] ?: Icons.Rounded.GridView
+                        val label = navTabLabel(id)
                         val isRequired = id in REQUIRED_BOTTOM_NAV_TABS
+                        val isDefault = id == effectiveDefaultId
                         val isDragging = draggingId == id
                         Box(
                             modifier = Modifier
@@ -5434,7 +5491,7 @@ fun BottomNavEditorSheet(
                                     translationY = if (isDragging) dragOffsetY else 0f
                                     scaleX = if (isDragging) 1.02f else 1f
                                     scaleY = if (isDragging) 1.02f else 1f
-                                    shadowElevation = if (isDragging) 12f else 0f
+                                    shadowElevation = if (isDragging) 14f else 0f
                                     shape = RoundedCornerShape(if (isDragging) 12.dp else 0.dp)
                                     clip = isDragging
                                 }
@@ -5518,16 +5575,33 @@ fun BottomNavEditorSheet(
                                         fontWeight = FontWeight.Medium,
                                         color = MiuixTheme.colorScheme.onSurface,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
+                                        overflow = TextOverflow.Ellipsis
                                     )
+                                    if (isDefault) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(activePillBg)
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = "Výchozí",
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.weight(1f))
                                 }
                                 if (isRequired) {
-                                    Text(
-                                        text = "Pevné",
-                                        fontSize = 11.5.sp,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.7f),
-                                        modifier = Modifier.padding(end = 4.dp)
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lock,
+                                        contentDescription = "Pevná záložka",
+                                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f),
+                                        modifier = Modifier
+                                            .padding(end = 6.dp)
+                                            .size(15.dp)
                                     )
                                 } else {
                                     Box(
@@ -5558,7 +5632,7 @@ fun BottomNavEditorSheet(
             }
             if (availableIds.isNotEmpty()) {
                 Text(
-                    text = if (isFull) "Přidat do lišty (plno $MAX_BOTTOM_NAV_TABS/$MAX_BOTTOM_NAV_TABS)" else "Přidat do lišty",
+                    text = if (isFull) "Přidat do lišty (plno $MAX_BOTTOM_NAV_TABS/$MAX_BOTTOM_NAV_TABS – nejdřív odeber jinou)" else "Přidat do lišty",
                     fontSize = 12.5.sp,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                 )
@@ -5568,7 +5642,8 @@ fun BottomNavEditorSheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     availableIds.forEach { id ->
-                        val (label, icon) = tabMeta[id] ?: (id to Icons.Rounded.GridView)
+                        val icon = iconMap[id] ?: Icons.Rounded.GridView
+                        val label = navTabLabel(id)
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(12.dp))
@@ -5609,7 +5684,7 @@ fun BottomNavEditorSheet(
                     }
                 }
             }
-            if (activeIds != DEFAULT_BOTTOM_NAV_ORDER) {
+            if (activeIds != DEFAULT_BOTTOM_NAV_ORDER || effectiveDefaultId != "dashboard") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -5620,6 +5695,9 @@ fun BottomNavEditorSheet(
                         .clickable {
                             haptic("tick")
                             viewModel.resetBottomNavOrder()
+                            if (uiState.defaultTabId != "dashboard") {
+                                viewModel.updateDefaultTabId("dashboard")
+                            }
                         },
                     contentAlignment = Alignment.Center
                 ) {

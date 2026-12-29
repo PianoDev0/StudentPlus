@@ -62,6 +62,7 @@ import cz.jonas.bakaplus.data.repository.HIDEABLE_MENU_SECTION_KEYS
 import cz.jonas.bakaplus.data.repository.MAX_BOTTOM_NAV_TABS
 import cz.jonas.bakaplus.data.repository.MIN_BOTTOM_NAV_TABS
 import cz.jonas.bakaplus.data.repository.REQUIRED_BOTTOM_NAV_TABS
+import cz.jonas.bakaplus.data.repository.navTabLabel
 import cz.jonas.bakaplus.data.repository.decodeStringListJson
 import cz.jonas.bakaplus.data.repository.decodeWidgetLayoutJson
 import cz.jonas.bakaplus.data.repository.encodeStringListJson
@@ -333,6 +334,7 @@ data class AppUiState(
 
     val themeMode: AppThemeMode = AppThemeMode.DARK,
     val defaultTab: MainTab = MainTab.TIMETABLE,
+    val defaultTabId: String = "dashboard",
     val defaultMarksView: String = "subjects",
     val colorMarks: Boolean = false,
     val chatPlacement: String = "hidden",
@@ -663,6 +665,7 @@ class AppViewModel(
             transitSearch = TransitSearchState(recentRoutes = loadRecentTransitRoutes(userId)),
             themeMode = settings.themeMode,
             defaultTab = settings.defaultTab,
+            defaultTabId = settings.defaultTabId,
             defaultMarksView = settings.defaultMarksView,
             colorMarks = settings.colorMarks,
             chatPlacement = settings.chatPlacement,
@@ -692,6 +695,7 @@ class AppViewModel(
             it.copy(
                 themeMode = settings.themeMode,
                 defaultTab = settings.defaultTab,
+                defaultTabId = settings.defaultTabId,
                 defaultMarksView = settings.defaultMarksView,
                 colorMarks = settings.colorMarks,
                 chatPlacement = settings.chatPlacement,
@@ -819,11 +823,18 @@ class AppViewModel(
         val normalizedTabs = normalizeBottomNavOrder(currentTabs)
         settings.chatPlacement = norm
         settings.bottomNavOrder = normalizedTabs
+        val currentDefault = settings.defaultTabId
+        val nextDefaultId = if (currentDefault in normalizedTabs) currentDefault else "dashboard"
+        if (nextDefaultId != currentDefault) {
+            settings.defaultTabId = nextDefaultId
+        }
         _uiState.update { state ->
             val nextSection = if (norm != "menu" && state.activeMenuSection == MenuSection.CHAT) MenuSection.MAIN else state.activeMenuSection
             state.copy(
                 chatPlacement = norm,
                 bottomNavOrder = normalizedTabs,
+                defaultTabId = nextDefaultId,
+                defaultTab = MainTab.fromId(nextDefaultId),
                 activeMenuSection = nextSection
             )
         }
@@ -875,6 +886,11 @@ class AppViewModel(
         if (nextChatPlacement != settings.chatPlacement) {
             settings.chatPlacement = nextChatPlacement
         }
+        val currentDefault = settings.defaultTabId
+        val nextDefaultId = if (currentDefault in normalized) currentDefault else "dashboard"
+        if (nextDefaultId != currentDefault) {
+            settings.defaultTabId = nextDefaultId
+        }
         _uiState.update { state ->
             val nextSection = if (nextChatPlacement == "navbar" && state.activeMenuSection == MenuSection.CHAT) {
                 MenuSection.MAIN
@@ -884,6 +900,8 @@ class AppViewModel(
             state.copy(
                 bottomNavOrder = normalized,
                 chatPlacement = nextChatPlacement,
+                defaultTabId = nextDefaultId,
+                defaultTab = MainTab.fromId(nextDefaultId),
                 activeMenuSection = nextSection
             )
         }
@@ -913,7 +931,7 @@ class AppViewModel(
         setBottomNavOrder(DEFAULT_BOTTOM_NAV_ORDER, "Výchozí spodní lišta obnovena")
     }
 
-    fun initialMainPage(): Int = savedStateHandle[KEY_SELECTED_PAGE] ?: settings.defaultTab.index
+    fun initialMainPage(): Int = savedStateHandle[KEY_SELECTED_PAGE] ?: MainTab.fromId(settings.defaultTabId).index
 
     fun recordActiveTabId(tabId: String) {
         if (tabId !in ALL_BOTTOM_NAV_TAB_IDS) return
@@ -927,7 +945,10 @@ class AppViewModel(
     fun currentMainTabId(): String {
         val savedId = savedStateHandle.get<String>(KEY_SELECTED_TAB_ID)
         if (!savedId.isNullOrBlank() && savedId in ALL_BOTTOM_NAV_TAB_IDS) return savedId
-        return MainTab.fromIndex(savedStateHandle[KEY_SELECTED_PAGE] ?: settings.defaultTab.index).id
+        val savedPage = savedStateHandle.get<Int>(KEY_SELECTED_PAGE)
+        if (savedPage != null) return MainTab.fromIndex(savedPage).id
+        val defId = settings.defaultTabId
+        return if (defId in settings.bottomNavOrder) defId else "dashboard"
     }
 
     private var nextTabNavSeq = 1L
@@ -3761,7 +3782,7 @@ class AppViewModel(
             put("lightMode", settings.themeMode == AppThemeMode.LIGHT)
             put("amoledMode", settings.themeMode == AppThemeMode.DARK)
             put("nativeThemeMode", settings.themeMode.value)
-            put("defaultTab", settings.defaultTab.id)
+            put("defaultTab", settings.defaultTabId)
             put("colorMarks", settings.colorMarks)
             put("defaultMarksView", settings.defaultMarksView)
             put("defaultSimWeight", settings.defaultSimWeight)
@@ -3812,8 +3833,10 @@ class AppViewModel(
                 settings.themeMode = if (light) AppThemeMode.LIGHT else AppThemeMode.DARK
             }
         }
-        obj["defaultTab"]?.jsonPrimitive?.content?.let {
-            settings.defaultTab = MainTab.fromId(it)
+        obj["defaultTab"]?.jsonPrimitive?.content?.trim()?.let { rawId ->
+            if (rawId in ALL_BOTTOM_NAV_TAB_IDS) {
+                settings.defaultTabId = rawId
+            }
         }
         obj["defaultMarksView"]?.jsonPrimitive?.content?.let {
             settings.defaultMarksView = it
@@ -3859,6 +3882,9 @@ class AppViewModel(
                     }
                 }
             }
+        }
+        if (settings.defaultTabId !in settings.bottomNavOrder) {
+            settings.defaultTabId = "dashboard"
         }
         obj["hideTips"]?.jsonPrimitive?.booleanOrNull?.let { settings.hideTips = it }
         obj["showRecordedHighlight"]?.jsonPrimitive?.booleanOrNull?.let { settings.showRecordedHighlight = it }
@@ -3926,8 +3952,23 @@ class AppViewModel(
     }
 
     fun updateDefaultTab(tab: MainTab) {
-        settings.defaultTab = tab
-        notifyToast("Výchozí obrazovka: ${tab.label}")
+        updateDefaultTabId(tab.id)
+    }
+
+    fun updateDefaultTabId(tabId: String) {
+        val clean = tabId.trim()
+        val state = _uiState.value
+        val visible = state.bottomNavOrder.filter { id ->
+            when (id) {
+                "chat", "transit" -> !state.isGuest
+                "omluvenky" -> state.canExcuse
+                else -> true
+            }
+        }
+        val safeId = if (clean in visible) clean else "dashboard"
+        settings.defaultTabId = safeId
+        _uiState.update { it.copy(defaultTabId = safeId, defaultTab = MainTab.fromId(safeId)) }
+        notifyToast("Výchozí obrazovka: ${navTabLabel(safeId)}")
         scheduleCloudSettingsSync()
     }
 
@@ -4201,7 +4242,10 @@ class AppViewModel(
             } else if (s.has("lightMode") || s.has("amoledMode")) {
                 settings.themeMode = if (s.optBoolean("lightMode", false)) AppThemeMode.LIGHT else AppThemeMode.DARK
             }
-            if (s.has("defaultTab")) settings.defaultTab = MainTab.fromId(s.optString("defaultTab"))
+            if (s.has("defaultTab")) {
+                val rawId = s.optString("defaultTab").trim()
+                if (rawId in ALL_BOTTOM_NAV_TAB_IDS) settings.defaultTabId = rawId
+            }
             if (s.has("defaultMarksView")) settings.defaultMarksView = s.optString("defaultMarksView")
             if (s.has("colorMarks")) settings.colorMarks = s.optBoolean("colorMarks", false)
             if (s.has("hapticsEnabled")) settings.hapticsEnabled = s.optBoolean("hapticsEnabled", true)
@@ -4236,6 +4280,9 @@ class AppViewModel(
                         settings.bottomNavOrder = normalizeBottomNavOrder(filtered)
                     }
                 }
+            }
+            if (settings.defaultTabId !in settings.bottomNavOrder) {
+                settings.defaultTabId = "dashboard"
             }
             if (s.has("hideTips")) settings.hideTips = s.optBoolean("hideTips", false)
             if (s.has("showRecordedHighlight")) settings.showRecordedHighlight = s.optBoolean("showRecordedHighlight", true)

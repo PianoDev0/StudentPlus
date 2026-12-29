@@ -188,6 +188,22 @@ val ALL_BOTTOM_NAV_TAB_IDS: List<String> = listOf(
 
 val DEFAULT_BOTTOM_NAV_ORDER: List<String> = listOf("dashboard", "marks", "homeworks", "menu")
 
+fun navTabLabel(id: String): String = when (id) {
+    "dashboard" -> "Přehled"
+    "marks" -> "Známky"
+    "homeworks" -> "Úkoly"
+    "komens" -> "Komens"
+    "strava" -> "Jídelna"
+    "transit" -> "Spoje"
+    "absence" -> "Absence"
+    "history" -> "Učivo"
+    "measures" -> "Opatření"
+    "omluvenky" -> "Omluvenky"
+    "chat" -> "Chat"
+    "menu" -> "Menu"
+    else -> id
+}
+
 val HIDEABLE_MENU_SECTION_KEYS: Set<String> = setOf(
     "komens",
     "history",
@@ -245,6 +261,7 @@ interface SettingsRepository {
     var isGuestSession: Boolean
     var themeMode: AppThemeMode
     var defaultTab: MainTab
+    var defaultTabId: String
     var defaultMarksView: String
     var colorMarks: Boolean
     var hapticsEnabled: Boolean
