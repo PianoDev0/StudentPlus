@@ -408,9 +408,6 @@ class AppViewModel(
     private val _uiState = MutableStateFlow(readInitialSettingsState())
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
 
-    val selectedMainPage: StateFlow<Int> =
-        savedStateHandle.getStateFlow(KEY_SELECTED_PAGE, settings.defaultTab.index)
-
     private val _effects = Channel<UiEffect>(Channel.BUFFERED)
     val effects: Flow<UiEffect> = _effects.receiveAsFlow()
 
@@ -939,7 +936,18 @@ class AppViewModel(
         setBottomNavOrder(DEFAULT_BOTTOM_NAV_ORDER, "Výchozí spodní lišta obnovena")
     }
 
-    fun initialMainPage(): Int = savedStateHandle[KEY_SELECTED_PAGE] ?: MainTab.fromId(settings.defaultTabId).index
+    private fun effectiveDefaultTabId(): String {
+        val st = _uiState.value
+        val def = settings.defaultTabId
+        val allowed = def in settings.bottomNavOrder && when (def) {
+            "chat", "transit" -> !settings.isGuestSession && !st.isGuest
+            "omluvenky" -> st.canExcuse
+            else -> true
+        }
+        return if (allowed) def else "dashboard"
+    }
+
+    fun initialMainPage(): Int = MainTab.fromId(currentMainTabId()).index
 
     fun recordActiveTabId(tabId: String) {
         if (tabId !in ALL_BOTTOM_NAV_TAB_IDS) return
@@ -952,11 +960,10 @@ class AppViewModel(
 
     fun currentMainTabId(): String {
         val savedId = savedStateHandle.get<String>(KEY_SELECTED_TAB_ID)
-        if (!savedId.isNullOrBlank() && savedId in ALL_BOTTOM_NAV_TAB_IDS) return savedId
-        val savedPage = savedStateHandle.get<Int>(KEY_SELECTED_PAGE)
-        if (savedPage != null) return MainTab.fromIndex(savedPage).id
-        val defId = settings.defaultTabId
-        return if (defId in settings.bottomNavOrder) defId else "dashboard"
+        if (!savedId.isNullOrBlank() && savedId in ALL_BOTTOM_NAV_TAB_IDS && savedId in settings.bottomNavOrder) {
+            return savedId
+        }
+        return effectiveDefaultTabId()
     }
 
     private var nextTabNavSeq = 1L
@@ -1111,6 +1118,7 @@ class AppViewModel(
                 if (primary != null && (token.isBlank() || (multiAccount && token != primary.token))) {
                     token = primary.token
                     settings.saveSession(token, primary.userId, "", false)
+                    syncSettingsIntoState()
                 }
             } else if (multiAccount && !autoLoginAllowed && token.isNotBlank()) {
                 // Keep saved accounts but respect auto-login disabled with multiple accounts
@@ -1443,13 +1451,13 @@ class AppViewModel(
                 )
             }
             syncSettingsIntoState()
-            selectMainTabById("dashboard")
 
             if (cachedSession != null) {
                 customWeightsMap = loadCustomWeights(cachedAccId).toMutableMap()
                 applySessionPayload(cachedSession, cachedAccId, persistToken = false)
                 qeroManager.syncStudentContext(cachedSession.user?.id, target.token, false, deferNetwork = !isOnline)
             }
+            selectMainTabById(effectiveDefaultTabId())
             if (cachedDash != null || cachedTt != null) {
                 publishComputedData(cachedDash, cachedTt ?: emptyList())
             }
@@ -1559,7 +1567,6 @@ class AppViewModel(
         // Clear in-memory state immediately so old data never flashes while loading.
         // Only wipe disk cache for guest sessions; keep per-account disk caches intact for offline switching.
         flushAccountData(nextDisplayName = nextDisplay, clearCentralUser = true)
-        selectMainTabById("dashboard")
         if (isGuest) {
             withContext(Dispatchers.IO) { repo.clearAllCache() }
         }
@@ -1571,6 +1578,7 @@ class AppViewModel(
             upsertSavedCentralAccount(token, res)
         }
         qeroManager.syncStudentContext(res.user?.id, token, isGuest)
+        selectMainTabById(effectiveDefaultTabId())
         _uiState.update {
             it.copy(
                 authLoading = false,
@@ -1651,7 +1659,6 @@ class AppViewModel(
                 nextDisplayName = target.displayName.ifBlank { target.username },
                 clearCentralUser = true
             )
-            selectMainTabById("dashboard")
             _uiState.update { it.copy(authLoading = true, authError = null) }
             repo.getSessionMe(target.token)
                 .onSuccess { session ->
@@ -1662,6 +1669,7 @@ class AppViewModel(
                     applySessionPayload(session, accId, persistToken = true)
                     upsertSavedCentralAccount(target.token, session)
                     qeroManager.syncStudentContext(session.user?.id, target.token, false)
+                    selectMainTabById(effectiveDefaultTabId())
                     _uiState.update {
                         it.copy(
                             authLoading = false,
@@ -1817,7 +1825,7 @@ class AppViewModel(
                 )
             }
             closeAccountSwitcher()
-            selectMainTabById("dashboard")
+            selectMainTabById(effectiveDefaultTabId())
             refreshAll(silent = false)
         }
     }

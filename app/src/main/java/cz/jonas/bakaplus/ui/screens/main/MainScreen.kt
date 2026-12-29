@@ -186,12 +186,17 @@ fun MainScreen(
         visibleSlots.indexOfFirst { it.id == uiState.defaultTabId }.takeIf { it >= 0 } ?: 0
     }
 
+    val initialDesiredTabId = remember { viewModel.currentMainTabId() }
     val safeInitial = remember {
         if (uiState.activeMenuSection != MenuSection.MAIN) menuIdx.coerceAtLeast(0)
-        else {
-            val desiredId = viewModel.currentMainTabId()
-            visibleSlots.indexOfFirst { it.id == desiredId }.takeIf { it >= 0 } ?: 0
-        }
+        else visibleSlots.indexOfFirst { it.id == initialDesiredTabId }.takeIf { it >= 0 } ?: 0
+    }
+    var pendingInitialTabId by remember {
+        mutableStateOf(
+            if (uiState.activeMenuSection == MenuSection.MAIN && visibleSlots.none { it.id == initialDesiredTabId }) {
+                initialDesiredTabId
+            } else null
+        )
     }
     val pagerState = rememberPagerState(
         initialPage = safeInitial,
@@ -222,7 +227,7 @@ fun MainScreen(
             .distinctUntilChanged()
             .collect { page ->
                 val slot = latestVisibleSlots.getOrNull(page)
-                if (slot != null && latestSlotsKey == syncedSlotsKey) {
+                if (slot != null && latestSlotsKey == syncedSlotsKey && pendingInitialTabId == null) {
                     activeSlotId = slot.id
                     viewModel.recordActiveTabId(slot.id)
                     viewModel.onNavSlotVisited(slot.id)
@@ -255,6 +260,7 @@ fun MainScreen(
         val idx = visibleSlots.indexOfFirst { it.id == req.tabId }
         viewModel.consumeTabNavRequest(req.seq)
         if (idx >= 0) {
+            pendingInitialTabId = null
             activeSlotId = req.tabId
             if (req.tabId == NavSlot.MENU.id && viewModel.uiState.value.activeMenuSection != MenuSection.MAIN) {
                 programmaticMenuTarget = true
@@ -272,6 +278,19 @@ fun MainScreen(
         if (viewModel.pendingTabNav.value != null) {
             syncedSlotsKey = slotsKey
             return@LaunchedEffect
+        }
+        val pendingInit = pendingInitialTabId
+        if (pendingInit != null) {
+            val initIdx = visibleSlots.indexOfFirst { it.id == pendingInit }
+            if (initIdx >= 0) {
+                pendingInitialTabId = null
+                activeSlotId = pendingInit
+                if (pagerState.currentPage != initIdx || mainPagerState.selectedPage != initIdx) {
+                    mainPagerState.snapToPage(initIdx)
+                }
+                syncedSlotsKey = slotsKey
+                return@LaunchedEffect
+            }
         }
         val desiredId = if (currentMenuSection != MenuSection.MAIN) NavSlot.MENU.id else activeSlotId
         val targetIdx = visibleSlots.indexOfFirst { it.id == desiredId }.takeIf { it >= 0 } ?: 0
@@ -364,6 +383,7 @@ fun MainScreen(
         }
 
         val onSelectNavIndex: (Int) -> Unit = { idx ->
+            pendingInitialTabId = null
             val tapped = visibleSlots.getOrNull(idx)
             if (idx != mainPagerState.selectedPage || (tapped == NavSlot.MENU && isInMenuSubview)) {
                 haptic("tick")
