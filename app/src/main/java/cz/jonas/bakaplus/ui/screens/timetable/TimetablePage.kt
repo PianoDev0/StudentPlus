@@ -1203,16 +1203,17 @@ fun TimetablePage(
     }
 
     val nowMinute = rememberCurrentMinute()
-    val isCurrentWeekFree = remember(uiState.timetableDays, uiState.weekOffset, uiState.isPermanentTimetable, nowMinute) {
-        viewModel.isCurrentWeekAllFree(uiState.timetableDays)
+    // Key strictly on real schedule cache version and transit state so switching timetable weeks never flickers or reloads transit.
+    val isCurrentWeekFree = remember(uiState.transitScheduleVersion, nowMinute) {
+        viewModel.isCurrentWeekAllFree()
     }
     val isFreeDayTransit = !uiState.transitModeManual && (isCurrentWeekFree || uiState.transitContextLabel == "Volno")
-    val upcomingConnections = remember(uiState.transitConnections, uiState.timetableDays, uiState.isPermanentTimetable, uiState.transitModeManual, isFreeDayTransit, nowMinute) {
+    val upcomingConnections = remember(uiState.transitConnections, uiState.transitScheduleVersion, uiState.transitModeManual, isFreeDayTransit, nowMinute) {
         if (isFreeDayTransit) emptyList()
         else {
             val raw = viewModel.getUpcomingTransitConnections()
             if (uiState.transitModeManual) raw
-            else raw.filterNot { viewModel.isConnectionOnFreeDay(it, uiState.timetableDays) }
+            else raw.filterNot { viewModel.isConnectionOnFreeDay(it) }
         }
     }
     val arriveByDeadline = remember(uiState.transitTargetArriveBy, uiState.transitTargetIso) {
@@ -1221,9 +1222,9 @@ fun TimetablePage(
     val nextBus = remember(upcomingConnections, arriveByDeadline) {
         viewModel.pickBestTransitConnection(upcomingConnections, arriveByDeadline = arriveByDeadline)
     }
-    val recommendedBus = remember(uiState.recommendedTransit, nextBus, uiState.timetableDays, uiState.isPermanentTimetable, uiState.transitModeManual, arriveByDeadline, nowMinute) {
+    val recommendedBus = remember(uiState.recommendedTransit, nextBus, uiState.transitScheduleVersion, uiState.transitModeManual, arriveByDeadline, nowMinute) {
         val rec = uiState.recommendedTransit?.takeIf {
-            (uiState.transitModeManual || !viewModel.isConnectionOnFreeDay(it, uiState.timetableDays)) &&
+            (uiState.transitModeManual || !viewModel.isConnectionOnFreeDay(it)) &&
                 (arriveByDeadline == null || {
                     val arrTs = viewModel.parseTransitInstant(it.endTime.ifBlank { it.tripEndTime })
                     arrTs == null || !arrTs.isAfter(arriveByDeadline.plusSeconds(60))
@@ -1234,9 +1235,9 @@ fun TimetablePage(
         if (rec != null && (recTs == null || !recTs.isBefore(nowMinute.minusSeconds(60)))) rec
         else nextBus
     }
-    val activePinned = remember(uiState.pinnedTransit, uiState.timetableDays, uiState.isPermanentTimetable, nowMinute) {
+    val activePinned = remember(uiState.pinnedTransit, uiState.transitScheduleVersion, nowMinute) {
         uiState.pinnedTransit?.takeIf {
-            viewModel.isPinnedTransitValid(it) && !viewModel.isConnectionOnFreeDay(it.connection, uiState.timetableDays)
+            viewModel.isPinnedTransitValid(it) && !viewModel.isConnectionOnFreeDay(it.connection)
         }
     }
     val displayedBus = when {
@@ -1315,7 +1316,7 @@ fun TimetablePage(
                         onEnsureStravaLoaded = { viewModel.ensureStravaLoadedForWidget() },
                         onOpenTransitSheet = {
                             showTransitSheet = true
-                            viewModel.loadTransitConnections()
+                            viewModel.ensureTransitConnectionsLoaded()
                         },
                         onLongClickTransit = openTransitContextMenu,
                         onTogglePermanent = { onLoadWeek(0, !uiState.isPermanentTimetable) },
@@ -1354,7 +1355,7 @@ fun TimetablePage(
                 onEnsureStravaLoaded = { viewModel.ensureStravaLoadedForWidget() },
                 onOpenTransitSheet = {
                     showTransitSheet = true
-                    viewModel.loadTransitConnections()
+                    viewModel.ensureTransitConnectionsLoaded()
                 },
                 onLongClickTransit = openTransitContextMenu,
                 onTogglePermanent = { onLoadWeek(0, !uiState.isPermanentTimetable) },

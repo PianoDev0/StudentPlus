@@ -330,6 +330,7 @@ data class AppUiState(
     val transitNextCursor: String = "",
     val recommendedTransit: TransitConnection? = null,
     val pinnedTransit: PinnedTransitConnection? = null,
+    val transitScheduleVersion: Int = 0,
     val transitSearch: TransitSearchState = TransitSearchState(),
 
     val themeMode: AppThemeMode = AppThemeMode.DARK,
@@ -390,6 +391,9 @@ class AppViewModel(
     private var historyJob: Job? = null
     private var transitSearchMainJob: Job? = null
     private var transitSearchPageJob: Job? = null
+    private var transitLoadJob: Job? = null
+    private var lastTransitFetchAtMs: Long = 0L
+    private var lastTransitFetchKey: String = ""
     private var switchCentralJob: Job? = null
     private var bootedOffline: Boolean = false
 
@@ -579,6 +583,9 @@ class AppViewModel(
         refreshJob?.cancel()
         timetableJob?.cancel()
         historyJob?.cancel()
+        transitLoadJob?.cancel()
+        lastTransitFetchAtMs = 0L
+        lastTransitFetchKey = ""
         rawDashboard = null
         excludedMarkKeys.clear()
         simulatedMarks.clear()
@@ -624,6 +631,7 @@ class AppViewModel(
                 historyLoading = false,
                 transitConnections = emptyList(),
                 transitError = null,
+                transitLoading = false,
                 transitLoadingEarlier = false,
                 transitLoadingLater = false,
                 transitCanLoadEarlier = true,
@@ -1907,20 +1915,7 @@ class AppViewModel(
                             recordTimetableDaysForTransit(days, reqPermanent)
                             if (_uiState.value.weekOffset == reqWeekOffset && _uiState.value.isPermanentTimetable == reqPermanent) {
                                 _uiState.update { st ->
-                                    val allFreeNow = reqWeekOffset == 0 && !reqPermanent && days.isNotEmpty() && days.all(::isDayFree)
-                                    if (allFreeNow && !st.transitModeManual) {
-                                        st.copy(
-                                            timetableDays = days,
-                                            isTimetableLoading = false,
-                                            transitConnections = emptyList(),
-                                            transitError = null,
-                                            transitLoading = false,
-                                            transitContextLabel = "Volno",
-                                            recommendedTransit = null
-                                        )
-                                    } else {
-                                        st.copy(timetableDays = days, isTimetableLoading = false)
-                                    }
+                                    st.copy(timetableDays = days, isTimetableLoading = false)
                                 }
                             }
                             if (reqWeekOffset == 0 && !reqPermanent) {
@@ -1981,8 +1976,8 @@ class AppViewModel(
             if (_uiState.value.activeAccountId == accountId) {
                 _uiState.update { it.copy(isLoading = false, isRefreshing = false, isTimetableLoading = false) }
                 val cfg = _uiState.value.transitConfig
-                if (cfg.enabled && cfg.fromStop != null && cfg.toStop != null && _uiState.value.transitConnections.isEmpty()) {
-                    loadTransitConnections()
+                if (cfg.enabled && cfg.fromStop != null && cfg.toStop != null) {
+                    ensureTransitConnectionsLoaded()
                 }
                 val w = _uiState.value.widgetsPrefs
                 if (w.showMeal ||
@@ -2046,20 +2041,7 @@ class AppViewModel(
                     if (_uiState.value.activeAccountId != accountId) return@onSuccess
                     recordTimetableDaysForTransit(days, permanent)
                     _uiState.update { st ->
-                        val allFreeNow = weekOffset == 0 && !permanent && days.isNotEmpty() && days.all(::isDayFree)
-                        if (allFreeNow && !st.transitModeManual) {
-                            st.copy(
-                                timetableDays = days,
-                                isTimetableLoading = false,
-                                transitConnections = emptyList(),
-                                transitError = null,
-                                transitLoading = false,
-                                transitContextLabel = "Volno",
-                                recommendedTransit = null
-                            )
-                        } else {
-                            st.copy(timetableDays = days, isTimetableLoading = false)
-                        }
+                        st.copy(timetableDays = days, isTimetableLoading = false)
                     }
                     if (weekOffset == 0 && !permanent) {
                         syncWidgetWithWeeks(accountId, days, allowNetworkNextWeek = true)
@@ -2388,6 +2370,9 @@ class AppViewModel(
         if (stopsChanged) {
             settings.setPinnedTransitJson(userId, "")
         }
+        lastTransitFetchAtMs = 0L
+        lastTransitFetchKey = ""
+        transitLoadJob?.cancel()
         clearTransitManualAnchor()
         _uiState.update {
             it.copy(
@@ -2413,6 +2398,9 @@ class AppViewModel(
             "now" -> "now"
             else -> "after_school"
         }
+        lastTransitFetchAtMs = 0L
+        lastTransitFetchKey = ""
+        transitLoadJob?.cancel()
         clearTransitManualAnchor()
         _uiState.update {
             it.copy(
@@ -2520,21 +2508,21 @@ class AppViewModel(
         }
 
     fun isCurrentWeekAllFree(days: List<TimetableDay> = _uiState.value.timetableDays): Boolean {
-        val st = _uiState.value
-        if (st.isPermanentTimetable || days.isEmpty()) return false
-        // If user is on the actual current week (weekOffset == 0), trust the loaded week directly
-        // even when dates are shifted to the upcoming week on weekends or lack ISO dates.
-        if (st.weekOffset == 0) {
-            return days.all(::isDayFree)
-        }
+        // Always evaluate the real current week (Mon-Sun around today) from the persistent transit cache
+        // so browsing other weeks or toggling the permanent timetable never alters transit state.
         val today = LocalDate.now(ZoneId.systemDefault())
         val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
         val sunday = monday.plusDays(6)
-        val currentWeekDays = days.filter { d ->
-            val ld = d.date?.take(10)?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return@filter false
-            !ld.isBefore(monday) && !ld.isAfter(sunday)
+        val cachedWeekDays = cachedUpcomingTimetableByDate.entries.mapNotNull { (iso, day) ->
+            val ld = runCatching { LocalDate.parse(iso) }.getOrNull() ?: return@mapNotNull null
+            if (!ld.isBefore(monday) && !ld.isAfter(sunday)) day else null
         }
-        return currentWeekDays.isNotEmpty() && currentWeekDays.all(::isDayFree)
+        if (cachedWeekDays.isNotEmpty()) {
+            return cachedWeekDays.all(::isDayFree)
+        }
+        val st = _uiState.value
+        if (st.isPermanentTimetable || st.weekOffset != 0 || days.isEmpty()) return false
+        return days.all(::isDayFree)
     }
 
     fun parseTransitInstant(iso: String): Instant? {
@@ -2553,9 +2541,16 @@ class AppViewModel(
 
     private fun recordTimetableDaysForTransit(days: List<TimetableDay>, permanent: Boolean) {
         if (permanent) return
+        var changed = false
         days.forEach { d ->
             val iso = d.date?.take(10)?.takeIf { it.length == 10 } ?: return@forEach
-            cachedUpcomingTimetableByDate[iso] = d
+            if (cachedUpcomingTimetableByDate[iso] != d) {
+                cachedUpcomingTimetableByDate[iso] = d
+                changed = true
+            }
+        }
+        if (changed) {
+            _uiState.update { it.copy(transitScheduleVersion = it.transitScheduleVersion + 1) }
         }
     }
 
@@ -2658,11 +2653,12 @@ class AppViewModel(
 
     fun isDateFreeInTimetable(ld: LocalDate, days: List<TimetableDay> = _uiState.value.timetableDays): Boolean {
         val iso = ld.toString()
+        val cachedDay = cachedUpcomingTimetableByDate[iso]
+        if (cachedDay != null) return isDayFree(cachedDay)
         val liveDay = if (!_uiState.value.isPermanentTimetable) {
             days.firstOrNull { it.date?.take(10) == iso }
         } else null
-        val day = liveDay ?: cachedUpcomingTimetableByDate[iso] ?: return false
-        return isDayFree(day)
+        return liveDay?.let(::isDayFree) ?: false
     }
 
     fun isConnectionOnFreeDay(conn: TransitConnection?, days: List<TimetableDay> = _uiState.value.timetableDays): Boolean {
@@ -2870,6 +2866,28 @@ class AppViewModel(
         )
     }
 
+    fun ensureTransitConnectionsLoaded(maxAgeMs: Long = 120_000L) {
+        val st = _uiState.value
+        val cfg = st.transitConfig
+        if (!cfg.enabled || cfg.fromStop == null || cfg.toStop == null) return
+        val activeMode = if (!st.transitModeManual) resolveAutoTransitMode(cfg, mergedTransitTimetableDays()) else st.transitMode
+        val isMorning = activeMode == "morning"
+        val from = if (isMorning) cfg.toStop else cfg.fromStop
+        val to = if (isMorning) cfg.fromStop else cfg.toStop
+        if (from == null || to == null || from.id.isBlank() || to.id.isBlank()) return
+        val fetchKey = "${st.activeAccountId}|$activeMode|${from.id}|${to.id}"
+        if (st.transitLoading && lastTransitFetchKey == fetchKey) return
+        val ageMs = System.currentTimeMillis() - lastTransitFetchAtMs
+        if (st.transitConnections.isNotEmpty() &&
+            st.transitError == null &&
+            lastTransitFetchKey == fetchKey &&
+            ageMs in 0 until maxAgeMs
+        ) {
+            return
+        }
+        loadTransitConnections()
+    }
+
     fun loadTransitConnections(
         timeIso: String? = null,
         arriveBy: Boolean? = null,
@@ -2880,10 +2898,11 @@ class AppViewModel(
         pageCursor: String = "",
         allowPast: Boolean = false
     ) {
+        val reqAccountId = _uiState.value.activeAccountId
         val cfg = _uiState.value.transitConfig
         var activeMode = _uiState.value.transitMode
         if (!_uiState.value.transitModeManual && timeIso == null) {
-            activeMode = resolveAutoTransitMode(cfg)
+            activeMode = resolveAutoTransitMode(cfg, mergedTransitTimetableDays())
             if (activeMode != _uiState.value.transitMode) {
                 _uiState.update { it.copy(transitMode = activeMode) }
             }
@@ -2925,10 +2944,17 @@ class AppViewModel(
             return
         }
 
-        viewModelScope.launch {
+        val fetchKey = "$reqAccountId|$activeMode|${from.id}|${to.id}"
+        val isPrimaryFetch = !prepend && !append && timeIso == null
+        if (isPrimaryFetch) {
+            transitLoadJob?.cancel()
+            lastTransitFetchKey = fetchKey
+        }
+        val job = viewModelScope.launch {
             if (timeIso == null) {
-                warmUpcomingTimetableCacheForTransit(_uiState.value.activeAccountId)
+                warmUpcomingTimetableCacheForTransit(reqAccountId)
             }
+            if (_uiState.value.activeAccountId != reqAccountId) return@launch
             val target = computeTransitDepartureTarget(activeMode)
             val effectiveTime = timeIso ?: target.iso
             val effectiveArriveBy = arriveBy ?: if (timeIso == null) target.arriveBy else false
@@ -2965,6 +2991,11 @@ class AppViewModel(
                 pageCursor = pageCursor,
                 allowPast = allowPast
             ).onSuccess { res ->
+                if (_uiState.value.activeAccountId != reqAccountId) return@onSuccess
+                if (isPrimaryFetch) {
+                    lastTransitFetchAtMs = System.currentTimeMillis()
+                    lastTransitFetchKey = fetchKey
+                }
                 _uiState.update { state ->
                     val merged = when {
                         prepend || append -> {
@@ -3043,6 +3074,7 @@ class AppViewModel(
                 }
                 if (showFeedback) notifyToast("Spoje aktualizovány")
             }.onFailure { err ->
+                if (isCancelledError(err) || _uiState.value.activeAccountId != reqAccountId) return@onFailure
                 _uiState.update {
                     it.copy(
                         transitLoading = if (!prepend && !append) false else it.transitLoading,
@@ -3055,6 +3087,9 @@ class AppViewModel(
                 }
                 if (showFeedback) notifyToast(err.message ?: "Nepodařilo se načíst spoje", true)
             }
+        }
+        if (isPrimaryFetch) {
+            transitLoadJob = job
         }
     }
 
