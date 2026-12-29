@@ -1,14 +1,16 @@
-**Student+ v3.2.6:**
+**Student+ v3.3.0:**
 
 **Přidáno:**
-- Zvýrazňování a otevírání odkazů a e-mailů v Komens
-- Lokální zapamatování posledního otevřeného kontaktu v Qero chatu
+- Nastavitelná spodní lišta s drag-and-drop řazením, živým náhledem a cloud syncem
+- Skrývání stránek v Menu a jejich připínání do spodní lišty podržením dlaždice
 
 **Vylepšeno:**
-- Zvýraznění zprávy v chatu, na kterou odpovídáš nebo kterou upravuješ
-- „Nastavit zastávky“ z widgetu spojů rovnou otevírá záložku Widget
-- Plynulejší čtení a overscroll v detailu zprávy Komens
+- Výběr výchozí obrazovky podle záložek ve spodní liště
+- Lepší kontrast tmavého motivu na IPS displejích
+- Minimalistické přihlášení do jídelny bez zbytečného načítání
+- Čistší popisek Jídelny v Menu a přidaný popisek u nastavení Blur
 
 **Opraveno:**
-- Zaseknutý vertikální scroll v seznamech (Známky, Úkoly, Komens)
-- Duplicitní požadavky Qero chatu při startu aplikace
+- Respektování výchozí obrazovky při spuštění i přepnutí účtu
+- Zbytečné přenačítání spojů při přepínání týdne rozvrhu
+- Probliknutí přihlášení Qero chatu při startu
