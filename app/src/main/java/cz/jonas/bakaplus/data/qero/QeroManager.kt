@@ -221,6 +221,7 @@ class QeroManager(
                 it.copy(
                     apiHost = host,
                     initializing = false,
+                    sessionChecked = true,
                     authError = null,
                     captchaRequired = false,
                     hasSavedSession = false,
@@ -238,6 +239,7 @@ class QeroManager(
                 it.copy(
                     apiHost = host,
                     initializing = false,
+                    sessionChecked = true,
                     authError = null,
                     captchaRequired = false,
                     isOffline = !online,
@@ -254,6 +256,7 @@ class QeroManager(
             it.copy(
                 apiHost = host,
                 initializing = true,
+                sessionChecked = false,
                 authError = null,
                 captchaRequired = false,
                 isOffline = false,
@@ -300,6 +303,7 @@ class QeroManager(
                         _state.update {
                             it.copy(
                                 initializing = false,
+                                sessionChecked = true,
                                 accountLinked = false,
                                 connectionError = false,
                                 hasSavedSession = false,
@@ -309,14 +313,14 @@ class QeroManager(
                         return@launch
                     } else if (currentToken.isBlank() || !hasJwtSessionId(currentToken)) {
                         saveToken("")
-                        _state.update { it.copy(initializing = false, connectionError = false, hasSavedSession = false) }
+                        _state.update { it.copy(initializing = false, sessionChecked = true, connectionError = false, hasSavedSession = false) }
                         return@launch
                     }
                 }
             }
 
             if (currentToken.isBlank()) {
-                _state.update { it.copy(initializing = false, connectionError = false, hasSavedSession = false) }
+                _state.update { it.copy(initializing = false, sessionChecked = true, connectionError = false, hasSavedSession = false) }
                 return@launch
             }
             restoreSession()
@@ -466,6 +470,7 @@ class QeroManager(
                         isOffline = !online,
                         connectionError = false,
                         initializing = false,
+                        sessionChecked = online,
                         authError = if (!online) "Jsi offline — zkontroluj připojení k internetu." else null
                     )
                 }
@@ -478,7 +483,7 @@ class QeroManager(
 
     private suspend fun restoreSession(): Boolean {
         if (currentToken.isBlank()) {
-            _state.update { it.copy(initializing = false, connectionError = false) }
+            _state.update { it.copy(initializing = false, sessionChecked = true, connectionError = false) }
             return false
         }
         val expMs = getJwtExpMs(currentToken)
@@ -491,6 +496,7 @@ class QeroManager(
                 _state.update {
                     it.copy(
                         initializing = false,
+                        sessionChecked = !hasTok,
                         isOffline = !stillOnline && hasTok,
                         connectionError = stillOnline && hasTok,
                         hasSavedSession = hasTok,
@@ -693,7 +699,7 @@ class QeroManager(
         cancelAutoReconnect()
         val tok = currentToken
         val wasLinked = _state.value.accountLinked && canSyncWithStudentAccount()
-        clearSessionState(clearSavedToken = true)
+        clearSessionState(clearSavedToken = true, sessionChecked = true)
         _state.update { it.copy(accountLinked = false, authError = null, captchaRequired = false) }
 
         scope.launch {
@@ -1330,6 +1336,7 @@ class QeroManager(
                 authError = null,
                 captchaRequired = false,
                 initializing = false,
+                sessionChecked = true,
                 isOffline = false,
                 connectionError = false,
                 hasSavedSession = true
@@ -1717,7 +1724,7 @@ class QeroManager(
     }
 
     private fun handleUnauthorized(message: String?) {
-        clearSessionState(clearSavedToken = true)
+        clearSessionState(clearSavedToken = true, sessionChecked = true)
         _state.update {
             it.copy(
                 accountLinked = false,
@@ -1726,7 +1733,7 @@ class QeroManager(
         }
     }
 
-    private fun clearSessionState(clearSavedToken: Boolean) {
+    private fun clearSessionState(clearSavedToken: Boolean, sessionChecked: Boolean = false) {
         stomp.disconnect()
         tokenRefreshJob?.cancel()
         tokenRefreshJob = null
@@ -1745,7 +1752,8 @@ class QeroManager(
         _state.update { s ->
             QeroUiState(
                 apiHost = s.apiHost,
-                initializing = false
+                initializing = false,
+                sessionChecked = sessionChecked
             )
         }
     }

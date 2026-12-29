@@ -162,6 +162,7 @@ enum class QeroWsState { DISCONNECTED, CONNECTING, CONNECTED, RECONNECTING }
 data class QeroUiState(
     val apiHost: String = DEFAULT_QERO_HOST,
     val initializing: Boolean = false,
+    val sessionChecked: Boolean = false,
     val refreshing: Boolean = false,
     val isOffline: Boolean = false,
     val connectionError: Boolean = false,

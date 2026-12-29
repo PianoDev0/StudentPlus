@@ -372,6 +372,9 @@ fun QeroChatScreen(
                     onRetry = { manager.retryConnection() },
                     bottomPadding = bottomPadding
                 )
+                !qero.sessionChecked -> QeroConnectingCard(
+                    bottomPadding = bottomPadding
+                )
                 else -> QeroAuthView(
                     qero = qero,
                     manager = manager,
