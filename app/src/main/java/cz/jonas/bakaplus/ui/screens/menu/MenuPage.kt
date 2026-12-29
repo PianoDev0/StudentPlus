@@ -130,8 +130,6 @@ fun MenuPage(
         uiState.unreadMessagesCount,
         uiState.pendingHomeworkCount,
         uiState.measures.size,
-        uiState.stravaSummary.isLinked,
-        uiState.stravaSummary.cislo,
         uiState.canExcuse,
         uiState.isGuest,
         uiState.chatPlacement,
@@ -214,7 +212,7 @@ fun MenuPage(
             add(
                 MenuTile(
                     title = "Jídelna",
-                    subtitle = if (uiState.stravaSummary.isLinked) "Strava #${uiState.stravaSummary.cislo}" else "Jídelníček",
+                    subtitle = "Obědy a jídelníček",
                     icon = Icons.Rounded.Restaurant,
                     tint = Color(0xFFF97316),
                     section = MenuSection.STRAVA

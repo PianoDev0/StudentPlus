@@ -3902,7 +3902,7 @@ fun SettingsScreen(
                     pos = SettingCardPos.MIDDLE,
                     icon = Icons.Rounded.BlurOn,
                     title = "Blur",
-                    summary = if (shaderSupported) null else "Vyžaduje Android 13+",
+                    summary = if (shaderSupported) "Průhledné rozostření lišt" else "Vyžaduje Android 13+",
                     enabled = shaderSupported,
                     checked = uiState.enableBlur && shaderSupported,
                     onCheckedChange = viewModel::setEnableBlur
