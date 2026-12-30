@@ -163,6 +163,7 @@ class MainActivity : AppCompatActivity() {
                     val rawTab = i.getStringExtra("targetTab")?.trim()?.lowercase().orEmpty()
                     val rawSubject = i.getStringExtra("targetSubject")?.trim().orEmpty()
                     val rawMsgId = i.getStringExtra("messageId")?.trim().orEmpty()
+                    val rawChatId = i.getStringExtra("chatId")?.trim().orEmpty()
                     val targetTab = if (rawType == "message" || rawTab == "komens" || rawSubject.startsWith("komens", ignoreCase = true)) {
                         "komens"
                     } else {
@@ -173,7 +174,7 @@ class MainActivity : AppCompatActivity() {
                                 "message" -> "komens"
                                 "timetable" -> "dashboard"
                                 "absence" -> "absence"
-                                "chat" -> "chat"
+                                "chat", "qero" -> "chat"
                                 else -> null
                             }
                         }
@@ -187,6 +188,7 @@ class MainActivity : AppCompatActivity() {
                             targetTab = targetTab,
                             targetSubject = resolvedSubject,
                             messageId = resolvedMsgId,
+                            chatId = rawChatId.takeIf { it.isNotBlank() },
                             accountId = i.getStringExtra("accountId"),
                             userId = i.getStringExtra("userId")
                         )
@@ -194,6 +196,8 @@ class MainActivity : AppCompatActivity() {
                         i.removeExtra("type")
                         i.removeExtra("targetSubject")
                         i.removeExtra("messageId")
+                        i.removeExtra("chatId")
+                        i.removeExtra("qeroType")
                         i.removeExtra("accountId")
                         i.removeExtra("userId")
                     }

@@ -365,6 +365,18 @@ fun QeroChatScreen(
     val rootFocusManager = LocalFocusManager.current
     val rootKeyboard = LocalSoftwareKeyboardController.current
     val anyRootModalOpen = showProfileSheet || showNotificationsSheet || profileContactId != null || showChannelSheet || qero.showFriendsPanel || previewImage != null
+    LaunchedEffect(uiState.pendingDeepLink, qero.isAuthenticated, qero.chats.size) {
+        val link = uiState.pendingDeepLink ?: return@LaunchedEffect
+        if (link.targetTab == "chat" && qero.isAuthenticated) {
+            val targetChatId = link.chatId
+            if (!targetChatId.isNullOrBlank() && qero.chats.any { it.id == targetChatId }) {
+                manager.openChat(targetChatId)
+                viewModel.consumeDeepLink()
+            } else if (targetChatId.isNullOrBlank()) {
+                viewModel.consumeDeepLink()
+            }
+        }
+    }
     LaunchedEffect(anyRootModalOpen) {
         if (anyRootModalOpen) {
             rootFocusManager.clearFocus(force = true)

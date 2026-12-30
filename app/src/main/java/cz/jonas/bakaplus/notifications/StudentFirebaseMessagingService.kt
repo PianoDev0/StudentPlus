@@ -52,6 +52,7 @@ class StudentFirebaseMessagingService : FirebaseMessagingService() {
                 "homework" -> NotificationChannels.HOMEWORKS
                 "timetable" -> NotificationChannels.TIMETABLE
                 "message" -> NotificationChannels.MESSAGES
+                "qero" -> NotificationChannels.QERO
                 else -> NotificationChannels.GRADES
             }
         }
@@ -59,6 +60,9 @@ class StudentFirebaseMessagingService : FirebaseMessagingService() {
         val rawTab = remoteMessage.data["targetTab"]?.trim()?.lowercase().orEmpty()
         val rawSubject = remoteMessage.data["targetSubject"]?.trim().orEmpty()
         val rawMsgId = remoteMessage.data["messageId"]?.trim().orEmpty()
+        val rawChatId = remoteMessage.data["chatId"]?.trim().orEmpty()
+        val rawQeroType = remoteMessage.data["qeroType"]?.trim().orEmpty()
+        val rawNotifId = remoteMessage.data["notificationId"]?.trim().orEmpty()
 
         val resolvedTab = if (type == "message" || rawTab == "komens" || rawSubject.startsWith("komens", ignoreCase = true)) {
             "komens"
@@ -70,7 +74,7 @@ class StudentFirebaseMessagingService : FirebaseMessagingService() {
                     "message" -> "komens"
                     "timetable" -> "dashboard"
                     "absence" -> "absence"
-                    "chat" -> "chat"
+                    "chat", "qero" -> "chat"
                     else -> "dashboard"
                 }
             }
@@ -87,11 +91,17 @@ class StudentFirebaseMessagingService : FirebaseMessagingService() {
                 putExtra("targetSubject", rawSubject)
             }
             if (resolvedMsgId.isNotBlank()) putExtra("messageId", resolvedMsgId)
+            if (rawChatId.isNotBlank()) putExtra("chatId", rawChatId)
+            if (rawQeroType.isNotBlank()) putExtra("qeroType", rawQeroType)
             if (!accountId.isNullOrBlank()) putExtra("accountId", accountId)
             if (!userId.isNullOrBlank()) putExtra("userId", userId)
         }
 
-        val id = System.currentTimeMillis().toInt()
+        val id = when {
+            type == "qero" && rawChatId.isNotBlank() -> ("qero_chat_$rawChatId").hashCode()
+            rawNotifId.isNotBlank() -> rawNotifId.hashCode()
+            else -> System.currentTimeMillis().toInt()
+        }
         val pendingIntent = PendingIntent.getActivity(
             this,
             id,

@@ -10,6 +10,7 @@ object NotificationChannels {
     const val HOMEWORKS = "baka_homeworks"
     const val TIMETABLE = "baka_timetable"
     const val MESSAGES = "baka_messages"
+    const val QERO = "baka_qero"
 
     fun ensureCreated(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -29,6 +30,9 @@ object NotificationChannels {
                 },
                 NotificationChannel(MESSAGES, "Komens", NotificationManager.IMPORTANCE_HIGH).apply {
                     description = "Zprávy v Komens"
+                },
+                NotificationChannel(QERO, "Qero Chat", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "Zprávy, reakce a žádosti v Qero Chat"
                 }
             )
         )

@@ -92,6 +92,7 @@ class QeroManager(
     private var pendingOnlineSync: Boolean = false
     @Volatile
     private var lastFullSyncAtMs: Long = 0L
+    private var lastAutoRegisteredFcmKey: String = ""
     private var lastMsgBackfillDone: Boolean = false
     private var lastMsgBackfillJob: Job? = null
     @Volatile
@@ -749,11 +750,20 @@ class QeroManager(
     fun logout() {
         cancelAutoReconnect()
         val tok = currentToken
+        val fcmOnLogout = settings.fcmToken
         val wasLinked = _state.value.accountLinked && canSyncWithStudentAccount()
         clearSessionState(clearSavedToken = true, sessionChecked = true)
         _state.update { it.copy(accountLinked = false, authError = null, captchaRequired = false) }
 
         scope.launch {
+            if (tok.isNotBlank() && fcmOnLogout.isNotBlank()) {
+                val encTok = runCatching { URLEncoder.encode(fcmOnLogout, "UTF-8") }.getOrDefault("")
+                if (encTok.isNotBlank()) {
+                    runCatching {
+                        requestUnit("/notifications/devices?token=$encTok", method = "DELETE", tokenOverride = tok, skipAuthRefresh = true)
+                    }
+                }
+            }
             if (wasLinked) {
                 runCatching {
                     bffApi.delete(
@@ -796,6 +806,7 @@ class QeroManager(
                 }
                 if (allOk) lastFullSyncAtMs = System.currentTimeMillis()
                 syncStompSubscriptions()
+                autoRegisterPushDeviceIfNeeded()
             } finally {
                 _state.update { it.copy(refreshing = false) }
             }
@@ -1446,6 +1457,35 @@ class QeroManager(
             val list = s.messagesByChat[chatId] ?: return@update s
             val updated = list.map { if (it.id == messageId) it.copy(reactions = normalized) else it }
             s.copy(messagesByChat = s.messagesByChat + (chatId to updated))
+        }
+    }
+
+    /** Silently registers the device's FCM token once per user/token when the backend supports notifications. */
+    private fun autoRegisterPushDeviceIfNeeded() {
+        val tok = currentToken
+        val fcm = settings.fcmToken
+        val qeroUid = _state.value.user?.id.orEmpty()
+        if (tok.isBlank() || fcm.isBlank() || qeroUid.isBlank() || !_state.value.notificationsSupported) return
+        val key = "$qeroUid:$fcm"
+        if (lastAutoRegisteredFcmKey == key) return
+        lastAutoRegisteredFcmKey = key
+        scope.launch {
+            try {
+                val body = JSONObject()
+                    .put("token", fcm)
+                    .put("platform", "ANDROID")
+                    .put("deviceName", (android.os.Build.MODEL ?: "Android").take(120))
+                    .toString()
+                request("/notifications/devices", QeroNotificationDevice.serializer(), method = "POST", bodyJson = body)
+            } catch (e: QeroApiError) {
+                if (e.status == 404) {
+                    _state.update { it.copy(notificationsSupported = false) }
+                } else {
+                    lastAutoRegisteredFcmKey = ""
+                }
+            } catch (_: Exception) {
+                lastAutoRegisteredFcmKey = ""
+            }
         }
     }
 
@@ -2311,6 +2351,7 @@ class QeroManager(
         refreshJob = null
         skipNextWsConnectedRefresh = false
         lastFullSyncAtMs = 0L
+        lastAutoRegisteredFcmKey = ""
         lastMsgBackfillDone = false
         lastMsgBackfillJob?.cancel()
         lastMsgBackfillJob = null

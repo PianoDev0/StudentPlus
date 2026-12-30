@@ -213,6 +213,7 @@ data class NotificationDeepLink(
     val targetTab: String,
     val targetSubject: String? = null,
     val messageId: String? = null,
+    val chatId: String? = null,
     val accountId: String? = null,
     val userId: String? = null,
     val seq: Long = System.nanoTime()
@@ -1028,6 +1029,7 @@ class AppViewModel(
         targetTab: String,
         targetSubject: String? = null,
         messageId: String? = null,
+        chatId: String? = null,
         accountId: String? = null,
         userId: String? = null
     ) {
@@ -1080,6 +1082,7 @@ class AppViewModel(
                     targetTab = cleanTab,
                     targetSubject = rawSubject.takeIf { s -> s.isNotBlank() && !s.startsWith("komens", ignoreCase = true) },
                     messageId = resolvedMsgId,
+                    chatId = chatId?.trim()?.takeIf { s -> s.isNotBlank() },
                     accountId = accountId?.takeIf { s -> s.isNotBlank() },
                     userId = userId?.takeIf { s -> s.isNotBlank() }
                 )
