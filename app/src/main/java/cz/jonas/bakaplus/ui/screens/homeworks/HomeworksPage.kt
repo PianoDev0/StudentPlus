@@ -43,7 +43,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -113,19 +112,13 @@ fun HomeworksPage(
     val haptic = LocalHaptic.current
     val clipboard = LocalClipboardManager.current
     val windowLayout = LocalWindowLayout.current
-    val isEdupage = uiState.isActiveAccountEdupage
-    // EduPage does not reliably track completion ticks, so hide done state and keep only Current + Archive tabs.
-    val showCompletion = !isEdupage
     var query by remember { mutableStateOf("") }
     var contextMenuState by remember { mutableStateOf<ContextMenuState?>(null) }
-    val pageCount = if (showCompletion) 4 else 2
-    val archivePageIndex = if (showCompletion) 3 else 1
-    key(showCompletion) {
-    val pagerState = rememberPagerState(initialPage = if (showCompletion) 1 else 0, pageCount = { pageCount })
+    val pagerState = rememberPagerState(initialPage = 1, pageCount = { 4 })
     val subPagerCtrl = rememberSyncedPagerController(pagerState)
     val outerPager = LocalMainPagerState.current
     val beyondCount = rememberStagedBeyondPageCount(
-        maxBeyond = (pageCount - 1).coerceAtLeast(1),
+        maxBeyond = 3,
         paused = outerPager.isNavigating ||
             outerPager.pagerState.isScrollInProgress ||
             outerPager.pagerState.settledPage != mainPageIndex
@@ -134,7 +127,7 @@ fun HomeworksPage(
     val openHomeworkContextMenu: (UiHomework, Boolean) -> Unit = { hw, isArchive ->
         haptic("medium")
         val actions = buildList {
-            if (showCompletion && !hw.isLocked && !isArchive) {
+            if (!hw.isLocked && !isArchive) {
                 add(
                     ContextMenuAction(
                         label = if (hw.isDone) "Označit jako nesplněno" else "Označit jako splněno",
@@ -177,28 +170,21 @@ fun HomeworksPage(
     LaunchedEffect(uiState.pendingDeepLink) {
         val link = uiState.pendingDeepLink ?: return@LaunchedEffect
         if (link.targetTab == "homeworks") {
-            subPagerCtrl.animateToPage(if (showCompletion) 1 else 0)
+            subPagerCtrl.animateToPage(1)
             if (!link.targetSubject.isNullOrBlank()) query = link.targetSubject
         }
     }
 
-    val subItems = remember(showCompletion) {
-        if (showCompletion) {
-            listOf(
-                SubNavItem("all", "Vše", Icons.AutoMirrored.Rounded.FormatListBulleted),
-                SubNavItem("pending", "Čeká", Icons.Rounded.Schedule),
-                SubNavItem("done", "Hotovo", Icons.Rounded.CheckCircle),
-                SubNavItem("history", "Archiv", Icons.Rounded.CalendarMonth)
-            )
-        } else {
-            listOf(
-                SubNavItem("all", "Aktuální", Icons.AutoMirrored.Rounded.FormatListBulleted),
-                SubNavItem("history", "Archiv", Icons.Rounded.CalendarMonth)
-            )
-        }
+    val subItems = remember {
+        listOf(
+            SubNavItem("all", "Vše", Icons.AutoMirrored.Rounded.FormatListBulleted),
+            SubNavItem("pending", "Čeká", Icons.Rounded.Schedule),
+            SubNavItem("done", "Hotovo", Icons.Rounded.CheckCircle),
+            SubNavItem("history", "Archiv", Icons.Rounded.CalendarMonth)
+        )
     }
 
-    val activeGroupsByMode = remember(uiState.activeHomeworks, query, showCompletion) {
+    val activeGroupsByMode = remember(uiState.activeHomeworks, query) {
         val dnes = mutableListOf<UiHomework>()
         val zitra = mutableListOf<UiHomework>()
         val pozdeji = mutableListOf<UiHomework>()
@@ -208,7 +194,7 @@ fun HomeworksPage(
             if (!matchesSearch(query, hw.subject, hw.plainText)) {
                 continue
             }
-            if (showCompletion && hw.isDone) {
+            if (hw.isDone) {
                 hotovo.add(hw)
             } else {
                 when (hw.deadlineDaysDelta) {
@@ -292,7 +278,7 @@ fun HomeworksPage(
                         item(key = "hw_skel", contentType = "hw_skel") {
                             HomeworksSkeleton()
                         }
-                    } else if (mode != archivePageIndex) {
+                    } else if (mode != 3) {
                         val groupedTasks = activeGroupsByMode[mode]
                         if (groupedTasks.isEmpty) {
                             item(key = "hw_empty_$mode", contentType = "hw_empty") {
@@ -325,7 +311,6 @@ fun HomeworksPage(
                                     Text(
                                         text = when {
                                             isSearchEmpty -> "Nenalezeny žádné úkoly"
-                                            !showCompletion -> "Žádné úkoly"
                                             isCleanDesk -> "Máš čistý stůl!"
                                             else -> "Žádné dokončené úkoly"
                                         },
@@ -336,7 +321,6 @@ fun HomeworksPage(
                                     Text(
                                         text = when {
                                             isSearchEmpty -> "Zkus upravit hledaný výraz"
-                                            !showCompletion -> "V aktuálním školním roce nemáš žádné úkoly"
                                             isCleanDesk -> "Žádné čekající domácí úkoly"
                                             else -> "Splněné úkoly se zobrazí tady"
                                         },
@@ -354,7 +338,6 @@ fun HomeworksPage(
                                     HomeworkItemCard(
                                         hw = hw,
                                         dimDone = false,
-                                        showCompletion = showCompletion,
                                         onToggle = {
                                             haptic("confirm")
                                             onToggleHomework(it)
@@ -371,7 +354,6 @@ fun HomeworksPage(
                                     HomeworkItemCard(
                                         hw = hw,
                                         dimDone = false,
-                                        showCompletion = showCompletion,
                                         onToggle = {
                                             haptic("confirm")
                                             onToggleHomework(it)
@@ -388,7 +370,6 @@ fun HomeworksPage(
                                     HomeworkItemCard(
                                         hw = hw,
                                         dimDone = false,
-                                        showCompletion = showCompletion,
                                         onToggle = {
                                             haptic("confirm")
                                             onToggleHomework(it)
@@ -397,7 +378,7 @@ fun HomeworksPage(
                                     )
                                 }
                             }
-                            if (showCompletion && groupedTasks.hotovo.isNotEmpty()) {
+                            if (groupedTasks.hotovo.isNotEmpty()) {
                                 item(key = "hdr_hotovo", contentType = "hw_hdr") {
                                     HomeworkSectionHeader("Nedávno dokončené", Icons.Rounded.CheckCircle, sem.positive)
                                 }
@@ -405,7 +386,6 @@ fun HomeworksPage(
                                     HomeworkItemCard(
                                         hw = hw,
                                         dimDone = true,
-                                        showCompletion = true,
                                         onToggle = {
                                             haptic("confirm")
                                             onToggleHomework(it)
@@ -467,7 +447,6 @@ fun HomeworksPage(
                                         hw = hw,
                                         dimDone = true,
                                         isArchive = true,
-                                        showCompletion = showCompletion,
                                         onToggle = {},
                                         onLongClick = { openHomeworkContextMenu(hw, true) }
                                     )
@@ -496,7 +475,6 @@ fun HomeworksPage(
         state = contextMenuState,
         onDismiss = { contextMenuState = null }
     )
-    }
 }
 
 @Composable
@@ -532,18 +510,15 @@ private fun HomeworkItemCard(
     hw: UiHomework,
     dimDone: Boolean,
     isArchive: Boolean = false,
-    showCompletion: Boolean = true,
     onToggle: (UiHomework) -> Unit,
     onLongClick: (() -> Unit)? = null
 ) {
     val sem = LocalStudentColors.current
-    val effectiveDone = showCompletion && hw.isDone
-    val canToggle = showCompletion && !hw.isLocked && !isArchive
     FastCard(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (dimDone) Modifier.alpha(0.78f) else Modifier),
-        onClick = if (canToggle) ({ onToggle(hw) }) else null,
+        onClick = if (!hw.isLocked && !isArchive) ({ onToggle(hw) }) else null,
         onLongClick = onLongClick
     ) {
         Row(
@@ -553,29 +528,27 @@ private fun HomeworkItemCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.Top
         ) {
-            if (showCompletion || isArchive) {
-                val circleColor = when {
-                    effectiveDone -> sem.positive
-                    isArchive -> sem.danger
-                    else -> MiuixTheme.colorScheme.onSurfaceVariantSummary
-                }
-                Box(
-                    modifier = Modifier
-                        .padding(top = 2.dp)
-                        .size(20.dp)
-                        .background(if (effectiveDone || isArchive) circleColor.copy(alpha = 0.16f) else Color.Transparent, CircleShape)
-                        .border(2.dp, circleColor, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    when {
-                        effectiveDone -> Text("✓", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = sem.positive)
-                        isArchive -> Icon(
-                            imageVector = Icons.Rounded.Lock,
-                            contentDescription = null,
-                            tint = sem.danger,
-                            modifier = Modifier.size(11.dp)
-                        )
-                    }
+            val circleColor = when {
+                hw.isDone -> sem.positive
+                isArchive -> sem.danger
+                else -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+            }
+            Box(
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .size(20.dp)
+                    .background(if (hw.isDone || isArchive) circleColor.copy(alpha = 0.16f) else Color.Transparent, CircleShape)
+                    .border(2.dp, circleColor, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    hw.isDone -> Text("✓", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = sem.positive)
+                    isArchive -> Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = sem.danger,
+                        modifier = Modifier.size(11.dp)
+                    )
                 }
             }
 
@@ -589,7 +562,7 @@ private fun HomeworkItemCard(
                         text = hw.subject.ifBlank { "Úkol" },
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        textDecoration = if (effectiveDone && !isArchive) TextDecoration.LineThrough else TextDecoration.None,
+                        textDecoration = if (hw.isDone && !isArchive) TextDecoration.LineThrough else TextDecoration.None,
                         color = MiuixTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f)
                     )
@@ -602,7 +575,7 @@ private fun HomeworkItemCard(
                             fontWeight = FontWeight.SemiBold,
                             color = when {
                                 isArchive -> MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                effectiveDone -> sem.positive
+                                hw.isDone -> sem.positive
                                 hw.deadlineDaysDelta <= 0 -> sem.danger
                                 hw.deadlineDaysDelta == 1L -> sem.warning
                                 else -> MiuixTheme.colorScheme.onSurfaceVariantSummary

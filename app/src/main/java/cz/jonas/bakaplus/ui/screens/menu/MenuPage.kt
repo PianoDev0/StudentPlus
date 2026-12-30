@@ -129,7 +129,6 @@ fun MenuPage(
     val tiles = remember(
         uiState.unreadMessagesCount,
         uiState.pendingHomeworkCount,
-        uiState.isActiveAccountEdupage,
         uiState.measures.size,
         uiState.canExcuse,
         uiState.isGuest,
@@ -156,10 +155,7 @@ fun MenuPage(
                 add(
                     MenuTile(
                         title = "Úkoly",
-                        subtitle = if (uiState.pendingHomeworkCount > 0) {
-                            if (uiState.isActiveAccountEdupage) "${uiState.pendingHomeworkCount} v tomto roce"
-                            else "${uiState.pendingHomeworkCount} nesplněných"
-                        } else "Domácí úkoly",
+                        subtitle = if (uiState.pendingHomeworkCount > 0) "${uiState.pendingHomeworkCount} nesplněných" else "Domácí úkoly",
                         icon = Icons.Rounded.Checklist,
                         tint = Color(0xFF14B8A6),
                         section = MenuSection.HOMEWORKS

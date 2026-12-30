@@ -350,13 +350,8 @@ fun DashboardWidgetsGrid(
             .take(3)
     }
 
-    val topHomeworks = remember(uiState.activeHomeworks, uiState.isActiveAccountEdupage) {
-        val list = if (uiState.isActiveAccountEdupage) {
-            uiState.activeHomeworks
-        } else {
-            uiState.activeHomeworks.filter { !it.isDone }
-        }
-        list.take(3)
+    val topHomeworks = remember(uiState.activeHomeworks) {
+        uiState.activeHomeworks.filter { !it.isDone }.take(3)
     }
 
     val unreadMessages = remember(uiState.receivedMessages) {
@@ -1867,11 +1862,7 @@ private fun HomeworksWidgetCard(
                     Text(uiState.pendingHomeworkCount.toString(), fontSize = 18.sp, fontWeight = FontWeight.Black, color = countColor)
                 }
                 if (topHomeworks.isEmpty()) {
-                    Text(
-                        if (uiState.isActiveAccountEdupage) "Žádné úkoly" else "Vše splněno ✓",
-                        fontSize = 11.5.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    )
+                    Text("Vše splněno ✓", fontSize = 11.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         topHomeworks.take(if (isNarrow) 2 else 3).forEach { hw ->

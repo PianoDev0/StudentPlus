@@ -360,14 +360,7 @@ data class AppUiState(
     val pendingResetPasswordToken: String? = null,
     val devVerificationCode: String? = null,
     val isOnline: Boolean = true
-) {
-    val isActiveAccountEdupage: Boolean
-        get() {
-            val acc = linkedAccounts.firstOrNull { it.id == activeAccountId } ?: return false
-            return acc.provider.equals("edupage", ignoreCase = true) ||
-                acc.baseUrl.contains("edupage.org", ignoreCase = true)
-        }
-}
+)
 
 class AppViewModel(
     private val savedStateHandle: SavedStateHandle
@@ -2083,7 +2076,7 @@ class AppViewModel(
     fun toggleHomework(hw: UiHomework) {
         val token = settings.sessionToken
         val accountId = _uiState.value.activeAccountId
-        if (token.isBlank() || accountId.isBlank() || hw.isLocked || _uiState.value.isActiveAccountEdupage) return
+        if (token.isBlank() || accountId.isBlank() || hw.isLocked) return
 
         val nextDone = !hw.isDone
         viewModelScope.launch {
@@ -4641,17 +4634,12 @@ class AppViewModel(
 
             val today = LocalDate.now()
             val schoolYearStart = computeSchoolYearStart(today)
-            val isEdupage = _uiState.value.isActiveAccountEdupage
             val mappedHomeworks = (dash?.homeworksList ?: emptyList()).map { hw -> toUiHomework(hw, today, schoolYearStart) }
             val activeHw = mappedHomeworks.filter { !it.isLocked }
                 .sortedByDescending { it.deadlineIso }
             val historyHw = mappedHomeworks.filter { it.isLocked }
                 .sortedByDescending { it.deadlineIso }
-            val pendingCount = if (isEdupage) {
-                activeHw.size
-            } else {
-                activeHw.count { !it.isDone }
-            }
+            val pendingCount = activeHw.count { !it.isDone }
 
             val received = (dash?.messages ?: emptyList()).map(::toUiKomens)
             val sent = (dash?.sentMessages ?: emptyList()).map(::toUiKomens)
@@ -4805,13 +4793,11 @@ class AppViewModel(
     private fun parseHomeworkDeadline(raw: String): LocalDate? {
         val clean = raw.trim()
         if (clean.isEmpty()) return null
-        runCatching { return LocalDate.parse(clean.take(10)) }
-        val match = Regex("""^(\d{4})-(\d{1,2})-(\d{1,2})""").find(clean)
-        if (match != null) {
-            val (y, m, d) = match.destructured
-            return runCatching { LocalDate.of(y.toInt(), m.toInt(), d.toInt()) }.getOrNull()
-        }
-        return null
+        val iso = runCatching { LocalDate.parse(clean.take(10)) }.getOrNull()
+        if (iso != null) return iso
+        val match = Regex("""^(\d{4})-(\d{1,2})-(\d{1,2})""").find(clean) ?: return null
+        val (y, m, d) = match.destructured
+        return runCatching { LocalDate.of(y.toInt(), m.toInt(), d.toInt()) }.getOrNull()
     }
 
     private fun toUiHomework(hw: HomeworkItem, today: LocalDate, schoolYearStart: LocalDate): UiHomework {
