@@ -78,7 +78,8 @@ data class QeroChat(
     val name: String = "",
     val global: Boolean = false,
     val unread: Int = 0,
-    val icon: String? = null
+    val icon: String? = null,
+    val lastMessageAt: String? = null
 )
 
 @Immutable
@@ -181,6 +182,7 @@ data class QeroUiState(
     val selectedContactId: String? = null,
     val activeChatId: String? = null,
     val messagesByChat: Map<String, List<QeroMessage>> = emptyMap(),
+    val lastMessageTsByChat: Map<String, Long> = emptyMap(),
     val hasMoreByChat: Map<String, Boolean> = emptyMap(),
     val loadingMessagesByChat: Map<String, Boolean> = emptyMap(),
     val loadingOlderByChat: Map<String, Boolean> = emptyMap(),
@@ -195,6 +197,24 @@ data class QeroUiState(
     val incomingCount: Int get() = incomingRequests.size
     val activeChat: QeroChat? get() = activeChatId?.let { id -> chats.firstOrNull { it.id == id } }
     val activeContact: QeroContact? get() = activeChat?.let { ch -> contacts.firstOrNull { it.id == ch.contactId } }
+
+    /** Contacts ordered by newest message timestamp across their chats, then unread/active status. */
+    val sortedContacts: List<QeroContact>
+        get() {
+            if (contacts.size <= 1) return contacts
+            val chatsByContact = chats.groupBy { it.contactId }
+            val origIndex = contacts.withIndex().associate { it.value.id to it.index }
+            return contacts.sortedWith(
+                compareByDescending<QeroContact> { c ->
+                    chatsByContact[c.id].orEmpty().maxOfOrNull { ch ->
+                        lastMessageTsByChat[ch.id] ?: 0L
+                    } ?: 0L
+                }
+                    .thenByDescending { c -> chatsByContact[c.id].orEmpty().sumOf { it.unread.coerceAtLeast(0) } }
+                    .thenBy { it.isDisabled }
+                    .thenBy { origIndex[it.id] ?: Int.MAX_VALUE }
+            )
+        }
 }
 
 const val DEFAULT_QERO_HOST = "https://api.qero.chat"

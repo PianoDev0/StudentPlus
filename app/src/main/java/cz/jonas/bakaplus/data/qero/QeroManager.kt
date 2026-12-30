@@ -17,7 +17,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.builtins.ListSerializer
@@ -85,6 +87,8 @@ class QeroManager(
     private var pendingOnlineSync: Boolean = false
     @Volatile
     private var lastFullSyncAtMs: Long = 0L
+    private var lastMsgBackfillDone: Boolean = false
+    private var lastMsgBackfillJob: Job? = null
     @Volatile
     private var skipNextWsConnectedRefresh: Boolean = false
     private var lastSyncedBackendToken: String = ""
@@ -147,6 +151,48 @@ class QeroManager(
     private fun tokenPrefKey(uid: String?) = if (!uid.isNullOrBlank()) "qero_token_$uid" else "qero_token"
     private fun hostPrefKey(uid: String?) = if (!uid.isNullOrBlank()) "qero_host_$uid" else "qero_host"
     private fun lastContactPrefKey(uid: String?) = if (!uid.isNullOrBlank()) "qero_last_contact_$uid" else "qero_last_contact"
+    private fun lastMsgTsPrefKey(uid: String?) = if (!uid.isNullOrBlank()) "qero_last_msg_ts_$uid" else "qero_last_msg_ts"
+
+    private fun loadLastMessageTsMap(uid: String?): Map<String, Long> {
+        val raw = settings.prefs.getString(lastMsgTsPrefKey(uid), null)?.takeIf { it.isNotBlank() } ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val map = HashMap<String, Long>(obj.length())
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optLong(k, 0L)
+                if (k.isNotBlank() && v > 0L) map[k] = v
+            }
+            map
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun saveLastMessageTsMap(map: Map<String, Long>) {
+        val key = lastMsgTsPrefKey(studentUserId)
+        if (map.isEmpty()) {
+            settings.prefs.edit().remove(key).apply()
+            return
+        }
+        val obj = JSONObject()
+        for ((k, v) in map) {
+            if (k.isNotBlank() && v > 0L) obj.put(k, v)
+        }
+        settings.prefs.edit().putString(key, obj.toString()).apply()
+    }
+
+    private fun recordChatActivity(chatId: String, timestampMs: Long) {
+        if (chatId.isBlank() || timestampMs <= 0L) return
+        var updatedMap: Map<String, Long>? = null
+        _state.update { s ->
+            val prev = s.lastMessageTsByChat[chatId] ?: 0L
+            if (timestampMs <= prev) return@update s
+            val next = s.lastMessageTsByChat + (chatId to timestampMs)
+            updatedMap = next
+            s.copy(lastMessageTsByChat = next)
+        }
+        updatedMap?.let(::saveLastMessageTsMap)
+    }
 
     private fun loadLastContactId(uid: String?): String? =
         settings.prefs.getString(lastContactPrefKey(uid), null)?.takeIf { it.isNotBlank() }
@@ -782,11 +828,17 @@ class QeroManager(
                 _state.update { s ->
                     val existing = s.messagesByChat[chatId].orEmpty()
                     val merged = mergeDedupeMessages(existing, page.messages)
+                    val latestTs = merged.lastOrNull()?.createdAt?.let(::parseQeroTimestampMs) ?: 0L
+                    val nextTsMap = if (latestTs > (s.lastMessageTsByChat[chatId] ?: 0L)) {
+                        s.lastMessageTsByChat + (chatId to latestTs)
+                    } else s.lastMessageTsByChat
                     s.copy(
                         messagesByChat = s.messagesByChat + (chatId to merged),
+                        lastMessageTsByChat = nextTsMap,
                         hasMoreByChat = s.hasMoreByChat + (chatId to page.hasMore)
                     )
                 }
+                saveLastMessageTsMap(_state.value.lastMessageTsByChat)
                 markChatRead(chatId)
             } catch (e: Exception) {
                 onToast(e.message ?: "Nepodařilo se načíst zprávy.", true)
@@ -874,13 +926,19 @@ class QeroManager(
             edited = false
         )
         // Optimistically insert so the bubble animates in instantly with zero network lag
+        val optimisticTs = parseQeroTimestampMs(optimistic.createdAt).takeIf { it > 0L } ?: System.currentTimeMillis()
         _state.update { s ->
             val cur = s.messagesByChat[chatId].orEmpty()
+            val nextTsMap = if (optimisticTs > (s.lastMessageTsByChat[chatId] ?: 0L)) {
+                s.lastMessageTsByChat + (chatId to optimisticTs)
+            } else s.lastMessageTsByChat
             s.copy(
                 sendingMessage = true,
-                messagesByChat = s.messagesByChat + (chatId to cur + optimistic)
+                messagesByChat = s.messagesByChat + (chatId to cur + optimistic),
+                lastMessageTsByChat = nextTsMap
             )
         }
+        saveLastMessageTsMap(_state.value.lastMessageTsByChat)
 
         scope.launch {
             try {
@@ -888,10 +946,18 @@ class QeroManager(
                     if (!replyToId.isNullOrBlank()) put("replyToId", replyToId)
                 }.toString()
                 val msg = request("/conversations/$chatId/messages", QeroMessage.serializer(), method = "POST", bodyJson = body)
+                val confirmedTs = parseQeroTimestampMs(msg.createdAt)
                 _state.update { s ->
                     val withoutTemp = s.messagesByChat[chatId].orEmpty().filterNot { it.id == tempId }
-                    s.copy(messagesByChat = s.messagesByChat + (chatId to mergeDedupeMessages(withoutTemp, listOf(msg))))
+                    val nextTsMap = if (confirmedTs > (s.lastMessageTsByChat[chatId] ?: 0L)) {
+                        s.lastMessageTsByChat + (chatId to confirmedTs)
+                    } else s.lastMessageTsByChat
+                    s.copy(
+                        messagesByChat = s.messagesByChat + (chatId to mergeDedupeMessages(withoutTemp, listOf(msg))),
+                        lastMessageTsByChat = nextTsMap
+                    )
                 }
+                saveLastMessageTsMap(_state.value.lastMessageTsByChat)
                 onSent()
             } catch (e: Exception) {
                 _state.update { s ->
@@ -1509,6 +1575,7 @@ class QeroManager(
                         val msg = runCatching { json.decodeFromJsonElement(QeroMessage.serializer(), msgEl) }.getOrNull() ?: return
                         val curState = _state.value
                         val exists = curState.messagesByChat[chatId]?.any { it.id == msg.id } == true
+                        recordChatActivity(chatId, parseQeroTimestampMs(msg.createdAt).takeIf { it > 0L } ?: System.currentTimeMillis())
                         if (!exists && (curState.activeChatId == chatId || curState.messagesByChat.containsKey(chatId))) {
                             upsertMessage(chatId, msg)
                         }
@@ -1617,16 +1684,80 @@ class QeroManager(
 
     private suspend fun fetchChats(): List<QeroChat> {
         val list = request("/chats", ListSerializer(QeroChat.serializer()))
+        val cachedTs = loadLastMessageTsMap(studentUserId)
+        val mergedTs = HashMap<String, Long>(cachedTs)
+        for ((k, v) in _state.value.lastMessageTsByChat) {
+            if (v > (mergedTs[k] ?: 0L)) mergedTs[k] = v
+        }
+        for (ch in list) {
+            val serverTs = parseQeroTimestampMs(ch.lastMessageAt)
+            if (serverTs > (mergedTs[ch.id] ?: 0L)) mergedTs[ch.id] = serverTs
+            val loadedTs = _state.value.messagesByChat[ch.id]?.lastOrNull()?.createdAt?.let(::parseQeroTimestampMs) ?: 0L
+            if (loadedTs > (mergedTs[ch.id] ?: 0L)) mergedTs[ch.id] = loadedTs
+        }
+        // Drop entries for chats that no longer exist.
+        val validIds = list.map { it.id }.toSet()
+        val prunedTs = mergedTs.filterKeys { it in validIds }
+        saveLastMessageTsMap(prunedTs)
+
         _state.update { s ->
             val activeStillExists = s.activeChatId != null && list.any { it.id == s.activeChatId }
             val nextSelected = ensureSelectedContact(s.contacts, list, s.selectedContactId)
             s.copy(
                 chats = list,
+                lastMessageTsByChat = prunedTs,
                 activeChatId = if (activeStillExists) s.activeChatId else null,
                 selectedContactId = nextSelected
             )
         }
+        backfillLatestMessageTimestamps(list)
         return list
+    }
+
+    /** Fetches only the single latest message per chat to accurately sort contacts by recent activity. */
+    private fun backfillLatestMessageTimestamps(chats: List<QeroChat>) {
+        if (chats.isEmpty() || currentToken.isBlank()) return
+        val existingTs = _state.value.lastMessageTsByChat
+        val targets = chats.filter { ch ->
+            val hasServerTs = parseQeroTimestampMs(ch.lastMessageAt) > 0L
+            !hasServerTs && (!lastMsgBackfillDone || (existingTs[ch.id] ?: 0L) <= 0L || ch.unread > 0)
+        }
+        if (targets.isEmpty()) return
+        lastMsgBackfillDone = true
+        lastMsgBackfillJob?.cancel()
+        lastMsgBackfillJob = scope.launch {
+            val sem = Semaphore(4)
+            val updates = ConcurrentHashMap<String, Long>()
+            coroutineScope {
+                for (ch in targets) {
+                    launch {
+                        sem.withPermit {
+                            runCatching {
+                                val page = request("/conversations/${ch.id}/messages?limit=1", QeroMessagesPage.serializer())
+                                val ts = page.messages.lastOrNull()?.createdAt?.let(::parseQeroTimestampMs) ?: 0L
+                                if (ts > 0L) updates[ch.id] = ts
+                            }
+                        }
+                    }
+                }
+            }
+            if (updates.isEmpty()) return@launch
+            var finalMap: Map<String, Long>? = null
+            _state.update { s ->
+                val next = s.lastMessageTsByChat.toMutableMap()
+                var changed = false
+                for ((chatId, ts) in updates) {
+                    if (ts > (next[chatId] ?: 0L)) {
+                        next[chatId] = ts
+                        changed = true
+                    }
+                }
+                if (!changed) return@update s
+                finalMap = next
+                s.copy(lastMessageTsByChat = next)
+            }
+            finalMap?.let(::saveLastMessageTsMap)
+        }
     }
 
     private suspend fun fetchRequests() {
@@ -1646,9 +1777,16 @@ class QeroManager(
         if (currentId != null && contacts.any { it.id == currentId }) return currentId
         val savedId = loadLastContactId(studentUserId)
         if (savedId != null && contacts.any { it.id == savedId }) return savedId
-        val unreadChat = chats.firstOrNull { it.unread > 0 }
-        if (unreadChat != null && contacts.any { it.id == unreadChat.contactId }) return unreadChat.contactId
-        return contacts.firstOrNull { !it.isDisabled }?.id ?: contacts.first().id
+        val tsMap = _state.value.lastMessageTsByChat
+        val chatsByContact = chats.groupBy { it.contactId }
+        val sorted = contacts.sortedWith(
+            compareByDescending<QeroContact> { c ->
+                chatsByContact[c.id].orEmpty().maxOfOrNull { tsMap[it.id] ?: 0L } ?: 0L
+            }
+                .thenByDescending { c -> chatsByContact[c.id].orEmpty().sumOf { it.unread.coerceAtLeast(0) } }
+                .thenBy { it.isDisabled }
+        )
+        return sorted.firstOrNull()?.id
     }
 
     private fun saveToken(nextToken: String) {
@@ -1741,6 +1879,9 @@ class QeroManager(
         refreshJob = null
         skipNextWsConnectedRefresh = false
         lastFullSyncAtMs = 0L
+        lastMsgBackfillDone = false
+        lastMsgBackfillJob?.cancel()
+        lastMsgBackfillJob = null
         lastSyncedBackendToken = ""
         stopTypingJobs.values.forEach { it.cancel() }
         stopTypingJobs.clear()

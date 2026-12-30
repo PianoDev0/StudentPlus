@@ -1354,13 +1354,16 @@ private fun QeroHubView(
     var contextMenuState by remember { mutableStateOf<ContextMenuState?>(null) }
     val me = qero.user ?: return
     val subtleBorder = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
-    val selectedContact = remember(qero.contacts, qero.selectedContactId) {
-        qero.selectedContactId?.let { id -> qero.contacts.firstOrNull { it.id == id } } ?: qero.contacts.firstOrNull()
+    val sortedContacts = remember(qero.contacts, qero.chats, qero.lastMessageTsByChat) {
+        qero.sortedContacts
+    }
+    val selectedContact = remember(sortedContacts, qero.selectedContactId) {
+        qero.selectedContactId?.let { id -> sortedContacts.firstOrNull { it.id == id } } ?: sortedContacts.firstOrNull()
     }
     val contactsListState = rememberLazyListState()
-    LaunchedEffect(selectedContact?.id, qero.contacts.size) {
+    LaunchedEffect(selectedContact?.id, sortedContacts.size) {
         val id = selectedContact?.id ?: return@LaunchedEffect
-        val idx = qero.contacts.indexOfFirst { it.id == id }
+        val idx = sortedContacts.indexOfFirst { it.id == id }
         if (idx >= 0) {
             val isVisible = contactsListState.layoutInfo.visibleItemsInfo.any { it.index == idx }
             if (!isVisible) {
@@ -1902,12 +1905,13 @@ private fun QeroHubView(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                items(qero.contacts, key = { it.id }) { contact ->
+                items(sortedContacts, key = { it.id }) { contact ->
                     val sel = selectedContact?.id == contact.id
                     val unread = qero.chats.filter { it.contactId == contact.id }.sumOf { it.unread.coerceAtLeast(0) }
                     val disabled = contact.isDisabled
                     Column(
                         modifier = Modifier
+                            .animateItem()
                             .widthIn(min = 58.dp, max = 68.dp)
                             .clip(RoundedCornerShape(18.dp))
                             .background(
@@ -4015,7 +4019,8 @@ private fun QeroFriendsSheet(
 
             if (qero.contacts.isNotEmpty()) {
                 Text("Seznam přátel", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                qero.contacts.forEach { c ->
+                val sortedFriends = remember(qero.contacts, qero.chats, qero.lastMessageTsByChat) { qero.sortedContacts }
+                sortedFriends.forEach { c ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
