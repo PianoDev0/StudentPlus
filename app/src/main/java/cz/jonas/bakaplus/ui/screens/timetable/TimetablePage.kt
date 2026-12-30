@@ -242,6 +242,7 @@ fun TimetablePage(
     val precomputedRows = remember(
         grid,
         uiState.activeHomeworks,
+        uiState.isActiveAccountEdupage,
         uiState.showRecordedHighlight,
         uiState.isPermanentTimetable,
         sem.isDark,
@@ -252,7 +253,7 @@ fun TimetablePage(
     ) {
         val hwByDate = HashMap<String, MutableList<String>>()
         for (hw in uiState.activeHomeworks) {
-            if (hw.isDone) continue
+            if (!uiState.isActiveAccountEdupage && hw.isDone) continue
             val d = hw.deadlineIso.take(10)
             val s = hw.subject.trim().lowercase()
             if (d.isNotEmpty() && s.isNotEmpty()) {
