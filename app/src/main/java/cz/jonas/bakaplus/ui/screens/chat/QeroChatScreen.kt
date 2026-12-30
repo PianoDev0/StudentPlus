@@ -9,6 +9,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -75,7 +76,6 @@ import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -93,10 +93,12 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonRemove
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.VerticalAlignTop
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -2269,6 +2271,11 @@ private fun QeroThreadView(
     val pendingAttachments = qero.pendingAttachmentsByChat[chatId].orEmpty()
     val readyAttachments = remember(pendingAttachments) { pendingAttachments.mapNotNull { it.uploaded } }
     val isUploadingAttachment = pendingAttachments.any { it.uploading }
+    val mediaPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            manager.uploadAttachment(chatId, context, uri)
+        }
+    }
     val attachmentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             manager.uploadAttachment(chatId, context, uri)
@@ -2287,12 +2294,15 @@ private fun QeroThreadView(
     var replyTarget by remember(chatId) { mutableStateOf<QeroMessage?>(null) }
     var editTarget by remember(chatId) { mutableStateOf<QeroMessage?>(null) }
     var actionMessage by remember(chatId) { mutableStateOf<QeroMessage?>(null) }
+    var showAttachMenu by remember(chatId) { mutableStateOf(false) }
+    var playingAttachment by remember(chatId) { mutableStateOf<QeroAttachment?>(null) }
+    var riskyConfirmAttachment by remember(chatId) { mutableStateOf<QeroAttachment?>(null) }
     var contextMenuState by remember(chatId) { mutableStateOf<ContextMenuState?>(null) }
     var showChannelBar by remember(chatId) { mutableStateOf(false) }
     var showOverflowMenu by remember(chatId) { mutableStateOf(false) }
     var isJumpingToMessage by remember(chatId) { mutableStateOf(false) }
     var highlightedMessageId by remember(chatId) { mutableStateOf<String?>(null) }
-    val anyThreadModalOpen = actionMessage != null || contextMenuState != null || showChannelBar || showOverflowMenu
+    val anyThreadModalOpen = actionMessage != null || showAttachMenu || contextMenuState != null || showChannelBar || showOverflowMenu || playingAttachment != null || riskyConfirmAttachment != null
     LaunchedEffect(anyThreadModalOpen) {
         if (anyThreadModalOpen) {
             focusManager.clearFocus(force = true)
@@ -2942,86 +2952,168 @@ private fun QeroThreadView(
                                         ) {
                                             msg.attachments.forEach { att ->
                                                 val attUrl = manager.resolveAttachmentUrl(att)
-                                                if (QeroAttachmentCompressor.isInlineImageMime(att.contentType)) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .widthIn(min = 120.dp, max = 236.dp)
-                                                            .heightIn(min = 90.dp, max = 260.dp)
-                                                            .clip(RoundedCornerShape(12.dp))
-                                                            .background(Color.Black.copy(alpha = 0.25f))
-                                                            .clickable {
-                                                                onPreviewImage(attUrl, att.fileName)
+                                                val isVideo = QeroAttachmentCompressor.isVideoMime(att.contentType, att.fileName)
+                                                val isAudio = QeroAttachmentCompressor.isAudioMime(att.contentType, att.fileName)
+                                                val isRisky = att.risky || QeroAttachmentCompressor.isRiskyFile(att.fileName)
+                                                when {
+                                                    QeroAttachmentCompressor.isInlineImageMime(att.contentType) && !isRisky -> {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .widthIn(min = 120.dp, max = 236.dp)
+                                                                .heightIn(min = 90.dp, max = 260.dp)
+                                                                .clip(RoundedCornerShape(12.dp))
+                                                                .background(Color.Black.copy(alpha = 0.25f))
+                                                                .clickable {
+                                                                    onPreviewImage(attUrl, att.fileName)
+                                                                }
+                                                        ) {
+                                                            RemoteImage(
+                                                                url = attUrl,
+                                                                contentDescription = att.fileName,
+                                                                contentScale = ContentScale.Crop,
+                                                                maxDimPx = 1024,
+                                                                authToken = manager.getCurrentAuthToken(),
+                                                                modifier = Modifier.fillMaxWidth().heightIn(min = 90.dp, max = 260.dp),
+                                                                fallback = {
+                                                                    Box(
+                                                                        modifier = Modifier.fillMaxWidth().height(100.dp),
+                                                                        contentAlignment = Alignment.Center
+                                                                    ) {
+                                                                        Icon(
+                                                                            Icons.Rounded.Image,
+                                                                            contentDescription = null,
+                                                                            tint = if (isMine) Color.White.copy(alpha = 0.7f) else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                                                        )
+                                                                    }
+                                                                }
+                                                            )
+                                                        }
+                                                    }
+                                                    (isVideo || isAudio) && !isRisky -> {
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .clip(RoundedCornerShape(12.dp))
+                                                                .background(
+                                                                    if (isMine) Color.Black.copy(alpha = 0.24f) else MiuixTheme.colorScheme.surfaceContainerHigh,
+                                                                    RoundedCornerShape(12.dp)
+                                                                )
+                                                                .clickable {
+                                                                    haptic("tick")
+                                                                    playingAttachment = att
+                                                                }
+                                                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                        ) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(34.dp)
+                                                                    .background(
+                                                                        if (isMine) Color.White.copy(alpha = 0.22f) else sem.accentBlue.copy(alpha = 0.18f),
+                                                                        CircleShape
+                                                                    ),
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Rounded.PlayArrow,
+                                                                    contentDescription = "Přehrát",
+                                                                    tint = if (isMine) Color.White else sem.accentBlue,
+                                                                    modifier = Modifier.size(20.dp)
+                                                                )
                                                             }
-                                                    ) {
-                                                        RemoteImage(
-                                                            url = attUrl,
-                                                            contentDescription = att.fileName,
-                                                            contentScale = ContentScale.Crop,
-                                                            maxDimPx = 1024,
-                                                            authToken = manager.getCurrentAuthToken(),
-                                                            modifier = Modifier.fillMaxWidth().heightIn(min = 90.dp, max = 260.dp),
-                                                            fallback = {
-                                                                Box(
-                                                                    modifier = Modifier.fillMaxWidth().height(100.dp),
-                                                                    contentAlignment = Alignment.Center
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                Text(
+                                                                    text = att.fileName.ifBlank { if (isVideo) "Video" else "Audio" },
+                                                                    fontSize = 12.sp,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    color = if (isMine) Color.White else MiuixTheme.colorScheme.onSurface,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                                Row(
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                                                 ) {
-                                                                    Icon(
-                                                                        Icons.Rounded.Image,
-                                                                        contentDescription = null,
-                                                                        tint = if (isMine) Color.White.copy(alpha = 0.7f) else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                                                    Text(
+                                                                        text = (if (isVideo) "Přehrát stream · " else "Přehrát · ") + QeroAttachmentCompressor.formatSize(att.sizeBytes),
+                                                                        fontSize = 10.sp,
+                                                                        color = if (isMine) Color.White.copy(alpha = 0.72f) else MiuixTheme.colorScheme.onSurfaceVariantSummary
                                                                     )
+                                                                    if (att.encrypted) {
+                                                                        Icon(
+                                                                            imageVector = Icons.Rounded.Lock,
+                                                                            contentDescription = "Šifrováno",
+                                                                            tint = if (isMine) Color.White.copy(alpha = 0.72f) else sem.positive,
+                                                                            modifier = Modifier.size(10.dp)
+                                                                        )
+                                                                    }
                                                                 }
                                                             }
-                                                        )
+                                                        }
                                                     }
-                                                } else {
-                                                    Row(
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .clip(RoundedCornerShape(10.dp))
-                                                            .background(
-                                                                if (isMine) Color.Black.copy(alpha = 0.22f) else MiuixTheme.colorScheme.surfaceContainerHigh,
-                                                                RoundedCornerShape(10.dp)
-                                                            )
-                                                            .clickable {
-                                                                haptic("tick")
-                                                                manager.downloadAndOpenAttachment(context, att)
-                                                            }
-                                                            .padding(horizontal = 9.dp, vertical = 7.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Description,
-                                                            contentDescription = null,
-                                                            tint = if (isMine) Color.White else sem.accentBlue,
-                                                            modifier = Modifier.size(18.dp)
-                                                        )
-                                                        Column(modifier = Modifier.weight(1f)) {
-                                                            Text(
-                                                                text = att.fileName.ifBlank { "Příloha" },
-                                                                fontSize = 12.sp,
-                                                                fontWeight = FontWeight.SemiBold,
-                                                                color = if (isMine) Color.White else MiuixTheme.colorScheme.onSurface,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                            Row(
-                                                                verticalAlignment = Alignment.CenterVertically,
-                                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                            ) {
-                                                                Text(
-                                                                    text = QeroAttachmentCompressor.formatSize(att.sizeBytes),
-                                                                    fontSize = 10.sp,
-                                                                    color = if (isMine) Color.White.copy(alpha = 0.72f) else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                                    else -> {
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .clip(RoundedCornerShape(10.dp))
+                                                                .background(
+                                                                    when {
+                                                                        isRisky -> Color(0xFFF59E0B).copy(alpha = if (isMine) 0.24f else 0.14f)
+                                                                        isMine -> Color.Black.copy(alpha = 0.22f)
+                                                                        else -> MiuixTheme.colorScheme.surfaceContainerHigh
+                                                                    },
+                                                                    RoundedCornerShape(10.dp)
                                                                 )
-                                                                if (att.encrypted) {
-                                                                    Icon(
-                                                                        imageVector = Icons.Rounded.Lock,
-                                                                        contentDescription = "Šifrováno",
-                                                                        tint = if (isMine) Color.White.copy(alpha = 0.72f) else sem.positive,
-                                                                        modifier = Modifier.size(10.dp)
+                                                                .then(
+                                                                    if (isRisky) Modifier.border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                                                    else Modifier
+                                                                )
+                                                                .clickable {
+                                                                    haptic("tick")
+                                                                    if (isRisky) riskyConfirmAttachment = att
+                                                                    else manager.downloadAndOpenAttachment(context, att)
+                                                                }
+                                                                .padding(horizontal = 9.dp, vertical = 7.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = if (isRisky) Icons.Rounded.WarningAmber else Icons.Rounded.Description,
+                                                                contentDescription = null,
+                                                                tint = when {
+                                                                    isRisky -> Color(0xFFF59E0B)
+                                                                    isMine -> Color.White
+                                                                    else -> sem.accentBlue
+                                                                },
+                                                                modifier = Modifier.size(18.dp)
+                                                            )
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                Text(
+                                                                    text = att.fileName.ifBlank { "Příloha" },
+                                                                    fontSize = 12.sp,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    color = if (isMine) Color.White else MiuixTheme.colorScheme.onSurface,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                                Row(
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                                ) {
+                                                                    Text(
+                                                                        text = (if (isRisky) "Spustitelný soubor · " else "") + QeroAttachmentCompressor.formatSize(att.sizeBytes),
+                                                                        fontSize = 10.sp,
+                                                                        color = if (isMine) Color.White.copy(alpha = 0.72f) else MiuixTheme.colorScheme.onSurfaceVariantSummary
                                                                     )
+                                                                    if (att.encrypted) {
+                                                                        Icon(
+                                                                            imageVector = Icons.Rounded.Lock,
+                                                                            contentDescription = "Šifrováno",
+                                                                            tint = if (isMine) Color.White.copy(alpha = 0.72f) else sem.positive,
+                                                                            modifier = Modifier.size(10.dp)
+                                                                        )
+                                                                    }
                                                                 }
                                                             }
                                                         }
@@ -3698,15 +3790,15 @@ private fun QeroThreadView(
                                 .border(1.dp, barBorder, RoundedCornerShape(16.dp))
                                 .clickable {
                                     haptic("tick")
-                                    attachmentPicker.launch(arrayOf("*/*"))
+                                    showAttachMenu = true
                                 },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.AttachFile,
-                                contentDescription = "Přiložit soubor",
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Přidat přílohu",
                                 tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                     }
@@ -3900,10 +3992,107 @@ private fun QeroThreadView(
         }
     }
 
+    OverlayBottomSheet(
+        show = showAttachMenu,
+        backgroundColor = sem.sheetBackground,
+        onDismissRequest = { showAttachMenu = false }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("Přiložit do chatu", fontSize = 16.sp, fontWeight = FontWeight.Black)
+            SheetActionRow(Icons.Rounded.Image, "Obrázek nebo video") {
+                showAttachMenu = false
+                mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+            }
+            SheetActionRow(Icons.Rounded.Description, "Soubor") {
+                showAttachMenu = false
+                attachmentPicker.launch(arrayOf("*/*"))
+            }
+        }
+    }
+
     StudentContextMenuSheet(
         state = contextMenuState,
         onDismiss = { contextMenuState = null }
     )
+
+    playingAttachment?.let { att ->
+        QeroMediaPlayerDialog(
+            url = manager.resolveAttachmentUrl(att),
+            title = att.fileName,
+            authToken = manager.getCurrentAuthToken(),
+            onDownload = {
+                manager.downloadAndOpenAttachment(context, att)
+            },
+            onDismiss = { playingAttachment = null }
+        )
+    }
+
+    OverlayBottomSheet(
+        show = riskyConfirmAttachment != null,
+        backgroundColor = sem.sheetBackground,
+        onDismissRequest = { riskyConfirmAttachment = null }
+    ) {
+        val att = riskyConfirmAttachment ?: return@OverlayBottomSheet
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.WarningAmber,
+                    contentDescription = null,
+                    tint = Color(0xFFF59E0B),
+                    modifier = Modifier.size(22.dp)
+                )
+                Text("Spustitelný soubor", fontSize = 17.sp, fontWeight = FontWeight.Black)
+            }
+            Text(
+                text = "Soubor „${att.fileName}“ (${QeroAttachmentCompressor.formatSize(att.sizeBytes)}) může obsahovat škodlivý kód. Stahuj a otevírej ho jen tehdy, když odesílateli důvěřuješ.",
+                fontSize = 13.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { riskyConfirmAttachment = null },
+                    shape = RoundedCornerShape(12.dp),
+                    color = MiuixTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Box(Modifier.padding(vertical = 11.dp), contentAlignment = Alignment.Center) {
+                        Text("Zrušit", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                }
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable {
+                            val target = att
+                            riskyConfirmAttachment = null
+                            manager.downloadAndOpenAttachment(context, target)
+                        },
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFFF59E0B)
+                ) {
+                    Box(Modifier.padding(vertical = 11.dp), contentAlignment = Alignment.Center) {
+                        Text("Stáhnout", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.Black)
+                    }
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

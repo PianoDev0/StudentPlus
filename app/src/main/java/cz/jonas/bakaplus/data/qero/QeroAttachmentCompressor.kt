@@ -30,8 +30,10 @@ object QeroAttachmentCompressor {
     private const val JPEG_QUALITY = 82
     private const val MAX_RAW_READ_BYTES = 45L * 1024L * 1024L
 
-    private val BLOCKED_EXTENSIONS = setOf(
-        "html", "htm", "svg", "xml", "js", "mjs", "cjs", "exe", "bat", "cmd", "sh", "ps1", "msi", "apk"
+    private val RISKY_EXTENSIONS = setOf(
+        "html", "htm", "svg", "xml", "js", "mjs", "cjs",
+        "exe", "bat", "cmd", "sh", "ps1", "msi", "apk",
+        "jar", "vbs", "scr", "com", "appimage", "deb", "rpm", "dmg", "pkg"
     )
     private val COMPRESSIBLE_IMAGE_MIMES = setOf("image/jpeg", "image/jpg", "image/png", "image/webp")
 
@@ -40,13 +42,15 @@ object QeroAttachmentCompressor {
             val resolver = context.contentResolver
             val rawName = resolveDisplayName(context, uri)
             val ext = rawName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-            if (ext in BLOCKED_EXTENSIONS) {
-                error("Tento typ souboru není z bezpečnostních důvodů povolen.")
-            }
+            val isRisky = ext in RISKY_EXTENSIONS
 
-            val rawMime = resolver.getType(uri)?.lowercase(Locale.ROOT)?.substringBefore(';')?.trim()
-                ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)?.lowercase(Locale.ROOT)
-                ?: "application/octet-stream"
+            val rawMime = if (isRisky) {
+                "application/octet-stream"
+            } else {
+                resolver.getType(uri)?.lowercase(Locale.ROOT)?.substringBefore(';')?.trim()
+                    ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)?.lowercase(Locale.ROOT)
+                    ?: "application/octet-stream"
+            }
 
             val declaredSize = resolveSize(context, uri)
             val isCompressibleImage = rawMime in COMPRESSIBLE_IMAGE_MIMES
@@ -156,5 +160,24 @@ object QeroAttachmentCompressor {
     fun isInlineImageMime(contentType: String?): Boolean {
         val clean = contentType?.lowercase(Locale.ROOT)?.substringBefore(';')?.trim().orEmpty()
         return clean == "image/jpeg" || clean == "image/png" || clean == "image/webp" || clean == "image/gif"
+    }
+
+    fun isVideoMime(contentType: String?, fileName: String? = null): Boolean {
+        val clean = contentType?.lowercase(Locale.ROOT)?.substringBefore(';')?.trim().orEmpty()
+        if (clean == "video/mp4" || clean == "video/webm") return true
+        val ext = fileName?.substringAfterLast('.', "")?.lowercase(Locale.ROOT).orEmpty()
+        return ext == "mp4" || ext == "webm"
+    }
+
+    fun isAudioMime(contentType: String?, fileName: String? = null): Boolean {
+        val clean = contentType?.lowercase(Locale.ROOT)?.substringBefore(';')?.trim().orEmpty()
+        if (clean.startsWith("audio/")) return true
+        val ext = fileName?.substringAfterLast('.', "")?.lowercase(Locale.ROOT).orEmpty()
+        return ext == "mp3" || ext == "ogg" || ext == "m4a" || ext == "wav"
+    }
+
+    fun isRiskyFile(fileName: String?): Boolean {
+        val ext = fileName?.substringAfterLast('.', "")?.lowercase(Locale.ROOT).orEmpty()
+        return ext in RISKY_EXTENSIONS
     }
 }
