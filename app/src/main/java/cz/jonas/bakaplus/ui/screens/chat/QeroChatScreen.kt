@@ -29,6 +29,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -3383,34 +3384,67 @@ private fun QeroThreadView(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    val composerInteraction = remember { MutableInteractionSource() }
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(16.dp))
-                            .border(1.dp, barBorder, RoundedCornerShape(16.dp))
-                            .padding(horizontal = 13.dp, vertical = 10.dp)
+                            .heightIn(min = 50.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(18.dp))
+                            .border(1.dp, barBorder, RoundedCornerShape(18.dp))
+                            .clickable(interactionSource = composerInteraction, indication = null) {
+                                composerFocusRequester.requestFocus()
+                                keyboardController?.show()
+                            },
+                        contentAlignment = Alignment.CenterStart
                     ) {
-                        if (draft.isEmpty()) Text("Napiš do #${chat.name}…", fontSize = 14.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f))
                         BasicTextField(
                             value = draft,
                             onValueChange = {
                                 draft = it
                                 if (it.isNotBlank()) manager.notifyTyping(chatId)
                             },
-                            maxLines = 4,
-                            textStyle = TextStyle(color = MiuixTheme.colorScheme.onSurface, fontSize = 14.sp),
+                            maxLines = 5,
+                            textStyle = TextStyle(
+                                color = MiuixTheme.colorScheme.onSurface,
+                                fontSize = 15.sp,
+                                lineHeight = 20.sp
+                            ),
                             cursorBrush = SolidColor(sem.accentBlue),
-                            modifier = Modifier.fillMaxWidth().focusRequester(composerFocusRequester)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(composerFocusRequester),
+                            decorationBox = { innerTextField ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 50.dp)
+                                        .padding(horizontal = 15.dp, vertical = 13.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (draft.isEmpty()) {
+                                        Text(
+                                            text = "Napiš do #${chat.name}…",
+                                            fontSize = 15.sp,
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    innerTextField()
+                                }
+                            }
                         )
                     }
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
-                            .background(if (draft.isNotBlank()) outgoingBg else MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp))
+                            .size(50.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (draft.isNotBlank()) outgoingBg else MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(16.dp))
                             .clickable(enabled = draft.isNotBlank()) {
                                 haptic("tick")
                                 val textToSend = draft.trim()
@@ -3442,7 +3476,7 @@ private fun QeroThreadView(
                             imageVector = if (editTarget != null) Icons.Rounded.Check else Icons.AutoMirrored.Rounded.Send,
                             contentDescription = "Odeslat",
                             tint = if (draft.isNotBlank()) Color.White else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
