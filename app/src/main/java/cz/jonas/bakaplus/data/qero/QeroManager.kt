@@ -1,6 +1,10 @@
 package cz.jonas.bakaplus.data.qero
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.util.Base64
+import androidx.core.content.FileProvider
 import cz.jonas.bakaplus.data.network.BffApiClient
 import cz.jonas.bakaplus.data.network.NetworkException
 import cz.jonas.bakaplus.data.network.NetworkMonitor
@@ -24,6 +28,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
@@ -785,7 +790,9 @@ class QeroManager(
                     val fJob = async { runCatching { fetchFriends() }.isSuccess }
                     val cJob = async { runCatching { fetchChats() }.isSuccess }
                     val rJob = async { runCatching { fetchRequests() }.isSuccess }
+                    val nJob = async { fetchNotificationsSilent() }
                     allOk = fJob.await() && cJob.await() && rJob.await()
+                    nJob.await()
                 }
                 if (allOk) lastFullSyncAtMs = System.currentTimeMillis()
                 syncStompSubscriptions()
@@ -902,16 +909,31 @@ class QeroManager(
         }
     }
 
+    fun getCurrentAuthToken(): String = currentToken
+
+    fun resolveAttachmentUrl(attachment: QeroAttachment): String {
+        val raw = attachment.url.trim()
+        if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) {
+            return raw
+        }
+        val host = normalizeQeroHost(_state.value.apiHost)
+        val path = if (raw.startsWith("/")) raw else "/$raw"
+        return "$host$path"
+    }
+
     fun sendMessage(
         chatId: String,
         text: String,
         replyToId: String? = null,
         replyPreview: QeroMessage? = null,
+        attachmentIds: List<String> = emptyList(),
+        attachmentsPreview: List<QeroAttachment> = emptyList(),
         onSent: () -> Unit = {},
         onFailed: (String) -> Unit = {}
     ) {
         val trimmed = text.trim()
-        if (trimmed.isEmpty() || trimmed.length > 1000) return
+        val cleanAttIds = attachmentIds.filter { it.isNotBlank() }.distinct()
+        if ((trimmed.isEmpty() && cleanAttIds.isEmpty()) || trimmed.length > 1000) return
         stopTypingImmediately(chatId)
         val myId = _state.value.user?.id.orEmpty()
         val tempId = "pending-${System.nanoTime()}"
@@ -923,7 +945,8 @@ class QeroManager(
             authorId = myId,
             text = trimmed,
             createdAt = java.time.Instant.now().toString(),
-            edited = false
+            edited = false,
+            attachments = attachmentsPreview
         )
         // Optimistically insert so the bubble animates in instantly with zero network lag
         val optimisticTs = parseQeroTimestampMs(optimistic.createdAt).takeIf { it > 0L } ?: System.currentTimeMillis()
@@ -942,8 +965,14 @@ class QeroManager(
 
         scope.launch {
             try {
-                val body = JSONObject().put("text", trimmed).apply {
+                val body = JSONObject().apply {
+                    put("text", trimmed)
                     if (!replyToId.isNullOrBlank()) put("replyToId", replyToId)
+                    if (cleanAttIds.isNotEmpty()) {
+                        val arr = org.json.JSONArray()
+                        cleanAttIds.forEach { arr.put(it) }
+                        put("attachmentIds", arr)
+                    }
                 }.toString()
                 val msg = request("/conversations/$chatId/messages", QeroMessage.serializer(), method = "POST", bodyJson = body)
                 val confirmedTs = parseQeroTimestampMs(msg.createdAt)
@@ -952,9 +981,12 @@ class QeroManager(
                     val nextTsMap = if (confirmedTs > (s.lastMessageTsByChat[chatId] ?: 0L)) {
                         s.lastMessageTsByChat + (chatId to confirmedTs)
                     } else s.lastMessageTsByChat
+                    val remainingPending = s.pendingAttachmentsByChat[chatId].orEmpty()
+                        .filterNot { it.uploaded?.id in cleanAttIds }
                     s.copy(
                         messagesByChat = s.messagesByChat + (chatId to mergeDedupeMessages(withoutTemp, listOf(msg))),
-                        lastMessageTsByChat = nextTsMap
+                        lastMessageTsByChat = nextTsMap,
+                        pendingAttachmentsByChat = s.pendingAttachmentsByChat + (chatId to remainingPending)
                     )
                 }
                 saveLastMessageTsMap(_state.value.lastMessageTsByChat)
@@ -1186,6 +1218,387 @@ class QeroManager(
             } catch (e: Exception) {
                 onToast(e.message ?: "Uložení profilu selhalo.", true)
                 onDone(false)
+            }
+        }
+    }
+
+    fun uploadAttachment(chatId: String, context: Context, uri: Uri) {
+        val tok = currentToken
+        if (tok.isBlank()) {
+            onToast("Nejsi přihlášen k Qero.", true)
+            return
+        }
+        val existingCount = _state.value.pendingAttachmentsByChat[chatId].orEmpty().count { it.error == null }
+        if (existingCount >= 5) {
+            onToast("K jedné zprávě můžeš přiložit nejvýše 5 souborů.", true)
+            return
+        }
+        if (!networkMonitor.checkOnlineNow()) {
+            _state.update { it.copy(isOffline = true) }
+            onToast("Jsi offline — soubor nelze nahrát.", true)
+            return
+        }
+
+        val localId = "att-${System.nanoTime()}"
+        val placeholder = QeroPendingAttachment(
+            localId = localId,
+            fileName = "Zpracovávám…",
+            contentType = "application/octet-stream",
+            sizeBytes = 0L,
+            uploading = true
+        )
+        _state.update { s ->
+            val cur = s.pendingAttachmentsByChat[chatId].orEmpty()
+            s.copy(pendingAttachmentsByChat = s.pendingAttachmentsByChat + (chatId to (cur + placeholder)))
+        }
+
+        scope.launch {
+            try {
+                val prepared = withContext(Dispatchers.IO) {
+                    QeroAttachmentCompressor.prepareForUpload(context, uri).getOrThrow()
+                }
+                _state.update { s ->
+                    val updated = s.pendingAttachmentsByChat[chatId].orEmpty().map {
+                        if (it.localId == localId) {
+                            it.copy(
+                                fileName = prepared.fileName,
+                                contentType = prepared.mimeType,
+                                sizeBytes = prepared.bytes.size.toLong(),
+                                wasCompressed = prepared.wasCompressed
+                            )
+                        } else it
+                    }
+                    s.copy(pendingAttachmentsByChat = s.pendingAttachmentsByChat + (chatId to updated))
+                }
+
+                val uploaded = withContext(Dispatchers.IO) {
+                    val host = normalizeQeroHost(_state.value.apiHost)
+                    val mediaType = prepared.mimeType.ifBlank { "application/octet-stream" }.toMediaType()
+                    val body = MultipartBody.Builder()
+                        .setType(MultipartBody.FORM)
+                        .addFormDataPart("file", prepared.fileName, prepared.bytes.toRequestBody(mediaType))
+                        .build()
+                    val req = Request.Builder()
+                        .url("$host/v1/conversations/$chatId/attachments")
+                        .header("Authorization", "Bearer $tok")
+                        .post(body)
+                        .build()
+                    try {
+                        qeroHttpClient.newBuilder()
+                            .writeTimeout(45, TimeUnit.SECONDS)
+                            .readTimeout(45, TimeUnit.SECONDS)
+                            .callTimeout(60, TimeUnit.SECONDS)
+                            .build()
+                            .newCall(req).execute().use { resp ->
+                                val raw = resp.body.string()
+                                if (!resp.isSuccessful) {
+                                    val msg = if (resp.code == 404) {
+                                        "Tento Qero server zatím nepodporuje přílohy v chatu."
+                                    } else {
+                                        runCatching {
+                                            val obj = JSONObject(raw)
+                                            obj.optString("error").ifBlank { obj.optString("message") }
+                                        }.getOrNull().orEmpty().trim().ifBlank { "Nahrání přílohy selhalo (${resp.code})." }
+                                    }
+                                    throw QeroApiError(resp.code, msg)
+                                }
+                                json.decodeFromString(QeroAttachment.serializer(), raw)
+                            }
+                    } catch (e: IOException) {
+                        throw NetworkMonitor.mapNetworkException(e, networkMonitor.checkOnlineNow())
+                    }
+                }
+
+                _state.update { s ->
+                    val updated = s.pendingAttachmentsByChat[chatId].orEmpty().map {
+                        if (it.localId == localId) {
+                            it.copy(
+                                uploading = false,
+                                uploaded = uploaded,
+                                sizeBytes = uploaded.sizeBytes,
+                                fileName = uploaded.fileName,
+                                contentType = uploaded.contentType
+                            )
+                        } else it
+                    }
+                    s.copy(pendingAttachmentsByChat = s.pendingAttachmentsByChat + (chatId to updated))
+                }
+            } catch (e: Exception) {
+                removePendingAttachment(chatId, localId)
+                onToast(e.message ?: "Nahrání souboru selhalo.", true)
+            }
+        }
+    }
+
+    fun removePendingAttachment(chatId: String, localId: String) {
+        _state.update { s ->
+            val next = s.pendingAttachmentsByChat[chatId].orEmpty().filterNot { it.localId == localId }
+            s.copy(pendingAttachmentsByChat = s.pendingAttachmentsByChat + (chatId to next))
+        }
+    }
+
+    fun downloadAndOpenAttachment(context: Context, attachment: QeroAttachment) {
+        val tok = currentToken
+        if (tok.isBlank()) {
+            onToast("Nejsi přihlášen k Qero.", true)
+            return
+        }
+        scope.launch {
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    val dir = java.io.File(context.cacheDir, "qero_attachments").apply { mkdirs() }
+                    val safeName = attachment.fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "soubor" }
+                    val target = java.io.File(dir, "${attachment.id.take(12)}_$safeName")
+                    if (!target.exists() || target.length() <= 0L) {
+                        if (!networkMonitor.checkOnlineNow()) error("Jsi offline — přílohu nelze stáhnout.")
+                        val req = Request.Builder()
+                            .url(resolveAttachmentUrl(attachment))
+                            .header("Authorization", "Bearer $tok")
+                            .get()
+                            .build()
+                        qeroHttpClient.newBuilder()
+                            .readTimeout(45, TimeUnit.SECONDS)
+                            .callTimeout(60, TimeUnit.SECONDS)
+                            .build()
+                            .newCall(req).execute().use { resp ->
+                                if (!resp.isSuccessful) error("Stažení přílohy selhalo (${resp.code}).")
+                                target.writeBytes(resp.body.bytes())
+                            }
+                    }
+                    target
+                }
+                val contentUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(contentUri, attachment.contentType.ifBlank { "*/*" })
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching { context.startActivity(intent) }.onFailure {
+                    onToast("V telefonu není aplikace pro otevření tohoto typu souboru.", true)
+                }
+            } catch (e: Exception) {
+                onToast(e.message ?: "Otevření přílohy selhalo.", true)
+            }
+        }
+    }
+
+    fun toggleReaction(chatId: String, messageId: String, emoji: String) {
+        val clean = emoji.trim()
+        if (clean.isEmpty() || messageId.startsWith("pending-")) return
+        val myId = _state.value.user?.id.orEmpty()
+        val prevList = _state.value.messagesByChat[chatId] ?: return
+        val targetMsg = prevList.firstOrNull { it.id == messageId } ?: return
+        val previousReactions = targetMsg.reactions
+
+        // Optimistically toggle locally
+        val optimistic = applyLocalReactionToggle(previousReactions, clean, myId)
+        updateMessageReactions(chatId, messageId, optimistic)
+
+        scope.launch {
+            try {
+                val body = JSONObject().put("emoji", clean).toString()
+                val res = request(
+                    "/conversations/$chatId/messages/$messageId/reactions/toggle",
+                    QeroReactionToggleResponse.serializer(),
+                    method = "POST",
+                    bodyJson = body
+                )
+                updateMessageReactions(chatId, messageId, res.reactions)
+            } catch (e: QeroApiError) {
+                updateMessageReactions(chatId, messageId, previousReactions)
+                val msg = if (e.status == 404) "Tento Qero server zatím nepodporuje reakce." else e.message
+                onToast(msg, true)
+            } catch (e: Exception) {
+                updateMessageReactions(chatId, messageId, previousReactions)
+                onToast(e.message ?: "Reakci se nepodařilo uložit.", true)
+            }
+        }
+    }
+
+    private fun applyLocalReactionToggle(current: List<QeroReaction>, emoji: String, myId: String): List<QeroReaction> {
+        val mutable = current.toMutableList()
+        val idx = mutable.indexOfFirst { it.emoji == emoji }
+        if (idx >= 0) {
+            val existing = mutable[idx]
+            if (existing.reactedByMe || myId in existing.userIds) {
+                val nextUsers = existing.userIds.filterNot { it == myId }
+                val nextCount = (existing.count - 1).coerceAtLeast(0)
+                if (nextCount == 0) mutable.removeAt(idx)
+                else mutable[idx] = existing.copy(count = nextCount, reactedByMe = false, userIds = nextUsers)
+            } else {
+                mutable[idx] = existing.copy(
+                    count = existing.count + 1,
+                    reactedByMe = true,
+                    userIds = existing.userIds + myId
+                )
+            }
+        } else {
+            mutable.add(QeroReaction(emoji = emoji, count = 1, reactedByMe = true, userIds = if (myId.isNotBlank()) listOf(myId) else emptyList()))
+        }
+        return mutable.sortedWith(compareByDescending<QeroReaction> { it.count }.thenBy { it.emoji })
+    }
+
+    private fun updateMessageReactions(chatId: String, messageId: String, reactions: List<QeroReaction>) {
+        val myId = _state.value.user?.id.orEmpty()
+        val normalized = reactions.map { r ->
+            r.copy(reactedByMe = r.reactedByMe || (myId.isNotBlank() && myId in r.userIds))
+        }
+        _state.update { s ->
+            val list = s.messagesByChat[chatId] ?: return@update s
+            val updated = list.map { if (it.id == messageId) it.copy(reactions = normalized) else it }
+            s.copy(messagesByChat = s.messagesByChat + (chatId to updated))
+        }
+    }
+
+    private suspend fun fetchNotificationsSilent() {
+        if (currentToken.isBlank()) return
+        try {
+            val res = request("/notifications?limit=30", QeroNotificationsResponse.serializer())
+            _state.update {
+                it.copy(
+                    notifications = res.notifications,
+                    unreadNotificationsCount = res.unreadCount,
+                    notificationsSupported = true
+                )
+            }
+        } catch (e: QeroApiError) {
+            if (e.status == 404) {
+                _state.update { it.copy(notificationsSupported = false) }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    fun loadNotifications() {
+        if (currentToken.isBlank()) return
+        scope.launch {
+            _state.update { it.copy(notificationsLoading = true) }
+            try {
+                val res = request("/notifications?limit=40", QeroNotificationsResponse.serializer())
+                _state.update {
+                    it.copy(
+                        notifications = res.notifications,
+                        unreadNotificationsCount = res.unreadCount,
+                        notificationsSupported = true
+                    )
+                }
+            } catch (e: QeroApiError) {
+                if (e.status == 404) {
+                    _state.update { it.copy(notificationsSupported = false) }
+                } else {
+                    onToast(e.message, true)
+                }
+            } catch (_: Exception) {
+            } finally {
+                _state.update { it.copy(notificationsLoading = false) }
+            }
+        }
+    }
+
+    fun markNotificationRead(notificationId: String) {
+        _state.update { s ->
+            val nextList = s.notifications.map { if (it.id == notificationId) it.copy(read = true) else it }
+            val nextUnread = nextList.count { !it.read }.toLong().coerceAtMost(s.unreadNotificationsCount)
+            s.copy(notifications = nextList, unreadNotificationsCount = nextUnread)
+        }
+        scope.launch {
+            runCatching { requestUnit("/notifications/$notificationId/read", method = "POST") }
+        }
+    }
+
+    fun markAllNotificationsRead() {
+        _state.update { s ->
+            s.copy(
+                notifications = s.notifications.map { it.copy(read = true) },
+                unreadNotificationsCount = 0L
+            )
+        }
+        scope.launch {
+            runCatching { requestUnit("/notifications/read-all", method = "POST") }
+        }
+    }
+
+    fun loadNotificationSettings() {
+        if (currentToken.isBlank()) return
+        scope.launch {
+            try {
+                val prefs = request("/notifications/preferences", QeroNotificationPreferences.serializer())
+                val devices = runCatching {
+                    request("/notifications/devices", ListSerializer(QeroNotificationDevice.serializer()))
+                }.getOrDefault(emptyList())
+                _state.update {
+                    it.copy(
+                        notificationPreferences = prefs,
+                        notificationDevices = devices,
+                        notificationsSupported = true
+                    )
+                }
+            } catch (e: QeroApiError) {
+                if (e.status == 404) _state.update { it.copy(notificationsSupported = false) }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun updateNotificationPreferences(next: QeroNotificationPreferences, clearMute: Boolean = false) {
+        val prev = _state.value.notificationPreferences
+        _state.update { it.copy(notificationPreferences = if (clearMute) next.copy(mutedUntil = null) else next) }
+        scope.launch {
+            try {
+                val body = JSONObject().apply {
+                    put("messagesEnabled", next.messagesEnabled)
+                    put("reactionsEnabled", next.reactionsEnabled)
+                    put("friendRequestsEnabled", next.friendRequestsEnabled)
+                    put("includePreview", next.includePreview)
+                    if (clearMute) put("clearMute", true)
+                    else if (!next.mutedUntil.isNullOrBlank()) put("mutedUntil", next.mutedUntil)
+                }.toString()
+                val saved = request(
+                    "/notifications/preferences",
+                    QeroNotificationPreferences.serializer(),
+                    method = "PUT",
+                    bodyJson = body
+                )
+                _state.update { it.copy(notificationPreferences = saved) }
+            } catch (e: Exception) {
+                _state.update { it.copy(notificationPreferences = prev) }
+                onToast(e.message ?: "Uložení nastavení notifikací selhalo.", true)
+            }
+        }
+    }
+
+    fun registerCurrentPushDevice(deviceName: String = android.os.Build.MODEL ?: "Android") {
+        val fcm = settings.fcmToken
+        if (fcm.isBlank()) {
+            onToast("FCM token ještě není připravený.", true)
+            return
+        }
+        scope.launch {
+            try {
+                val body = JSONObject()
+                    .put("token", fcm)
+                    .put("platform", "ANDROID")
+                    .put("deviceName", deviceName.take(120))
+                    .toString()
+                request("/notifications/devices", QeroNotificationDevice.serializer(), method = "POST", bodyJson = body)
+                loadNotificationSettings()
+                onToast("Zařízení zaregistrováno pro Qero notifikace.", false)
+            } catch (e: QeroApiError) {
+                val msg = if (e.status == 404) "Tento Qero server zatím nepodporuje push notifikace." else e.message
+                onToast(msg, true)
+            } catch (e: Exception) {
+                onToast(e.message ?: "Registrace zařízení selhala.", true)
+            }
+        }
+    }
+
+    fun unregisterNotificationDevice(deviceId: String) {
+        scope.launch {
+            try {
+                requestUnit("/notifications/devices/$deviceId", method = "DELETE")
+                _state.update { s -> s.copy(notificationDevices = s.notificationDevices.filterNot { it.id == deviceId }) }
+                onToast("Zařízení odebráno.", false)
+            } catch (e: Exception) {
+                onToast(e.message ?: "Odebrání zařízení selhalo.", true)
             }
         }
     }
@@ -1460,7 +1873,8 @@ class QeroManager(
             "/user/queue/request_responded",
             "/user/queue/friend_removed",
             "/user/queue/blocked",
-            "/user/queue/unblocked"
+            "/user/queue/unblocked",
+            "/user/queue/notifications"
         )
         val chatTopics = _state.value.chats.map { "/topic/chat/${it.id}" }
         stomp.syncSubscriptions(personal + chatTopics)
@@ -1565,6 +1979,16 @@ class QeroManager(
             dest == "/user/queue/blocked" || dest == "/user/queue/unblocked" -> {
                 scope.launch { runCatching { fetchFriends() } }
             }
+            dest == "/user/queue/notifications" -> {
+                val nEl = obj["notification"] ?: return
+                val notif = runCatching { json.decodeFromJsonElement(QeroNotification.serializer(), nEl) }.getOrNull() ?: return
+                _state.update { s ->
+                    val exists = s.notifications.any { it.id == notif.id }
+                    val nextList = listOf(notif) + s.notifications.filterNot { it.id == notif.id }
+                    val nextUnread = if (!exists && !notif.read) s.unreadNotificationsCount + 1 else s.unreadNotificationsCount
+                    s.copy(notifications = nextList, unreadNotificationsCount = nextUnread)
+                }
+            }
             dest.startsWith("/topic/chat/") -> {
                 val topicChatId = dest.removePrefix("/topic/chat/")
                 val type = obj["type"]?.jsonPrimitive?.content ?: return
@@ -1598,6 +2022,14 @@ class QeroManager(
                     "message_deleted" -> {
                         val mid = obj["messageId"]?.jsonPrimitive?.content ?: return
                         applyMessageDeleted(chatId, mid)
+                    }
+                    "message_reaction" -> {
+                        val mid = obj["messageId"]?.jsonPrimitive?.content ?: return
+                        val arrEl = obj["reactions"]
+                        val reactions = if (arrEl is JsonArray) {
+                            runCatching { json.decodeFromJsonElement(ListSerializer(QeroReaction.serializer()), arrEl) }.getOrDefault(emptyList())
+                        } else emptyList()
+                        updateMessageReactions(chatId, mid, reactions)
                     }
                     "typing" -> {
                         val uid = obj["userId"]?.jsonPrimitive?.content ?: return

@@ -55,7 +55,8 @@ data class QeroContact(
     val blockedMe: Boolean = false,
     val removed: Boolean = false,
     val removedMe: Boolean = false,
-    val deleted: Boolean = false
+    val deleted: Boolean = false,
+    val lastMessageAt: String? = null
 ) {
     val isDisabled: Boolean
         get() = blocked || blockedMe || removed || removedMe || deleted
@@ -94,13 +95,95 @@ data class QeroReply(
 
 @Immutable
 @Serializable
+data class QeroReaction(
+    val emoji: String = "",
+    val count: Int = 0,
+    val reactedByMe: Boolean = false,
+    val userIds: List<String> = emptyList()
+)
+
+@Immutable
+@Serializable
+data class QeroAttachment(
+    val id: String = "",
+    val fileName: String = "",
+    val contentType: String = "",
+    val sizeBytes: Long = 0L,
+    val url: String = "",
+    val encrypted: Boolean = true
+)
+
+@Immutable
+@Serializable
 data class QeroMessage(
     val id: String = "",
     val replyTo: QeroReply? = null,
     val authorId: String = "",
     val text: String = "",
     val createdAt: String = "",
-    val edited: Boolean = false
+    val edited: Boolean = false,
+    val reactions: List<QeroReaction> = emptyList(),
+    val attachments: List<QeroAttachment> = emptyList()
+)
+
+@Immutable
+@Serializable
+data class QeroReactionToggleResponse(
+    val added: Boolean = false,
+    val reactions: List<QeroReaction> = emptyList()
+)
+
+@Immutable
+@Serializable
+data class QeroNotification(
+    val id: String = "",
+    val type: String = "",
+    val actorId: String? = null,
+    val chatId: String? = null,
+    val messageId: String? = null,
+    val title: String = "",
+    val body: String? = null,
+    val read: Boolean = false,
+    val createdAt: String = ""
+)
+
+@Serializable
+data class QeroNotificationsResponse(
+    val notifications: List<QeroNotification> = emptyList(),
+    val unreadCount: Long = 0L
+)
+
+@Immutable
+@Serializable
+data class QeroNotificationDevice(
+    val id: String = "",
+    val platform: String = "",
+    val deviceName: String? = null,
+    val enabled: Boolean = true,
+    val createdAt: String = "",
+    val lastSeenAt: String = ""
+)
+
+@Immutable
+@Serializable
+data class QeroNotificationPreferences(
+    val messagesEnabled: Boolean = true,
+    val reactionsEnabled: Boolean = true,
+    val friendRequestsEnabled: Boolean = true,
+    val includePreview: Boolean = true,
+    val mutedUntil: String? = null
+)
+
+@Immutable
+data class QeroPendingAttachment(
+    val localId: String,
+    val fileName: String,
+    val contentType: String,
+    val sizeBytes: Long,
+    val wasCompressed: Boolean = false,
+    val uploading: Boolean = true,
+    val uploaded: QeroAttachment? = null,
+    val error: String? = null
 )
 
 @Immutable
@@ -190,7 +273,14 @@ data class QeroUiState(
     val sendingMessage: Boolean = false,
     val showFriendsPanel: Boolean = false,
     val sessions: List<QeroSession> = emptyList(),
-    val sessionsLoading: Boolean = false
+    val sessionsLoading: Boolean = false,
+    val pendingAttachmentsByChat: Map<String, List<QeroPendingAttachment>> = emptyMap(),
+    val notifications: List<QeroNotification> = emptyList(),
+    val unreadNotificationsCount: Long = 0L,
+    val notificationsLoading: Boolean = false,
+    val notificationPreferences: QeroNotificationPreferences = QeroNotificationPreferences(),
+    val notificationDevices: List<QeroNotificationDevice> = emptyList(),
+    val notificationsSupported: Boolean = true
 ) {
     val isAuthenticated: Boolean get() = user != null
     val unreadTotal: Int get() = chats.sumOf { it.unread.coerceAtLeast(0) }
@@ -198,7 +288,7 @@ data class QeroUiState(
     val activeChat: QeroChat? get() = activeChatId?.let { id -> chats.firstOrNull { it.id == id } }
     val activeContact: QeroContact? get() = activeChat?.let { ch -> contacts.firstOrNull { it.id == ch.contactId } }
 
-    /** Contacts ordered by newest message timestamp across their chats, then unread/active status. */
+    /** Contacts ordered by newest message timestamp across their chats/server field, then unread/active status. */
     val sortedContacts: List<QeroContact>
         get() {
             if (contacts.size <= 1) return contacts
@@ -206,9 +296,11 @@ data class QeroUiState(
             val origIndex = contacts.withIndex().associate { it.value.id to it.index }
             return contacts.sortedWith(
                 compareByDescending<QeroContact> { c ->
-                    chatsByContact[c.id].orEmpty().maxOfOrNull { ch ->
-                        lastMessageTsByChat[ch.id] ?: 0L
+                    val serverContactTs = QeroManager.parseQeroTimestampMs(c.lastMessageAt)
+                    val chatMaxTs = chatsByContact[c.id].orEmpty().maxOfOrNull { ch ->
+                        maxOf(lastMessageTsByChat[ch.id] ?: 0L, QeroManager.parseQeroTimestampMs(ch.lastMessageAt))
                     } ?: 0L
+                    maxOf(serverContactTs, chatMaxTs)
                 }
                     .thenByDescending { c -> chatsByContact[c.id].orEmpty().sumOf { it.unread.coerceAtLeast(0) } }
                     .thenBy { it.isDisabled }

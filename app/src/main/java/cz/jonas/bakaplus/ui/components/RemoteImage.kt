@@ -96,14 +96,15 @@ fun RemoteImage(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
     maxDimPx: Int = MAX_IMAGE_DIM_PX,
+    authToken: String? = null,
     fallback: @Composable () -> Unit = {}
 ) {
     val cleanUrl = remember(url) { url?.trim().orEmpty() }
-    var bitmap by remember(cleanUrl, maxDimPx) {
+    var bitmap by remember(cleanUrl, maxDimPx, authToken) {
         mutableStateOf(if (cleanUrl.isNotEmpty()) RemoteImageCache.get(cleanUrl, maxDimPx) else null)
     }
 
-    LaunchedEffect(cleanUrl, maxDimPx) {
+    LaunchedEffect(cleanUrl, maxDimPx, authToken) {
         if (cleanUrl.isEmpty() || !cleanUrl.startsWith("http", ignoreCase = true)) {
             bitmap = null
             return@LaunchedEffect
@@ -116,7 +117,11 @@ fun RemoteImage(
         if (!studentApp.networkMonitor.checkOnlineNow()) return@LaunchedEffect
         val loaded = withContext(Dispatchers.IO) {
             runCatching {
-                val req = Request.Builder().url(cleanUrl).get().build()
+                val reqBuilder = Request.Builder().url(cleanUrl).get()
+                if (!authToken.isNullOrBlank()) {
+                    reqBuilder.header("Authorization", "Bearer $authToken")
+                }
+                val req = reqBuilder.build()
                 studentApp.httpClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@use null
                     val bytes = resp.body.bytes()
