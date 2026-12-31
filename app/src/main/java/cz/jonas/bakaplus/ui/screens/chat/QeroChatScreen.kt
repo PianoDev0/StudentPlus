@@ -4658,8 +4658,8 @@ private fun QeroThreadView(
             url = mediaUrl,
             title = att.fileName,
             authToken = manager.getCurrentAuthToken(),
-            onDownload = {
-                manager.saveMediaToDownloads(context, mediaUrl, att.fileName, att.contentType)
+            onDownload = { onDone ->
+                manager.saveMediaToDownloads(context, mediaUrl, att.fileName, att.contentType, onResult = onDone)
             },
             onShare = {
                 manager.shareRemoteMedia(context, mediaUrl, att.fileName, att.contentType)

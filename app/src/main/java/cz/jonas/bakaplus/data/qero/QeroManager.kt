@@ -1429,10 +1429,10 @@ class QeroManager(
                             .newCall(req).execute().use { resp ->
                                 val raw = resp.body.string()
                                 if (!resp.isSuccessful) {
-                                    val msg = if (resp.code == 404) {
-                                        "Tento Qero server zatím nepodporuje přílohy v chatu."
-                                    } else {
-                                        runCatching {
+                                    val msg = when (resp.code) {
+                                        404 -> "Tento Qero server zatím nepodporuje přílohy v chatu."
+                                        413 -> "Soubor je pro server příliš velký (413). Zkontroluj limit nahrávání na proxy/serveru."
+                                        else -> runCatching {
                                             val obj = JSONObject(raw)
                                             obj.optString("error").ifBlank { obj.optString("message") }
                                         }.getOrNull().orEmpty().trim().ifBlank { "Nahrání přílohy selhalo (${resp.code})." }
@@ -1501,14 +1501,38 @@ class QeroManager(
             if (tok.isNotBlank() && url.startsWith(normalizeQeroHost(_state.value.apiHost), ignoreCase = true)) {
                 reqBuilder.header("Authorization", "Bearer $tok")
             }
-            qeroHttpClient.newBuilder()
-                .readTimeout(45, TimeUnit.SECONDS)
-                .callTimeout(60, TimeUnit.SECONDS)
-                .build()
-                .newCall(reqBuilder.build()).execute().use { resp ->
-                    if (!resp.isSuccessful) error("Stažení souboru selhalo (${resp.code}).")
-                    target.writeBytes(resp.body.bytes())
+            val tempFile = java.io.File(dir, "${cacheKey.take(16)}_$safeName.part")
+            try {
+                qeroHttpClient.newBuilder()
+                    .readTimeout(120, TimeUnit.SECONDS)
+                    .callTimeout(180, TimeUnit.SECONDS)
+                    .build()
+                    .newCall(reqBuilder.build()).execute().use { resp ->
+                        if (!resp.isSuccessful) {
+                            val msg = when (resp.code) {
+                                401 -> "Relace Qero vypršela — zkus to znovu."
+                                403 -> "Nemáš oprávnění stáhnout tento soubor."
+                                404 -> "Soubor už na serveru neexistuje (404)."
+                                else -> "Stažení souboru selhalo (${resp.code})."
+                            }
+                            error(msg)
+                        }
+                        resp.body.byteStream().use { input ->
+                            tempFile.outputStream().use { output ->
+                                input.copyTo(output, bufferSize = 32 * 1024)
+                            }
+                        }
+                    }
+                if (tempFile.length() <= 0L) error("Stažený soubor je prázdný.")
+                if (target.exists()) target.delete()
+                if (!tempFile.renameTo(target)) {
+                    tempFile.copyTo(target, overwrite = true)
+                    tempFile.delete()
                 }
+            } catch (e: Exception) {
+                tempFile.delete()
+                throw e
+            }
         }
         return target
     }
@@ -1539,12 +1563,33 @@ class QeroManager(
     }
 
     /** Downloads authenticated media and saves it into the device Downloads collection (no storage permission needed on API 31+). */
-    fun saveMediaToDownloads(context: Context, url: String, fileName: String, contentType: String) {
+    fun saveMediaToDownloads(
+        context: Context,
+        url: String,
+        fileName: String,
+        contentType: String,
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
         scope.launch {
             try {
-                val displayName = fileName.ifBlank { "qero_soubor" }
-                val mime = contentType.ifBlank { "application/octet-stream" }
-                val cacheKey = url.hashCode().toUInt().toString(16)
+                val rawMime = contentType.substringBefore(';').trim().lowercase()
+                val mime = when {
+                    rawMime == "image/jpg" -> "image/jpeg"
+                    rawMime.isNotBlank() -> rawMime
+                    else -> "application/octet-stream"
+                }
+                val displayName = fileName.trim().ifBlank {
+                    when {
+                        mime.startsWith("video/") -> "qero_video.mp4"
+                        mime.startsWith("audio/") -> "qero_audio.mp3"
+                        mime.startsWith("image/") -> "qero_obrazek.jpg"
+                        else -> "qero_soubor"
+                    }
+                }
+                val cacheKey = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(url.toByteArray(Charsets.UTF_8))
+                    .take(8)
+                    .joinToString("") { "%02x".format(it) }
                 withContext(Dispatchers.IO) {
                     val cached = fetchRemoteMediaToCache(context, url, displayName, cacheKey)
                     val values = ContentValues().apply {
@@ -1558,7 +1603,7 @@ class QeroManager(
                         ?: error("Nepodařilo se vytvořit soubor ve Stažených.")
                     try {
                         resolver.openOutputStream(uri)?.use { out ->
-                            cached.inputStream().use { input -> input.copyTo(out) }
+                            cached.inputStream().use { input -> input.copyTo(out, bufferSize = 32 * 1024) }
                         } ?: error("Nelze zapsat do Stažených.")
                         values.clear()
                         values.put(MediaStore.Downloads.IS_PENDING, 0)
@@ -1568,9 +1613,11 @@ class QeroManager(
                         throw e
                     }
                 }
-                onToast("Uloženo do Stažených (StudentPlus)", false)
+                val okMsg = "Uloženo do Stažených (StudentPlus)"
+                if (onResult != null) onResult(true, okMsg) else onToast(okMsg, false)
             } catch (e: Exception) {
-                onToast(e.message ?: "Uložení souboru selhalo.", true)
+                val errMsg = e.message ?: "Uložení souboru selhalo."
+                if (onResult != null) onResult(false, errMsg) else onToast(errMsg, true)
             }
         }
     }

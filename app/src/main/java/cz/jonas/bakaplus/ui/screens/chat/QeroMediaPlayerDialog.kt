@@ -27,10 +27,12 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,7 +67,7 @@ fun QeroMediaPlayerDialog(
     url: String,
     title: String,
     authToken: String,
-    onDownload: () -> Unit,
+    onDownload: ((Boolean, String) -> Unit) -> Unit,
     onShare: (() -> Unit)? = null,
     onForward: (() -> Unit)? = null,
     onDismiss: () -> Unit
@@ -74,6 +76,24 @@ fun QeroMediaPlayerDialog(
     var isBuffering by remember(url) { mutableStateOf(true) }
     var errorMessage by remember(url) { mutableStateOf<String?>(null) }
     var showMenu by remember(url) { mutableStateOf(false) }
+    var isDownloading by remember(url) { mutableStateOf(false) }
+    var downloadBanner by remember(url) { mutableStateOf<Pair<Boolean, String>?>(null) }
+    val triggerDownload = {
+        if (!isDownloading) {
+            isDownloading = true
+            downloadBanner = null
+            onDownload { ok, msg ->
+                isDownloading = false
+                downloadBanner = ok to msg
+            }
+        }
+    }
+    LaunchedEffect(downloadBanner) {
+        if (downloadBanner != null) {
+            delay(3500L)
+            downloadBanner = null
+        }
+    }
 
     val exoPlayer = remember(url, authToken) {
         val headers = if (authToken.isNotBlank()) mapOf("Authorization" to "Bearer $authToken") else emptyMap()
@@ -169,13 +189,18 @@ fun QeroMediaPlayerDialog(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
                             .background(Color(0xFF2563EB))
-                            .clickable(onClick = onDownload)
+                            .clickable(enabled = !isDownloading, onClick = triggerDownload)
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                        Text("Stáhnout soubor", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        if (isDownloading) {
+                            CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                            Text("Stahuji…", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        } else {
+                            Icon(Icons.Rounded.Download, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Text("Stáhnout soubor", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -204,15 +229,23 @@ fun QeroMediaPlayerDialog(
                         .size(36.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.14f))
-                        .clickable(onClick = onDownload),
+                        .clickable(enabled = !isDownloading, onClick = triggerDownload),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Download,
-                        contentDescription = "Stáhnout",
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    if (isDownloading) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = "Stáhnout",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
                 Box {
                     Box(
@@ -235,11 +268,12 @@ fun QeroMediaPlayerDialog(
                         onDismissRequest = { showMenu = false }
                     ) {
                         DropdownMenuItem(
-                            text = { Text("Uložit do Stažených") },
+                            text = { Text(if (isDownloading) "Stahuji…" else "Uložit do Stažených") },
                             leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                            enabled = !isDownloading,
                             onClick = {
                                 showMenu = false
-                                onDownload()
+                                triggerDownload()
                             }
                         )
                         if (onForward != null) {
@@ -277,6 +311,25 @@ fun QeroMediaPlayerDialog(
                         contentDescription = "Zavřít",
                         tint = Color.White,
                         modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            downloadBanner?.let { (ok, msg) ->
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 64.dp, start = 16.dp, end = 16.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (ok) Color(0xE615803D) else Color(0xE6B91C1C))
+                        .padding(horizontal = 14.dp, vertical = 9.dp)
+                ) {
+                    Text(
+                        text = msg,
+                        color = Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }
