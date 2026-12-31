@@ -316,6 +316,16 @@ class StudentRepositoryImpl(
         }.getOrNull()
     }
 
+    override suspend fun saveCachedDashboard(accountId: String, dashboard: DashboardDataResponse) {
+        if (accountId.isBlank()) return
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val encoded = json.encodeToString(DashboardDataResponse.serializer(), dashboard)
+                cache.write("dash_$accountId", encoded)
+            }
+        }
+    }
+
     override suspend fun fetchDashboard(token: String, accountId: String): Result<DashboardDataResponse> = runCatching {
         val raw = api.getString("/api/dashboard-data", token = token, accountId = accountId, callTimeoutSeconds = 15L)
         val parsed = withContext(Dispatchers.Default) {

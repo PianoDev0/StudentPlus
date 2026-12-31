@@ -2096,6 +2096,7 @@ class AppViewModel(
                     publishComputedDataLocked(updatedRaw, _uiState.value.timetableDays)
                 }
             }
+            rawDashboard?.let { repo.saveCachedDashboard(accountId, it) }
             repo.setHomeworkDone(token, accountId, hw.id, nextDone)
                 .onFailure { err ->
                     notifyToast(err.message ?: "Uložení úkolu selhalo", true)
@@ -2128,6 +2129,7 @@ class AppViewModel(
                     publishComputedDataLocked(updatedRaw, _uiState.value.timetableDays)
                 }
             }
+            rawDashboard?.let { repo.saveCachedDashboard(accountId, it) }
             var failed = 0
             for (hw in targets) {
                 repo.setHomeworkDone(token, accountId, hw.id, done).onFailure { failed++ }
@@ -2168,6 +2170,7 @@ class AppViewModel(
                     publishComputedDataLocked(updated, _uiState.value.timetableDays)
                 }
             }
+            rawDashboard?.let { repo.saveCachedDashboard(accountId, it) }
             var failed = 0
             for (msg in targets) {
                 repo.markMessageRead(token, accountId, msg.raw.id).onFailure { failed++ }
@@ -2205,6 +2208,7 @@ class AppViewModel(
                     publishComputedDataLocked(updated, _uiState.value.timetableDays)
                 }
             }
+            rawDashboard?.let { repo.saveCachedDashboard(accountId, it) }
             var failed = 0
             for (msg in targets) {
                 repo.confirmMessage(token, accountId, msg.raw.id).onFailure { failed++ }
@@ -2281,7 +2285,8 @@ class AppViewModel(
         val accountId = _uiState.value.activeAccountId
         if (token.isBlank() || accountId.isBlank()) return
         viewModelScope.launch {
-            repo.markMessageRead(token, accountId, msg.raw.id).onSuccess {
+            var updatedSnapshot: DashboardDataResponse? = null
+            dataMutex.withLock {
                 val updated = rawDashboard?.let { dash ->
                     dash.copy(
                         messages = dash.messages.map {
@@ -2289,7 +2294,16 @@ class AppViewModel(
                         }
                     )
                 }
-                if (updated != null) publishComputedData(updated, _uiState.value.timetableDays)
+                if (updated != null) {
+                    rawDashboard = updated
+                    updatedSnapshot = updated
+                    publishComputedDataLocked(updated, _uiState.value.timetableDays)
+                }
+            }
+            updatedSnapshot?.let { repo.saveCachedDashboard(accountId, it) }
+            repo.markMessageRead(token, accountId, msg.raw.id).onFailure { err ->
+                notifyToast(err.message ?: "Označení zprávy jako přečtené selhalo", true)
+                refreshAll(silent = true)
             }
         }
     }
@@ -2300,8 +2314,8 @@ class AppViewModel(
         val accountId = _uiState.value.activeAccountId
         if (token.isBlank() || accountId.isBlank()) return
         viewModelScope.launch {
-            repo.confirmMessage(token, accountId, msg.raw.id).onSuccess {
-                notifyToast("Zpráva potvrzena")
+            var updatedSnapshot: DashboardDataResponse? = null
+            dataMutex.withLock {
                 val updated = rawDashboard?.let { dash ->
                     dash.copy(
                         messages = dash.messages.map {
@@ -2309,8 +2323,19 @@ class AppViewModel(
                         }
                     )
                 }
-                if (updated != null) publishComputedData(updated, _uiState.value.timetableDays)
+                if (updated != null) {
+                    rawDashboard = updated
+                    updatedSnapshot = updated
+                    publishComputedDataLocked(updated, _uiState.value.timetableDays)
+                }
             }
+            updatedSnapshot?.let { repo.saveCachedDashboard(accountId, it) }
+            repo.confirmMessage(token, accountId, msg.raw.id)
+                .onSuccess { notifyToast("Zpráva potvrzena") }
+                .onFailure { err ->
+                    notifyToast(err.message ?: "Potvrzení zprávy selhalo", true)
+                    refreshAll(silent = true)
+                }
         }
     }
 

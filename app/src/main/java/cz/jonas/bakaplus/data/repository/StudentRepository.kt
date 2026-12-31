@@ -88,6 +88,7 @@ interface StudentRepository {
     suspend fun setAccountSyncSettings(token: String, accountId: String, syncEnabled: Boolean, settingsJson: String? = null): Result<Unit>
 
     suspend fun getCachedDashboard(accountId: String): DashboardDataResponse?
+    suspend fun saveCachedDashboard(accountId: String, dashboard: DashboardDataResponse)
     suspend fun fetchDashboard(token: String, accountId: String): Result<DashboardDataResponse>
 
     suspend fun getCachedTimetable(accountId: String, cacheKey: String): List<TimetableDay>?
