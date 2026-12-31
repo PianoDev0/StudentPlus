@@ -214,6 +214,7 @@ import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.BlendColorEntry
@@ -1622,36 +1623,35 @@ private fun QeroHubView(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // 1. Unified flat top header showing the active Qero account instead of Student+
-        Row(
+        // 1. Unified flat top header showing the active Qero account (matches MainTopBar height & padding exactly)
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(MiuixTheme.colorScheme.surface)
                 .then(if (applyStatusBarPadding) Modifier.statusBarsPadding() else Modifier)
-                .height(56.dp)
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (showBackButton) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .clickable {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (showBackButton) {
+                    IconButton(
+                        onClick = {
                             haptic("tick")
                             onBack()
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Zpět",
-                        tint = MiuixTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(22.dp)
-                    )
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Zpět",
+                            tint = MiuixTheme.colorScheme.onSurface
+                        )
+                    }
                 }
-            }
 
             Row(
                 modifier = Modifier
@@ -1781,6 +1781,7 @@ private fun QeroHubView(
                         modifier = Modifier.size(21.dp)
                     )
                 }
+            }
             }
         }
 
@@ -2227,23 +2228,20 @@ private fun QeroHubView(
             }
         }
 
-        // 3. Anchored bottom "Lidé" section with circular avatars (excluding the selected person)
+        // 3. Anchored bottom "Lidé" section with rounded top corners and circular avatars
+        val peopleDockShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(MiuixTheme.colorScheme.surfaceContainer)
+                .clip(peopleDockShape)
+                .background(MiuixTheme.colorScheme.surfaceContainer, peopleDockShape)
+                .border(1.dp, subtleBorder, peopleDockShape)
                 .padding(bottom = bottomPadding.calculateBottomPadding())
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(subtleBorder)
-            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 14.dp, end = 12.dp, top = 9.dp, bottom = 4.dp),
+                    .padding(start = 16.dp, end = 12.dp, top = 11.dp, bottom = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
