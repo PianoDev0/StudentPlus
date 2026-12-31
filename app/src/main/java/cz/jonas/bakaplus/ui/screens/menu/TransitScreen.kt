@@ -1502,10 +1502,18 @@ private fun TransitIdosPlannerTab(
                     }
                 } else if (search.connections.isEmpty()) {
                     item(key = "search_empty") {
-                        FastCard(Modifier.fillMaxWidth()) {
-                            Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                                Text("Žádné dostupné spoje", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                            }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 48.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Žádné dostupné spoje",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            )
                         }
                     }
                 } else {

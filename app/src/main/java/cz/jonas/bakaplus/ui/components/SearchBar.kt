@@ -3,6 +3,7 @@ package cz.jonas.bakaplus.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -12,6 +13,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
@@ -22,9 +25,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
@@ -54,6 +62,17 @@ fun matchesSearch(query: String, vararg fields: String?): Boolean {
     return keywords.all { haystack.contains(it) }
 }
 
+fun Modifier.clearFocusOnTap(): Modifier = composed {
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    pointerInput(Unit) {
+        detectTapGestures(onTap = {
+            focusManager.clearFocus(force = true)
+            keyboard?.hide()
+        })
+    }
+}
+
 @Composable
 fun StudentSearchBar(
     query: String,
@@ -63,6 +82,8 @@ fun StudentSearchBar(
     trailingAction: (@Composable () -> Unit)? = null
 ) {
     val sem = LocalStudentColors.current
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     var focused by remember { mutableStateOf(false) }
 
     Row(
@@ -102,6 +123,11 @@ fun StudentSearchBar(
                     value = query,
                     onValueChange = onQueryChange,
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = {
+                        focusManager.clearFocus(force = true)
+                        keyboard?.hide()
+                    }),
                     textStyle = TextStyle(
                         color = MiuixTheme.colorScheme.onSurface,
                         fontSize = 13.5.sp

@@ -72,6 +72,8 @@ import cz.jonas.bakaplus.data.repository.MainTab
 import cz.jonas.bakaplus.data.repository.SettingsRepository
 import cz.jonas.bakaplus.data.repository.SettingsRepositoryImpl
 import cz.jonas.bakaplus.data.repository.StudentRepository
+import cz.jonas.bakaplus.data.edupage.EdupageDirectClient
+import cz.jonas.bakaplus.data.edupage.EdupageSessionStore
 import cz.jonas.bakaplus.data.repository.StudentRepositoryImpl
 import cz.jonas.bakaplus.notifications.AccountNotifConfig
 import cz.jonas.bakaplus.notifications.LessonAlarmScheduler
@@ -369,14 +371,19 @@ class AppViewModel(
 
     private val settings: SettingsRepository = SettingsRepositoryImpl(studentApp)
     private val bffApi = BffApiClient(studentApp.httpClient, networkMonitor = studentApp.networkMonitor)
+    private val edupageDirectClient = EdupageDirectClient(
+        baseHttpClient = studentApp.httpClient,
+        sessionStore = EdupageSessionStore(studentApp)
+    )
     private val repo: StudentRepository = StudentRepositoryImpl(
         context = studentApp,
         api = bffApi,
-        cache = studentApp.registryCache
+        cache = studentApp.registryCache,
+        edupageDirect = edupageDirectClient
     )
     private val jsonCodec = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }
 
-    val qeroManager = QeroManager(
+    val qeroManager: QeroManager = QeroManager(
         httpClient = studentApp.httpClient,
         bffApi = bffApi,
         settings = settings,
@@ -407,7 +414,13 @@ class AppViewModel(
                         rawTitle = notif.title,
                         body = notif.body.orEmpty(),
                         timestampMs = ts,
-                        pendingIntent = cz.jonas.bakaplus.notifications.QeroNotificationHelper.buildContentPendingIntent(studentApp, chatId, notifId)
+                        pendingIntent = cz.jonas.bakaplus.notifications.QeroNotificationHelper.buildContentPendingIntent(
+                            context = studentApp,
+                            chatId = chatId,
+                            notifId = notifId,
+                            messageId = notif.messageId,
+                            userId = qeroManager.currentStudentUserId ?: _uiState.value.centralUser?.id
+                        )
                     )
                 }
             }
@@ -449,34 +462,38 @@ class AppViewModel(
         settings.registerListener(prefsListener)
         viewModelScope.launch {
             var prevOnline = studentApp.networkMonitor.checkOnlineNow()
-            var offlineToastJob: Job? = null
+            var offlineUiJob: Job? = null
             studentApp.networkMonitor.isOnline.collect { online ->
-                _uiState.update { it.copy(isOnline = online) }
+                val wasOnline = prevOnline
+                prevOnline = online
                 qeroManager.onNetworkChanged(online)
                 if (online) {
-                    offlineToastJob?.cancel()
-                    offlineToastJob = null
-                    if (!prevOnline && _uiState.value.isAuthenticated &&
+                    offlineUiJob?.cancel()
+                    offlineUiJob = null
+                    _uiState.update { it.copy(isOnline = true) }
+                    if (!wasOnline && _uiState.value.isAuthenticated &&
                         (bootedOffline || rawDashboard == null)
                     ) {
                         bootedOffline = false
                         refreshAll(silent = true)
                     }
-                } else if (prevOnline && _uiState.value.isAuthenticated) {
-                    // Debounce transient offline flickers during deep-link resumes / Doze wake-ups.
-                    offlineToastJob?.cancel()
-                    offlineToastJob = viewModelScope.launch {
-                        kotlinx.coroutines.delay(2500L)
-                        if (!studentApp.networkMonitor.checkOnlineNow() && _uiState.value.isAuthenticated) {
-                            if (rawDashboard != null || _uiState.value.timetableDays.isNotEmpty()) {
-                                notifyToast("Offline · uložená data")
-                            } else {
-                                notifyToast("Jsi offline", true)
+                } else {
+                    // Debounce transient offline flickers on wake-up / resume before flipping UI state or showing offline toast.
+                    offlineUiJob?.cancel()
+                    offlineUiJob = viewModelScope.launch {
+                        kotlinx.coroutines.delay(1800L)
+                        if (!studentApp.networkMonitor.checkOnlineNow()) {
+                            _uiState.update { it.copy(isOnline = false) }
+                            if (wasOnline && _uiState.value.isAuthenticated) {
+                                if (rawDashboard != null || _uiState.value.timetableDays.isNotEmpty()) {
+                                    notifyToast("Offline · uložená data")
+                                } else {
+                                    notifyToast("Jsi offline", true)
+                                }
                             }
                         }
                     }
                 }
-                prevOnline = online
             }
         }
         bootstrap()
@@ -1063,14 +1080,6 @@ class AppViewModel(
         userId: String? = null
     ) {
         val state = _uiState.value
-        if (!userId.isNullOrBlank() && userId != state.centralUser?.id && state.savedCentralAccounts.any { it.userId == userId }) {
-            switchCentralAccount(userId)
-        } else if (!accountId.isNullOrBlank() && accountId != state.activeAccountId && state.linkedAccounts.any { it.id == accountId }) {
-            switchAccount(accountId)
-        } else {
-            refreshAll(silent = true)
-        }
-
         val rawTab = targetTab.trim().lowercase()
         val rawSubject = targetSubject?.trim().orEmpty()
         val cleanTab = if (rawTab == "komens" || (rawTab == "menu" && rawSubject.startsWith("komens", ignoreCase = true))) {
@@ -1078,30 +1087,55 @@ class AppViewModel(
         } else {
             rawTab
         }
+        val cleanChatId = chatId?.trim()?.takeIf { it.isNotBlank() }
+        val resolvedUserId = userId?.trim()?.takeIf { it.isNotBlank() }
+            ?: if (cleanTab == "chat" && cleanChatId != null) {
+                cz.jonas.bakaplus.notifications.QeroNotificationHelper.lookupChatOwnerUserId(studentApp, cleanChatId)
+            } else {
+                null
+            }
+        val switchingCentral = !resolvedUserId.isNullOrBlank() &&
+            resolvedUserId != state.centralUser?.id &&
+            state.savedCentralAccounts.any { it.userId == resolvedUserId }
+
+        if (switchingCentral) {
+            switchCentralAccount(
+                userId = resolvedUserId!!,
+                targetTabOverride = cleanTab,
+                keepMenuOpen = (cleanTab == "chat" && state.activeMenuSection == MenuSection.CHAT)
+            )
+        } else if (!accountId.isNullOrBlank() && accountId != state.activeAccountId && state.linkedAccounts.any { it.id == accountId }) {
+            switchAccount(accountId)
+        } else {
+            refreshAll(silent = true)
+        }
+
         val resolvedMsgId = messageId?.trim()?.takeIf { it.isNotBlank() }
             ?: rawSubject.takeIf { it.startsWith("komens:", ignoreCase = true) }
                 ?.substringAfter(":")
                 ?.trim()
                 ?.takeIf { it.isNotBlank() }
 
-        when (cleanTab) {
-            "komens" -> openTabOrMenuSection("komens", MenuSection.KOMENS, state)
-            "absence" -> openTabOrMenuSection("absence", MenuSection.ABSENCE, state)
-            "transit" -> openTabOrMenuSection("transit", MenuSection.TRANSIT, state)
-            "strava" -> openTabOrMenuSection("strava", MenuSection.STRAVA, state)
-            "history" -> openTabOrMenuSection("history", MenuSection.HISTORY, state)
-            "measures" -> openTabOrMenuSection("measures", MenuSection.MEASURES, state)
-            "omluvenky" -> openTabOrMenuSection("omluvenky", MenuSection.OMLUVENKY, state)
-            "chat" -> openTabOrMenuSection("chat", MenuSection.CHAT, state)
-            "marks" -> openTabOrMenuSection("marks", MenuSection.MARKS, state)
-            "homeworks" -> openTabOrMenuSection("homeworks", MenuSection.HOMEWORKS, state)
-            "dashboard", "menu" -> {
-                closeMenuSection()
-                selectMainTabById(cleanTab)
-            }
-            else -> {
-                closeMenuSection()
-                selectMainTabById("dashboard")
+        if (!switchingCentral) {
+            when (cleanTab) {
+                "komens" -> openTabOrMenuSection("komens", MenuSection.KOMENS, state)
+                "absence" -> openTabOrMenuSection("absence", MenuSection.ABSENCE, state)
+                "transit" -> openTabOrMenuSection("transit", MenuSection.TRANSIT, state)
+                "strava" -> openTabOrMenuSection("strava", MenuSection.STRAVA, state)
+                "history" -> openTabOrMenuSection("history", MenuSection.HISTORY, state)
+                "measures" -> openTabOrMenuSection("measures", MenuSection.MEASURES, state)
+                "omluvenky" -> openTabOrMenuSection("omluvenky", MenuSection.OMLUVENKY, state)
+                "chat" -> openTabOrMenuSection("chat", MenuSection.CHAT, state)
+                "marks" -> openTabOrMenuSection("marks", MenuSection.MARKS, state)
+                "homeworks" -> openTabOrMenuSection("homeworks", MenuSection.HOMEWORKS, state)
+                "dashboard", "menu" -> {
+                    closeMenuSection()
+                    selectMainTabById(cleanTab)
+                }
+                else -> {
+                    closeMenuSection()
+                    selectMainTabById("dashboard")
+                }
             }
         }
 
@@ -1111,9 +1145,9 @@ class AppViewModel(
                     targetTab = cleanTab,
                     targetSubject = rawSubject.takeIf { s -> s.isNotBlank() && !s.startsWith("komens", ignoreCase = true) },
                     messageId = resolvedMsgId,
-                    chatId = chatId?.trim()?.takeIf { s -> s.isNotBlank() },
+                    chatId = cleanChatId,
                     accountId = accountId?.takeIf { s -> s.isNotBlank() },
-                    userId = userId?.takeIf { s -> s.isNotBlank() }
+                    userId = resolvedUserId
                 )
             )
         }
@@ -1445,7 +1479,11 @@ class AppViewModel(
         saveSavedCentralAccounts(current)
     }
 
-    fun switchCentralAccount(userId: String) {
+    fun switchCentralAccount(
+        userId: String,
+        targetTabOverride: String? = null,
+        keepMenuOpen: Boolean = false
+    ) {
         val target = loadSavedCentralAccounts().firstOrNull { it.userId == userId } ?: return
         if (target.token.isBlank()) {
             notifyToast("Token účtu chybí, přihlas se znovu", true)
@@ -1472,6 +1510,7 @@ class AppViewModel(
             closeAccountSwitcher()
             flushAccountData(
                 nextDisplayName = targetName,
+                keepMenuOpen = keepMenuOpen,
                 clearCentralUser = true
             )
             settings.saveSession(target.token, target.userId, cachedAccId, false)
@@ -1490,7 +1529,30 @@ class AppViewModel(
                 applySessionPayload(cachedSession, cachedAccId, persistToken = false, applySettings = false)
                 qeroManager.syncStudentContext(cachedSession.user?.id, target.token, false, deferNetwork = !isOnline)
             }
-            selectMainTabById(effectiveDefaultTabId())
+            if (targetTabOverride == "chat") {
+                openTabOrMenuSection("chat", MenuSection.CHAT, _uiState.value)
+            } else if (!targetTabOverride.isNullOrBlank()) {
+                val section = when (targetTabOverride) {
+                    "komens" -> MenuSection.KOMENS
+                    "absence" -> MenuSection.ABSENCE
+                    "transit" -> MenuSection.TRANSIT
+                    "strava" -> MenuSection.STRAVA
+                    "history" -> MenuSection.HISTORY
+                    "measures" -> MenuSection.MEASURES
+                    "omluvenky" -> MenuSection.OMLUVENKY
+                    "marks" -> MenuSection.MARKS
+                    "homeworks" -> MenuSection.HOMEWORKS
+                    else -> null
+                }
+                if (section != null) {
+                    openTabOrMenuSection(targetTabOverride, section, _uiState.value)
+                } else {
+                    closeMenuSection()
+                    selectMainTabById(targetTabOverride)
+                }
+            } else {
+                selectMainTabById(effectiveDefaultTabId())
+            }
             if (cachedDash != null || cachedTt != null) {
                 publishComputedData(cachedDash, cachedTt ?: emptyList())
             }
@@ -4772,6 +4834,17 @@ class AppViewModel(
             )
         }
         syncSettingsIntoState()
+
+        // Silently migrate existing EduPage accounts from Variant B (backend-only) to Variant A
+        // (phone-direct ESID) in the background so interactive timetable requests bypass the VPS IP.
+        if (!payload.isGuest && activeAcc != null && activeAcc.provider.equals("edupage", ignoreCase = true)) {
+            val tok = settings.sessionToken
+            if (tok.isNotBlank() && activeAcc.id.isNotBlank()) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    repo.ensureEdupageDirectMigrated(tok, activeAcc.id)
+                }
+            }
+        }
     }
 
     private fun resolveAccountId(payload: SessionPayload?, savedId: String): String {

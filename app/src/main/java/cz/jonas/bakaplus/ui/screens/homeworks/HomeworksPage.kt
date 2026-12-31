@@ -74,6 +74,7 @@ import cz.jonas.bakaplus.ui.components.HomeworksSkeleton
 import cz.jonas.bakaplus.ui.components.LocalWindowLayout
 import cz.jonas.bakaplus.ui.components.StudentContextMenuSheet
 import cz.jonas.bakaplus.ui.components.StudentSearchBar
+import cz.jonas.bakaplus.ui.components.clearFocusOnTap
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.matchesSearch
@@ -223,7 +224,9 @@ fun HomeworksPage(
     }
 
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .clearFocusOnTap(),
         contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
     ) {
         Column(
@@ -456,18 +459,18 @@ fun HomeworksPage(
                     } else {
                         if (historyGroups.isEmpty()) {
                             item(key = "hw_hist_empty", contentType = "hw_empty") {
-                                FastCard(modifier = Modifier.fillMaxWidth()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(24.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = if (query.isNotBlank()) "Nenalezeny žádné úkoly" else "Žádný archiv úkolů",
-                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                        )
-                                    }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 24.dp, vertical = 48.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (query.isNotBlank()) "Nenalezeny žádné úkoly" else "Žádný archiv úkolů",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
                                 }
                             }
                         } else {

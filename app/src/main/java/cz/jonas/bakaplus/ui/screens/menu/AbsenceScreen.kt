@@ -215,10 +215,8 @@ fun AbsenceScreen(
                         if (uiState.isLoading) {
                             AbsenceSkeleton()
                         } else {
-                            FastCard(Modifier.fillMaxWidth()) {
-                                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                                    Text("Žádné záznamy absence", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                                }
+                            Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 48.dp), contentAlignment = Alignment.Center) {
+                                Text("Žádné záznamy absence", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                             }
                         }
                     }
@@ -311,13 +309,13 @@ fun AbsenceScreen(
 
                     if (dailyList.isEmpty()) {
                         item {
-                            FastCard(Modifier.fillMaxWidth()) {
-                                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = if (uiState.isAbsenceDetailsLoading) "Načítám detaily…" else "Žádné denní záznamy absence",
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                    )
-                                }
+                            Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 48.dp), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = if (uiState.isAbsenceDetailsLoading) "Načítám detaily…" else "Žádné denní záznamy absence",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                )
                             }
                         }
                     } else {
@@ -457,10 +455,8 @@ fun AbsenceScreen(
                     val thresholdPct = (absence.percentageThreshold * 100.0).roundToInt().coerceAtLeast(1)
                     if (absence.absencesPerSubject.isEmpty()) {
                         item {
-                            FastCard(Modifier.fillMaxWidth()) {
-                                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                                    Text("Žádné předměty v absenci", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                                }
+                            Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 48.dp), contentAlignment = Alignment.Center) {
+                                Text("Žádné předměty v absenci", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                             }
                         }
                     } else {

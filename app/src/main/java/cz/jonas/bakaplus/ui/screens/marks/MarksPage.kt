@@ -1711,17 +1711,17 @@ internal fun CertificateDetailBottomSheet(
 
 @Composable
 private fun EmptyMarksCard(loading: Boolean, emptyText: String = "Zatím žádné známky") {
-    FastCard(modifier = Modifier.fillMaxWidth()) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(24.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = if (loading) "Načítám známky…" else emptyText,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-            )
-        }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 48.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = if (loading) "Načítám známky…" else emptyText,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+        )
     }
 }

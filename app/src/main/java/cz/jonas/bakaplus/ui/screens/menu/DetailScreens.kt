@@ -166,6 +166,7 @@ import cz.jonas.bakaplus.ui.components.LocalWindowLayout
 import cz.jonas.bakaplus.ui.components.MeasuresSkeleton
 import cz.jonas.bakaplus.ui.components.StravaSkeleton
 import cz.jonas.bakaplus.ui.components.StudentSearchBar
+import cz.jonas.bakaplus.ui.components.clearFocusOnTap
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.SubjectIconBadge
@@ -1151,10 +1152,8 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
 
                     if (data.days.isEmpty()) {
                         item {
-                            FastCard(Modifier.fillMaxWidth()) {
-                                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                                    Text("Žádný jídelníček k zobrazení", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                                }
+                            Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 48.dp), contentAlignment = Alignment.Center) {
+                                Text("Žádný jídelníček k zobrazení", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                             }
                         }
                     } else {
@@ -1494,6 +1493,7 @@ fun HistoryScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: P
         modifier = Modifier
             .fillMaxSize()
             .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
+            .clearFocusOnTap()
             .overScrollVertical(),
         overscrollEffect = null,
         contentPadding = PaddingValues(
@@ -1516,13 +1516,13 @@ fun HistoryScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: P
             item { HistorySkeleton() }
         } else if (filtered.isEmpty()) {
             item {
-                FastCard(Modifier.fillMaxWidth()) {
-                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = if (query.isNotBlank()) "Nic neodpovídá hledání" else "Žádné záznamy učiva",
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                        )
-                    }
+                Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 48.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = if (query.isNotBlank()) "Nic neodpovídá hledání" else "Žádné záznamy učiva",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
                 }
             }
         } else {
