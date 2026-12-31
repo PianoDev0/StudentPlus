@@ -58,11 +58,13 @@ import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MarkEmailRead
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MoveToInbox
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Outbox
 import androidx.compose.material.icons.rounded.PriorityHigh
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -401,28 +403,94 @@ fun KomensScreen(
                 .fillMaxSize()
                 .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
         ) {
+            val unreadCount = uiState.receivedMessages.count { it.raw.unread }
+            val unconfirmedCount = uiState.receivedMessages.count { it.raw.canConfirm && !it.raw.confirmed }
             StudentSearchBar(
                 query = searchQuery,
                 onQueryChange = { searchQuery = it },
                 placeholder = "Hledat ve zprávách…",
                 modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
                 trailingAction = {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .background(sem.accentBlue, RoundedCornerShape(12.dp))
-                            .clickable {
-                                if (uiState.komensMessageTypes.isEmpty()) viewModel.loadKomensMessageTypes()
-                                showComposeSheet = true
-                            },
-                        contentAlignment = Alignment.Center
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.EditNote,
-                            contentDescription = "Nová zpráva",
-                            tint = Color.White,
-                            modifier = Modifier.size(21.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .background(sem.accentBlue, RoundedCornerShape(12.dp))
+                                .clickable {
+                                    if (uiState.komensMessageTypes.isEmpty()) viewModel.loadKomensMessageTypes()
+                                    showComposeSheet = true
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.EditNote,
+                                contentDescription = "Nová zpráva",
+                                tint = Color.White,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(12.dp))
+                                .border(1.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                                .clickable {
+                                    haptic("tick")
+                                    val actions = buildList {
+                                        if (unreadCount > 0) {
+                                            add(
+                                                ContextMenuAction(
+                                                    label = "Označit vše jako přečtené ($unreadCount)",
+                                                    icon = Icons.Rounded.MarkEmailRead,
+                                                    primary = true,
+                                                    onSelect = {
+                                                        haptic("confirm")
+                                                        viewModel.markAllKomensRead()
+                                                    }
+                                                )
+                                            )
+                                        }
+                                        if (unconfirmedCount > 0) {
+                                            add(
+                                                ContextMenuAction(
+                                                    label = "Potvrdit všechny zprávy ($unconfirmedCount)",
+                                                    icon = Icons.Rounded.DoneAll,
+                                                    onSelect = {
+                                                        haptic("confirm")
+                                                        viewModel.confirmAllKomensMessages()
+                                                    }
+                                                )
+                                            )
+                                        }
+                                        add(
+                                            ContextMenuAction(
+                                                label = "Obnovit zprávy",
+                                                icon = Icons.Rounded.Refresh,
+                                                onSelect = {
+                                                    haptic("tick")
+                                                    viewModel.refreshAll()
+                                                }
+                                            )
+                                        )
+                                    }
+                                    contextMenuState = ContextMenuState(
+                                        title = "Akce Komens",
+                                        subtitle = "Přijaté zprávy",
+                                        actions = actions
+                                    )
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "Další akce",
+                                tint = MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             )

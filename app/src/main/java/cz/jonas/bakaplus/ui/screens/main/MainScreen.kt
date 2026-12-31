@@ -584,6 +584,7 @@ fun MainScreen(
                                                 uiState = uiState,
                                                 bottomPadding = contentBottomPad,
                                                 onToggleHomework = viewModel::toggleHomework,
+                                                onSetAllDone = viewModel::setAllActiveHomeworksDone,
                                                 onToast = viewModel::notifyToast,
                                                 mainPageIndex = page
                                             )
@@ -804,6 +805,7 @@ private fun MenuSlotContainer(
                             uiState = uiState,
                             bottomPadding = bottomPadding,
                             onToggleHomework = viewModel::toggleHomework,
+                            onSetAllDone = viewModel::setAllActiveHomeworksDone,
                             onToast = viewModel::notifyToast
                         )
                     }

@@ -2104,6 +2104,120 @@ class AppViewModel(
         }
     }
 
+    fun setAllActiveHomeworksDone(done: Boolean) {
+        val token = settings.sessionToken
+        val accountId = _uiState.value.activeAccountId
+        if (token.isBlank() || accountId.isBlank()) return
+        val targets = _uiState.value.activeHomeworks.filter { !it.isLocked && it.isDone != done }
+        if (targets.isEmpty()) {
+            notifyToast(if (done) "Žádné čekající úkoly" else "Žádné hotové úkoly")
+            return
+        }
+        val targetIds = targets.map { it.id }.toSet()
+        viewModelScope.launch {
+            dataMutex.withLock {
+                val updatedRaw = rawDashboard?.let { dash ->
+                    dash.copy(
+                        homeworksList = dash.homeworksList.map { item ->
+                            if (item.id in targetIds) item.copy(bakalariDone = done) else item
+                        }
+                    )
+                }
+                if (updatedRaw != null) {
+                    rawDashboard = updatedRaw
+                    publishComputedDataLocked(updatedRaw, _uiState.value.timetableDays)
+                }
+            }
+            var failed = 0
+            for (hw in targets) {
+                repo.setHomeworkDone(token, accountId, hw.id, done).onFailure { failed++ }
+            }
+            if (failed > 0) {
+                notifyToast("Nepodařilo se uložit $failed úkolů", true)
+                refreshAll(silent = true)
+            } else {
+                notifyToast(
+                    if (done) "Označeno jako hotové (${targets.size})"
+                    else "Označeno jako nehotové (${targets.size})"
+                )
+            }
+        }
+    }
+
+    fun markAllKomensRead() {
+        val token = settings.sessionToken
+        val accountId = _uiState.value.activeAccountId
+        if (token.isBlank() || accountId.isBlank()) return
+        val targets = _uiState.value.receivedMessages.filter { it.raw.unread }
+        if (targets.isEmpty()) {
+            notifyToast("Všechny zprávy jsou už přečtené")
+            return
+        }
+        val targetIds = targets.map { it.raw.id }.toSet()
+        viewModelScope.launch {
+            dataMutex.withLock {
+                val updated = rawDashboard?.let { dash ->
+                    dash.copy(
+                        messages = dash.messages.map {
+                            if (it.id in targetIds) it.copy(unread = false) else it
+                        }
+                    )
+                }
+                if (updated != null) {
+                    rawDashboard = updated
+                    publishComputedDataLocked(updated, _uiState.value.timetableDays)
+                }
+            }
+            var failed = 0
+            for (msg in targets) {
+                repo.markMessageRead(token, accountId, msg.raw.id).onFailure { failed++ }
+            }
+            if (failed > 0) {
+                notifyToast("Nepodařilo se označit $failed zpráv", true)
+                refreshAll(silent = true)
+            } else {
+                notifyToast("Označeno jako přečtené (${targets.size})")
+            }
+        }
+    }
+
+    fun confirmAllKomensMessages() {
+        val token = settings.sessionToken
+        val accountId = _uiState.value.activeAccountId
+        if (token.isBlank() || accountId.isBlank()) return
+        val targets = _uiState.value.receivedMessages.filter { it.raw.canConfirm && !it.raw.confirmed }
+        if (targets.isEmpty()) {
+            notifyToast("Žádné zprávy k potvrzení")
+            return
+        }
+        val targetIds = targets.map { it.raw.id }.toSet()
+        viewModelScope.launch {
+            dataMutex.withLock {
+                val updated = rawDashboard?.let { dash ->
+                    dash.copy(
+                        messages = dash.messages.map {
+                            if (it.id in targetIds) it.copy(confirmed = true, unread = false) else it
+                        }
+                    )
+                }
+                if (updated != null) {
+                    rawDashboard = updated
+                    publishComputedDataLocked(updated, _uiState.value.timetableDays)
+                }
+            }
+            var failed = 0
+            for (msg in targets) {
+                repo.confirmMessage(token, accountId, msg.raw.id).onFailure { failed++ }
+            }
+            if (failed > 0) {
+                notifyToast("Nepodařilo se potvrdit $failed zpráv", true)
+                refreshAll(silent = true)
+            } else {
+                notifyToast("Potvrzeno zpráv: ${targets.size}")
+            }
+        }
+    }
+
     fun toggleExcludeMark(subjectName: String, markIndex: Int) {
         viewModelScope.launch {
             val current = excludedMarkKeys[subjectName].orEmpty()

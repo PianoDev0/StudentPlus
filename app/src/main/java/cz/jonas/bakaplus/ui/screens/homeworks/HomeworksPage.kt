@@ -33,9 +33,11 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DateRange
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
@@ -105,6 +107,7 @@ fun HomeworksPage(
     uiState: AppUiState,
     bottomPadding: PaddingValues,
     onToggleHomework: (UiHomework) -> Unit,
+    onSetAllDone: (Boolean) -> Unit = {},
     onToast: (String, Boolean) -> Unit = { _, _ -> },
     mainPageIndex: Int = 2
 ) {
@@ -228,11 +231,83 @@ fun HomeworksPage(
                 .fillMaxSize()
                 .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
         ) {
+            val pendingHomeworks = uiState.activeHomeworks.filter { !it.isLocked && !it.isDone }
+            val doneHomeworks = uiState.activeHomeworks.filter { !it.isLocked && it.isDone }
             StudentSearchBar(
                 query = query,
                 onQueryChange = { query = it },
                 placeholder = "Hledat v úkolech…",
-                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 0.dp)
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 0.dp),
+                trailingAction = {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(12.dp))
+                            .border(1.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                            .clickable {
+                                haptic("tick")
+                                val actions = buildList {
+                                    if (pendingHomeworks.isNotEmpty()) {
+                                        add(
+                                            ContextMenuAction(
+                                                label = "Označit vše jako hotové (${pendingHomeworks.size})",
+                                                icon = Icons.Rounded.DoneAll,
+                                                primary = true,
+                                                onSelect = {
+                                                    haptic("confirm")
+                                                    onSetAllDone(true)
+                                                }
+                                            )
+                                        )
+                                    }
+                                    if (doneHomeworks.isNotEmpty()) {
+                                        add(
+                                            ContextMenuAction(
+                                                label = "Označit vše jako nehotové (${doneHomeworks.size})",
+                                                icon = Icons.Rounded.RadioButtonUnchecked,
+                                                onSelect = {
+                                                    haptic("tick")
+                                                    onSetAllDone(false)
+                                                }
+                                            )
+                                        )
+                                    }
+                                    if (pendingHomeworks.isNotEmpty()) {
+                                        add(
+                                            ContextMenuAction(
+                                                label = "Zkopírovat čekající úkoly",
+                                                icon = Icons.Rounded.ContentCopy,
+                                                onSelect = {
+                                                    val text = pendingHomeworks.joinToString("\n") {
+                                                        "• ${it.subject}: ${it.plainText}"
+                                                    }
+                                                    clipboard.setText(AnnotatedString(text))
+                                                    onToast("Seznam úkolů zkopírován", false)
+                                                }
+                                            )
+                                        )
+                                    }
+                                }
+                                if (actions.isEmpty()) {
+                                    onToast("Žádné aktivní úkoly k hromadné akci", false)
+                                } else {
+                                    contextMenuState = ContextMenuState(
+                                        title = "Akce úkolů",
+                                        subtitle = "Aktuální školní rok",
+                                        actions = actions
+                                    )
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "Další akce",
+                            tint = MiuixTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
             )
 
             val defaultViewConfig = LocalViewConfiguration.current
