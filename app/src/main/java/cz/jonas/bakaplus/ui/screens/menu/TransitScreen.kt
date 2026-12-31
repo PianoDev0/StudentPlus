@@ -292,10 +292,7 @@ fun TransitScreen(
                 modifier = Modifier.fillMaxSize().then(subPagerIsolation)
             ) { activeTab ->
                 CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
-                    if (mainPageIndex >= 0) {
-        SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
-    }
-    Box(modifier = Modifier.fillMaxSize()) {
+                    Box(modifier = Modifier.fillMaxSize()) {
                         if (activeTab == 0) {
                             TransitIdosPlannerTab(
                                 uiState = uiState,

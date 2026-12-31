@@ -655,8 +655,7 @@ fun MainScreen(
                                 state = pagerState,
                                 userScrollEnabled = !isInMenuSubview &&
                                     !isFullscreenChatThread &&
-                                    (!isTouchingTimetable || pagerState.isScrollInProgress) &&
-                                    (!mainPagerState.isSubPagerBlocked || pagerState.isScrollInProgress),
+                                    (!isTouchingTimetable || pagerState.isScrollInProgress),
                                 overscrollEffect = null,
                                 flingBehavior = deliberateFling,
                                 key = { page -> visibleSlots.getOrNull(page)?.id ?: page },
