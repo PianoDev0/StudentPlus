@@ -204,7 +204,9 @@ fun QeroInAppMediaPickerSheet(
     val context = LocalContext.current
     val sem = LocalStudentColors.current
     val haptic = LocalHaptic.current
-    val cardBorder = if (sem.isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.08f)
+    val cardBorder = if (sem.isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.12f)
+    val fg = MiuixTheme.colorScheme.onSurface
+    val subtleFill = if (sem.isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.05f)
 
     var accessState by remember { mutableStateOf(checkMediaAccess(context)) }
     var mediaItems by remember { mutableStateOf<List<LocalMediaItem>>(emptyList()) }
@@ -268,14 +270,14 @@ fun QeroInAppMediaPickerSheet(
                     Icon(
                         imageVector = Icons.Rounded.Image,
                         contentDescription = null,
-                        tint = sem.accentBlue,
+                        tint = fg,
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
                         text = "Systémová galerie",
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = sem.accentBlue
+                        color = fg
                     )
                 }
             }
@@ -305,13 +307,14 @@ fun QeroInAppMediaPickerSheet(
                         modifier = Modifier
                             .size(34.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(sem.accentBlue.copy(alpha = 0.16f)),
+                            .background(subtleFill)
+                            .border(1.dp, cardBorder, RoundedCornerShape(10.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Description,
                             contentDescription = null,
-                            tint = sem.accentBlue,
+                            tint = fg,
                             modifier = Modifier.size(19.dp)
                         )
                     }
@@ -349,14 +352,14 @@ fun QeroInAppMediaPickerSheet(
                     Icon(
                         imageVector = Icons.Rounded.GifBox,
                         contentDescription = "GIF",
-                        tint = sem.accentBlue,
+                        tint = fg,
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
                         text = "GIF",
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Black,
-                        color = sem.accentBlue
+                        color = fg
                     )
                 }
             }
@@ -445,15 +448,8 @@ fun QeroInAppMediaPickerSheet(
                         modifier = Modifier
                             .aspectRatio(1f)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(
-                                        sem.accentBlue.copy(alpha = 0.24f),
-                                        sem.accentBlue.copy(alpha = 0.12f)
-                                    )
-                                )
-                            )
-                            .border(1.dp, sem.accentBlue.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                            .background(MiuixTheme.colorScheme.surfaceContainer)
+                            .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
                             .clickable {
                                 haptic("tick")
                                 onDismiss()
@@ -465,14 +461,14 @@ fun QeroInAppMediaPickerSheet(
                         Icon(
                             imageVector = Icons.Rounded.PhotoCamera,
                             contentDescription = "Vyfotit",
-                            tint = sem.accentBlue,
-                            modifier = Modifier.size(28.dp)
+                            tint = fg,
+                            modifier = Modifier.size(26.dp)
                         )
                         Text(
                             text = "Vyfotit",
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = sem.accentBlue
+                            fontWeight = FontWeight.SemiBold,
+                            color = fg
                         )
                     }
                 }
@@ -488,7 +484,7 @@ fun QeroInAppMediaPickerSheet(
                                 .background(MiuixTheme.colorScheme.surfaceContainer)
                                 .border(
                                     width = if (isSelected) 2.dp else 1.dp,
-                                    color = if (isSelected) sem.accentBlue else cardBorder,
+                                    color = if (isSelected) fg else cardBorder,
                                     shape = RoundedCornerShape(14.dp)
                                 )
                                 .clickable {
@@ -508,7 +504,7 @@ fun QeroInAppMediaPickerSheet(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .background(sem.accentBlue.copy(alpha = 0.25f))
+                                        .background(Color.Black.copy(alpha = 0.26f))
                                 )
                             }
                             if (item.isVideo) {
@@ -545,7 +541,7 @@ fun QeroInAppMediaPickerSheet(
                                     .size(22.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        if (isSelected) sem.accentBlue else Color.Black.copy(alpha = 0.42f)
+                                        if (isSelected) fg else Color.Black.copy(alpha = 0.42f)
                                     )
                                     .border(1.5.dp, Color.White.copy(alpha = 0.90f), CircleShape),
                                 contentAlignment = Alignment.Center
@@ -555,7 +551,7 @@ fun QeroInAppMediaPickerSheet(
                                         text = (selIndex + 1).toString(),
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Black,
-                                        color = Color.White
+                                        color = if (sem.isDark) Color.Black else Color.White
                                     )
                                 }
                             }
