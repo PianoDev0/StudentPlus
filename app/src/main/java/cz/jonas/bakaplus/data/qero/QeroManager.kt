@@ -1,8 +1,11 @@
 package cz.jonas.bakaplus.data.qero
 
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
 import android.util.Base64
 import androidx.core.content.FileProvider
 import cz.jonas.bakaplus.data.network.BffApiClient
@@ -1356,6 +1359,29 @@ class QeroManager(
         }
     }
 
+    private fun fetchRemoteMediaToCache(context: Context, url: String, fileName: String, cacheKey: String): java.io.File {
+        val dir = java.io.File(context.cacheDir, "qero_attachments").apply { mkdirs() }
+        val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "soubor" }
+        val target = java.io.File(dir, "${cacheKey.take(16)}_$safeName")
+        if (!target.exists() || target.length() <= 0L) {
+            if (!networkMonitor.checkOnlineNow()) error("Jsi offline — soubor nelze stáhnout.")
+            val tok = currentToken
+            val reqBuilder = Request.Builder().url(url).get()
+            if (tok.isNotBlank() && url.startsWith(normalizeQeroHost(_state.value.apiHost), ignoreCase = true)) {
+                reqBuilder.header("Authorization", "Bearer $tok")
+            }
+            qeroHttpClient.newBuilder()
+                .readTimeout(45, TimeUnit.SECONDS)
+                .callTimeout(60, TimeUnit.SECONDS)
+                .build()
+                .newCall(reqBuilder.build()).execute().use { resp ->
+                    if (!resp.isSuccessful) error("Stažení souboru selhalo (${resp.code}).")
+                    target.writeBytes(resp.body.bytes())
+                }
+        }
+        return target
+    }
+
     fun downloadAndOpenAttachment(context: Context, attachment: QeroAttachment) {
         val tok = currentToken
         if (tok.isBlank()) {
@@ -1365,26 +1391,7 @@ class QeroManager(
         scope.launch {
             try {
                 val file = withContext(Dispatchers.IO) {
-                    val dir = java.io.File(context.cacheDir, "qero_attachments").apply { mkdirs() }
-                    val safeName = attachment.fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "soubor" }
-                    val target = java.io.File(dir, "${attachment.id.take(12)}_$safeName")
-                    if (!target.exists() || target.length() <= 0L) {
-                        if (!networkMonitor.checkOnlineNow()) error("Jsi offline — přílohu nelze stáhnout.")
-                        val req = Request.Builder()
-                            .url(resolveAttachmentUrl(attachment))
-                            .header("Authorization", "Bearer $tok")
-                            .get()
-                            .build()
-                        qeroHttpClient.newBuilder()
-                            .readTimeout(45, TimeUnit.SECONDS)
-                            .callTimeout(60, TimeUnit.SECONDS)
-                            .build()
-                            .newCall(req).execute().use { resp ->
-                                if (!resp.isSuccessful) error("Stažení přílohy selhalo (${resp.code}).")
-                                target.writeBytes(resp.body.bytes())
-                            }
-                    }
-                    target
+                    fetchRemoteMediaToCache(context, resolveAttachmentUrl(attachment), attachment.fileName, attachment.id)
                 }
                 val contentUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
                 val intent = Intent(Intent.ACTION_VIEW).apply {
@@ -1396,6 +1403,134 @@ class QeroManager(
                 }
             } catch (e: Exception) {
                 onToast(e.message ?: "Otevření přílohy selhalo.", true)
+            }
+        }
+    }
+
+    /** Downloads authenticated media and saves it into the device Downloads collection (no storage permission needed on API 31+). */
+    fun saveMediaToDownloads(context: Context, url: String, fileName: String, contentType: String) {
+        scope.launch {
+            try {
+                val displayName = fileName.ifBlank { "qero_soubor" }
+                val mime = contentType.ifBlank { "application/octet-stream" }
+                val cacheKey = url.hashCode().toUInt().toString(16)
+                withContext(Dispatchers.IO) {
+                    val cached = fetchRemoteMediaToCache(context, url, displayName, cacheKey)
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+                        put(MediaStore.Downloads.MIME_TYPE, mime)
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/StudentPlus")
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val resolver = context.contentResolver
+                    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: error("Nepodařilo se vytvořit soubor ve Stažených.")
+                    try {
+                        resolver.openOutputStream(uri)?.use { out ->
+                            cached.inputStream().use { input -> input.copyTo(out) }
+                        } ?: error("Nelze zapsat do Stažených.")
+                        values.clear()
+                        values.put(MediaStore.Downloads.IS_PENDING, 0)
+                        resolver.update(uri, values, null, null)
+                    } catch (e: Exception) {
+                        resolver.delete(uri, null, null)
+                        throw e
+                    }
+                }
+                onToast("Uloženo do Stažených (StudentPlus)", false)
+            } catch (e: Exception) {
+                onToast(e.message ?: "Uložení souboru selhalo.", true)
+            }
+        }
+    }
+
+    /** Shares a remote authenticated attachment via the Android system share sheet. */
+    fun shareRemoteMedia(context: Context, url: String, fileName: String, contentType: String) {
+        scope.launch {
+            try {
+                val cacheKey = url.hashCode().toUInt().toString(16)
+                val file = withContext(Dispatchers.IO) {
+                    fetchRemoteMediaToCache(context, url, fileName, cacheKey)
+                }
+                val contentUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                val share = Intent(Intent.ACTION_SEND).apply {
+                    type = contentType.ifBlank { "*/*" }
+                    putExtra(Intent.EXTRA_STREAM, contentUri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val chooser = Intent.createChooser(share, "Sdílet soubor").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(chooser)
+            } catch (e: Exception) {
+                onToast(e.message ?: "Sdílení selhalo.", true)
+            }
+        }
+    }
+
+    /** Forwards text and/or an attachment to another Qero chat by re-uploading the attachment into the target chat. */
+    fun forwardToChat(
+        context: Context,
+        targetChatId: String,
+        text: String,
+        attachmentUrl: String?,
+        fileName: String,
+        contentType: String
+    ) {
+        val tok = currentToken
+        if (tok.isBlank()) {
+            onToast("Nejsi přihlášen k Qero.", true)
+            return
+        }
+        val cleanText = text.trim()
+        if (cleanText.isEmpty() && attachmentUrl.isNullOrBlank()) return
+        if (!networkMonitor.checkOnlineNow()) {
+            _state.update { it.copy(isOffline = true) }
+            onToast("Jsi offline — zprávu nelze přeposlat.", true)
+            return
+        }
+        scope.launch {
+            try {
+                val uploadedAtt = if (!attachmentUrl.isNullOrBlank()) {
+                    withContext(Dispatchers.IO) {
+                        val cacheKey = attachmentUrl.hashCode().toUInt().toString(16)
+                        val cached = fetchRemoteMediaToCache(context, attachmentUrl, fileName, cacheKey)
+                        val host = normalizeQeroHost(_state.value.apiHost)
+                        val mime = contentType.ifBlank { "application/octet-stream" }
+                        val body = MultipartBody.Builder()
+                            .setType(MultipartBody.FORM)
+                            .addFormDataPart("file", fileName.ifBlank { "soubor" }, cached.readBytes().toRequestBody(mime.toMediaType()))
+                            .build()
+                        val req = Request.Builder()
+                            .url("$host/v1/conversations/$targetChatId/attachments")
+                            .header("Authorization", "Bearer $tok")
+                            .post(body)
+                            .build()
+                        qeroHttpClient.newBuilder()
+                            .writeTimeout(45, TimeUnit.SECONDS)
+                            .readTimeout(45, TimeUnit.SECONDS)
+                            .callTimeout(60, TimeUnit.SECONDS)
+                            .build()
+                            .newCall(req).execute().use { resp ->
+                                val raw = resp.body.string()
+                                if (!resp.isSuccessful) {
+                                    throw QeroApiError(resp.code, "Přeposlání přílohy selhalo (${resp.code}).")
+                                }
+                                json.decodeFromString(QeroAttachment.serializer(), raw)
+                            }
+                    }
+                } else null
+
+                sendMessage(
+                    chatId = targetChatId,
+                    text = cleanText,
+                    attachmentIds = uploadedAtt?.let { listOf(it.id) }.orEmpty(),
+                    attachmentsPreview = uploadedAtt?.let { listOf(it) }.orEmpty(),
+                    onSent = { onToast("Přeposláno", false) },
+                    onFailed = { err -> onToast(err.ifBlank { "Přeposlání selhalo." }, true) }
+                )
+            } catch (e: Exception) {
+                onToast(e.message ?: "Přeposlání selhalo.", true)
             }
         }
     }

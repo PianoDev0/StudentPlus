@@ -17,9 +17,14 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Forward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -61,11 +66,14 @@ fun QeroMediaPlayerDialog(
     title: String,
     authToken: String,
     onDownload: () -> Unit,
+    onShare: (() -> Unit)? = null,
+    onForward: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     var isBuffering by remember(url) { mutableStateOf(true) }
     var errorMessage by remember(url) { mutableStateOf<String?>(null) }
+    var showMenu by remember(url) { mutableStateOf(false) }
 
     val exoPlayer = remember(url, authToken) {
         val headers = if (authToken.isNotBlank()) mapOf("Authorization" to "Bearer $authToken") else emptyMap()
@@ -205,6 +213,56 @@ fun QeroMediaPlayerDialog(
                         tint = Color.White,
                         modifier = Modifier.size(18.dp)
                     )
+                }
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .clickable { showMenu = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "Další možnosti",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showMenu,
+                        onDismissRequest = { showMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Uložit do Stažených") },
+                            leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                            onClick = {
+                                showMenu = false
+                                onDownload()
+                            }
+                        )
+                        if (onForward != null) {
+                            DropdownMenuItem(
+                                text = { Text("Přeposlat v Qeru") },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Forward, contentDescription = null) },
+                                onClick = {
+                                    showMenu = false
+                                    onForward()
+                                }
+                            )
+                        }
+                        if (onShare != null) {
+                            DropdownMenuItem(
+                                text = { Text("Sdílet") },
+                                leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
+                                onClick = {
+                                    showMenu = false
+                                    onShare()
+                                }
+                            )
+                        }
+                    }
                 }
                 Box(
                     modifier = Modifier

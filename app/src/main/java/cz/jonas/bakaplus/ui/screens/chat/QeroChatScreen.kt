@@ -72,6 +72,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Chat
+import androidx.compose.material.icons.automirrored.rounded.Forward
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -84,6 +85,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Image
@@ -97,6 +99,7 @@ import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -363,9 +366,11 @@ fun QeroChatScreen(
     var editingChannel by remember { mutableStateOf<QeroChat?>(null) }
     var profileContactId by remember { mutableStateOf<String?>(null) }
     var previewImage by remember { mutableStateOf<Pair<String, String>?>(null) } // url to title
+    var forwardPayload by remember { mutableStateOf<QeroForwardPayload?>(null) }
+    val rootContext = LocalContext.current
     val rootFocusManager = LocalFocusManager.current
     val rootKeyboard = LocalSoftwareKeyboardController.current
-    val anyRootModalOpen = showProfileSheet || showNotificationsSheet || profileContactId != null || showChannelSheet || qero.showFriendsPanel || previewImage != null
+    val anyRootModalOpen = showProfileSheet || showNotificationsSheet || profileContactId != null || showChannelSheet || qero.showFriendsPanel || previewImage != null || forwardPayload != null
     LaunchedEffect(uiState.pendingDeepLink, qero.isAuthenticated, qero.chats.size) {
         val link = uiState.pendingDeepLink ?: return@LaunchedEffect
         if (link.targetTab == "chat" && qero.isAuthenticated) {
@@ -464,6 +469,7 @@ fun QeroChatScreen(
                             onNotify = viewModel::notifyToast,
                             onOpenContactProfile = { cid -> profileContactId = cid },
                             onPreviewImage = { url, title -> previewImage = url to title },
+                            onForward = { payload -> forwardPayload = payload },
                             onCreateChannel = {
                                 editingChannel = null
                                 showChannelSheet = true
@@ -509,6 +515,7 @@ fun QeroChatScreen(
                 onNotify = viewModel::notifyToast,
                 onOpenContactProfile = { cid -> profileContactId = cid },
                 onPreviewImage = { url, title -> previewImage = url to title },
+                onForward = { payload -> forwardPayload = payload },
                 onCreateChannel = {
                     editingChannel = null
                     showChannelSheet = true
@@ -623,6 +630,14 @@ fun QeroChatScreen(
             var zoom by remember(url) { mutableFloatStateOf(1f) }
             var panX by remember(url) { mutableFloatStateOf(0f) }
             var panY by remember(url) { mutableFloatStateOf(0f) }
+            var showImageMenu by remember(url) { mutableStateOf(false) }
+            val safeFileName = title.ifBlank { "obrazek.jpg" }
+            val guessedMime = when (safeFileName.substringAfterLast('.', "").lowercase()) {
+                "png" -> "image/png"
+                "webp" -> "image/webp"
+                "gif" -> "image/gif"
+                else -> "image/jpeg"
+            }
 
             Box(
                 modifier = Modifier
@@ -696,20 +711,94 @@ fun QeroChatScreen(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).padding(end = 12.dp)
                     )
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.16f))
-                            .clickable { previewImage = null },
-                        contentAlignment = Alignment.Center
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            Icons.Rounded.Close,
-                            contentDescription = "Zavřít",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .clickable {
+                                    manager.saveMediaToDownloads(rootContext, url, safeFileName, guessedMime)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.Download,
+                                contentDescription = "Stáhnout",
+                                tint = Color.White,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        Box {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.16f))
+                                    .clickable { showImageMenu = true },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.MoreVert,
+                                    contentDescription = "Další možnosti",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showImageMenu,
+                                onDismissRequest = { showImageMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Uložit do Stažených") },
+                                    leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                                    onClick = {
+                                        showImageMenu = false
+                                        manager.saveMediaToDownloads(rootContext, url, safeFileName, guessedMime)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Přeposlat v Qeru") },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Forward, contentDescription = null) },
+                                    onClick = {
+                                        showImageMenu = false
+                                        previewImage = null
+                                        forwardPayload = QeroForwardPayload(
+                                            text = "",
+                                            attachmentUrl = url,
+                                            fileName = safeFileName,
+                                            contentType = guessedMime
+                                        )
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Sdílet") },
+                                    leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
+                                    onClick = {
+                                        showImageMenu = false
+                                        manager.shareRemoteMedia(rootContext, url, safeFileName, guessedMime)
+                                    }
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .clickable { previewImage = null },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "Zavřít",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
                 Text(
@@ -721,6 +810,74 @@ fun QeroChatScreen(
                         .navigationBarsPadding()
                         .padding(bottom = 18.dp)
                 )
+            }
+        }
+    }
+
+    OverlayBottomSheet(
+        show = forwardPayload != null,
+        backgroundColor = LocalStudentColors.current.sheetBackground,
+        onDismissRequest = { forwardPayload = null }
+    ) {
+        val payload = forwardPayload ?: return@OverlayBottomSheet
+        val contactsById = remember(qero.contacts) { qero.contacts.associateBy { it.id } }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("Přeposlat do chatu", fontSize = 17.sp, fontWeight = FontWeight.Black)
+            if (payload.fileName.isNotBlank() && !payload.attachmentUrl.isNullOrBlank()) {
+                Text(
+                    text = payload.fileName,
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            } else if (payload.text.isNotBlank()) {
+                Text(
+                    text = payload.text,
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (qero.chats.isEmpty()) {
+                Text(
+                    text = "Zatím nemáš žádné chaty.",
+                    fontSize = 13.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(vertical = 10.dp)
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    qero.chats.forEach { targetChat ->
+                        val contactName = contactsById[targetChat.contactId]?.name ?: "Kontakt"
+                        val label = if (targetChat.global) contactName else "$contactName · #${targetChat.name}"
+                        SheetActionRow(Icons.AutoMirrored.Rounded.Chat, label) {
+                            val p = payload
+                            forwardPayload = null
+                            manager.forwardToChat(
+                                context = rootContext,
+                                targetChatId = targetChat.id,
+                                text = p.text,
+                                attachmentUrl = p.attachmentUrl,
+                                fileName = p.fileName,
+                                contentType = p.contentType
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -2252,6 +2409,13 @@ private fun QeroImeAutoScrollEffect(
     }
 }
 
+private data class QeroForwardPayload(
+    val text: String,
+    val attachmentUrl: String? = null,
+    val fileName: String = "",
+    val contentType: String = ""
+)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun QeroThreadView(
@@ -2263,6 +2427,7 @@ private fun QeroThreadView(
     onNotify: (String, Boolean) -> Unit,
     onOpenContactProfile: (String) -> Unit,
     onPreviewImage: (String, String) -> Unit = { _, _ -> },
+    onForward: (QeroForwardPayload) -> Unit = {},
     onCreateChannel: () -> Unit,
     onEditChannel: (QeroChat) -> Unit
 ) {
@@ -3996,6 +4161,20 @@ private fun QeroThreadView(
             SheetActionRow(Icons.AutoMirrored.Rounded.Reply, "Odpovědět") {
                 replyTarget = m; editTarget = null; actionMessage = null
             }
+            if (!m.id.startsWith("pending-")) {
+                SheetActionRow(Icons.AutoMirrored.Rounded.Forward, "Přeposlat") {
+                    val firstAtt = m.attachments.firstOrNull()
+                    actionMessage = null
+                    onForward(
+                        QeroForwardPayload(
+                            text = m.text,
+                            attachmentUrl = firstAtt?.let { manager.resolveAttachmentUrl(it) },
+                            fileName = firstAtt?.fileName.orEmpty(),
+                            contentType = firstAtt?.contentType.orEmpty()
+                        )
+                    )
+                }
+            }
             SheetActionRow(Icons.Rounded.ContentCopy, "Kopírovat text") {
                 clipboard.setText(AnnotatedString(m.text))
                 onNotify("Text zkopírován", false)
@@ -4043,12 +4222,27 @@ private fun QeroThreadView(
     )
 
     playingAttachment?.let { att ->
+        val mediaUrl = manager.resolveAttachmentUrl(att)
         QeroMediaPlayerDialog(
-            url = manager.resolveAttachmentUrl(att),
+            url = mediaUrl,
             title = att.fileName,
             authToken = manager.getCurrentAuthToken(),
             onDownload = {
-                manager.downloadAndOpenAttachment(context, att)
+                manager.saveMediaToDownloads(context, mediaUrl, att.fileName, att.contentType)
+            },
+            onShare = {
+                manager.shareRemoteMedia(context, mediaUrl, att.fileName, att.contentType)
+            },
+            onForward = {
+                playingAttachment = null
+                onForward(
+                    QeroForwardPayload(
+                        text = "",
+                        attachmentUrl = mediaUrl,
+                        fileName = att.fileName,
+                        contentType = att.contentType
+                    )
+                )
             },
             onDismiss = { playingAttachment = null }
         )
