@@ -1611,11 +1611,14 @@ private fun QeroHubView(
     val selectedContact = remember(sortedContacts, qero.selectedContactId) {
         qero.selectedContactId?.let { id -> sortedContacts.firstOrNull { it.id == id } } ?: sortedContacts.firstOrNull()
     }
-    val otherContacts = remember(sortedContacts, selectedContact?.id) {
-        if (selectedContact == null) sortedContacts
-        else sortedContacts.filter { it.id != selectedContact.id }
-    }
     val contactsListState = rememberLazyListState()
+    LaunchedEffect(selectedContact?.id, sortedContacts.size) {
+        val id = selectedContact?.id ?: return@LaunchedEffect
+        val idx = sortedContacts.indexOfFirst { it.id == id }
+        if (idx >= 0 && contactsListState.layoutInfo.visibleItemsInfo.none { it.index == idx }) {
+            contactsListState.animateScrollToItem(idx)
+        }
+    }
     val visibleChats = remember(qero.chats, selectedContact) {
         if (selectedContact == null) emptyList()
         else qero.chats.filter { it.contactId == selectedContact.id }
@@ -2275,7 +2278,8 @@ private fun QeroHubView(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                items(otherContacts, key = { it.id }) { contact ->
+                items(sortedContacts, key = { it.id }) { contact ->
+                    val isSelected = selectedContact?.id == contact.id
                     val unread = qero.chats.filter { it.contactId == contact.id }.sumOf { it.unread.coerceAtLeast(0) }
                     val disabled = contact.isDisabled
                     Column(
@@ -2347,12 +2351,12 @@ private fun QeroHubView(
                                 name = if (contact.deleted) "×" else contact.name,
                                 avatarUrl = if (contact.deleted) null else contact.avatarUrl,
                                 size = 48.dp,
-                                cornerRadius = 24.dp,
+                                cornerRadius = if (isSelected) 14.dp else 24.dp,
                                 status = null,
                                 tint = sem.accentBlue,
                                 ringColor = MiuixTheme.colorScheme.surfaceContainer,
-                                outerBorderWidth = 1.dp,
-                                outerBorderColor = subtleBorder
+                                outerBorderWidth = if (isSelected) 2.dp else 1.dp,
+                                outerBorderColor = if (isSelected) sem.accentBlue else subtleBorder
                             )
                             if (!disabled) {
                                 Box(
@@ -2405,8 +2409,8 @@ private fun QeroHubView(
                         Text(
                             text = if (contact.deleted) "Smazaný" else contact.name,
                             fontSize = 10.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                            color = if (isSelected) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
