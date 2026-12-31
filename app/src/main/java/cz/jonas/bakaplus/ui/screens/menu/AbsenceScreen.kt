@@ -177,7 +177,7 @@ fun AbsenceScreen(
 
     val windowLayout = LocalWindowLayout.current
     val defaultViewConfig = LocalViewConfiguration.current
-    val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.25f)
+    val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.10f)
 
     if (mainPageIndex >= 0) {
         SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)

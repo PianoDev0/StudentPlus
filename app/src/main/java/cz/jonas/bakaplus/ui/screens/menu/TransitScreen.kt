@@ -276,7 +276,7 @@ fun TransitScreen(
     }
 
     val defaultViewConfig = LocalViewConfiguration.current
-    val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.65f)
+    val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.35f)
 
     if (mainPageIndex >= 0) {
         SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)

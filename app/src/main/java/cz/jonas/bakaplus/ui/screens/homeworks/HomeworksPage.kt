@@ -83,6 +83,7 @@ import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.matchesSearch
 import cz.jonas.bakaplus.ui.navigation.LocalMainPagerState
 import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
+import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
 import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
 import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
 import cz.jonas.bakaplus.ui.navigation.rememberStagedBeyondPageCount
@@ -263,7 +264,7 @@ fun HomeworksPage(
                 .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
         ) {
             val defaultViewConfig = LocalViewConfiguration.current
-            val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.25f)
+            val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.10f)
 
             val subPagerIsolation = rememberSubPagerIsolationModifier(pagerState)
             SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
@@ -525,6 +526,7 @@ fun HomeworksPage(
                     .onSizeChanged { headerHeightPx = it.height }
                     .then(headerBlurModifier)
                     .background(headerBgColor)
+                    .blockPagerHorizontalDrag()
                     .padding(top = topBarInset)
             ) {
                 StudentSearchBar(

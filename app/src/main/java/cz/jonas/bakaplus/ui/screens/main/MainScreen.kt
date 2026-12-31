@@ -319,7 +319,7 @@ fun MainScreen(
     }
 
         val defaultViewConfig = LocalViewConfiguration.current
-        val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.35f)
+        val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.50f)
 
         val density = LocalDensity.current
         val baseFling = PagerDefaults.flingBehavior(
@@ -653,7 +653,10 @@ fun MainScreen(
                         CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
                             HorizontalPager(
                                 state = pagerState,
-                                userScrollEnabled = !isInMenuSubview && !isFullscreenChatThread && (!isTouchingTimetable || pagerState.isScrollInProgress),
+                                userScrollEnabled = !isInMenuSubview &&
+                                    !isFullscreenChatThread &&
+                                    (!isTouchingTimetable || pagerState.isScrollInProgress) &&
+                                    (!mainPagerState.isSubPagerBlocked || pagerState.isScrollInProgress),
                                 overscrollEffect = null,
                                 flingBehavior = deliberateFling,
                                 key = { page -> visibleSlots.getOrNull(page)?.id ?: page },

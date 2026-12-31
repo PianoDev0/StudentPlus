@@ -117,6 +117,7 @@ import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.matchesSearch
 import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
+import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
 import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
 import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
 import cz.jonas.bakaplus.ui.navigation.rememberSubPagerIsolationModifier
@@ -440,7 +441,7 @@ fun KomensScreen(
                 SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
             }
             val defaultViewConfig = LocalViewConfiguration.current
-            val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.25f)
+            val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.10f)
             val subPagerIsolation = rememberSubPagerIsolationModifier(pagerState)
             CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
             HorizontalPager(
@@ -659,6 +660,7 @@ fun KomensScreen(
                     .onSizeChanged { headerHeightPx = it.height }
                     .then(headerBlurModifier)
                     .background(headerBgColor)
+                    .blockPagerHorizontalDrag()
                     .padding(top = topBarInset)
             ) {
                 StudentSearchBar(

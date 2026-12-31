@@ -288,7 +288,7 @@ fun MarksPage(
     }
 
     val defaultViewConfig = LocalViewConfiguration.current
-    val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.25f)
+    val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.10f)
 
     val topBarInset = LocalTopBarInset.current
     val subPagerIsolation = rememberSubPagerIsolationModifier(pagerState)

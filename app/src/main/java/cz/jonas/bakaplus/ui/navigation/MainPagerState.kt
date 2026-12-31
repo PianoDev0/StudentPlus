@@ -4,6 +4,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -53,7 +54,26 @@ class MainPagerState(
 
     var precomposedBeyondCount by mutableIntStateOf(Int.MAX_VALUE)
 
+    var isSubPagerBlocked by mutableStateOf(false)
+        private set
+
+    private val subPagerBlockTokens = mutableSetOf<Any>()
+
     private var navJob: Job? = null
+
+    fun setSubPagerBlocked(token: Any, blocked: Boolean) {
+        val changed = if (blocked) {
+            subPagerBlockTokens.add(token)
+        } else {
+            subPagerBlockTokens.remove(token)
+        }
+        if (changed) {
+            val next = subPagerBlockTokens.isNotEmpty()
+            if (isSubPagerBlocked != next) {
+                isSubPagerBlocked = next
+            }
+        }
+    }
 
     fun markUserScrollStarted() {
         if (!isNavigating) {
@@ -414,18 +434,29 @@ fun rememberStagedBeyondPageCount(
 }
 
 /**
- * Prevents a nested sub-tab HorizontalPager from leaking horizontal drag overshoot or
- * leftover fling velocity into an ancestor main HorizontalPager during a sub-tab swipe.
- * Intentional cross-tab swiping still works when a new gesture starts strictly at rest on
- * the first or last sub-tab and pulls outward past that edge.
+ * Isolates a nested sub-tab HorizontalPager from the ancestor MainScreen HorizontalPager so a
+ * sub-tab swipe can NEVER skip straight to another main tab:
+ * 1. Coordinates with [MainPagerState.isSubPagerBlocked] on PointerEventPass.Initial (disables
+ *    the outer pager immediately on DOWN when on a middle sub-tab or while mid-animation, and as
+ *    soon as an edge-sub-tab drag moves inward).
+ * 2. Absorbs all leftover horizontal drag/fling overshoot in [NestedScrollConnection] unless the
+ *    gesture started cleanly at rest on the first/last sub-tab and pulled outward.
  */
 @Composable
 fun rememberSubPagerIsolationModifier(subPagerState: PagerState): Modifier {
+    val mainPagerState = LocalMainPagerState.current
+    val lockToken = remember(subPagerState) { Any() }
     val edgeState = remember(subPagerState) {
         object {
             var startedAtStartEdge = false
             var startedAtEndEdge = false
             var blockedThisGesture = false
+            var decidedDirection = false
+        }
+    }
+    DisposableEffect(mainPagerState, lockToken) {
+        onDispose {
+            mainPagerState.setSubPagerBlocked(lockToken, false)
         }
     }
     val connection = remember(subPagerState, edgeState) {
@@ -459,21 +490,47 @@ fun rememberSubPagerIsolationModifier(subPagerState: PagerState): Modifier {
             }
         }
     }
-    return remember(subPagerState, edgeState, connection) {
+    return remember(subPagerState, mainPagerState, lockToken, edgeState, connection) {
         Modifier
-            .pointerInput(subPagerState) {
+            .pointerInput(subPagerState, mainPagerState, lockToken) {
+                val directionSlop = viewConfiguration.touchSlop * 0.25f
                 awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val startX = down.position.x
                     val page = subPagerState.currentPage
                     val settled = subPagerState.settledPage
                     val offset = abs(subPagerState.currentPageOffsetFraction)
                     val atRest = offset < 0.02f && page == settled && !subPagerState.isScrollInProgress
-                    edgeState.startedAtStartEdge = atRest && page == 0
-                    edgeState.startedAtEndEdge = atRest && page >= subPagerState.pageCount - 1
-                    edgeState.blockedThisGesture = false
-                    do {
-                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
-                    } while (event.changes.any { it.pressed })
+                    val atStart = atRest && page == 0
+                    val atEnd = atRest && page >= subPagerState.pageCount - 1
+                    edgeState.startedAtStartEdge = atStart
+                    edgeState.startedAtEndEdge = atEnd
+                    edgeState.blockedThisGesture = !atStart && !atEnd
+                    edgeState.decidedDirection = false
+                    if (edgeState.blockedThisGesture) {
+                        mainPagerState.setSubPagerBlocked(lockToken, true)
+                    }
+                    try {
+                        do {
+                            val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (!edgeState.blockedThisGesture && !edgeState.decidedDirection && change != null && change.pressed) {
+                                val dx = change.position.x - startX
+                                if (abs(dx) > directionSlop) {
+                                    val movingRight = dx > 0f
+                                    val movingLeft = dx < 0f
+                                    val outwardAllowed = (atStart && movingRight) || (atEnd && movingLeft)
+                                    edgeState.decidedDirection = true
+                                    if (!outwardAllowed) {
+                                        edgeState.blockedThisGesture = true
+                                        mainPagerState.setSubPagerBlocked(lockToken, true)
+                                    }
+                                }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    } finally {
+                        mainPagerState.setSubPagerBlocked(lockToken, false)
+                    }
                 }
             }
             .nestedScroll(connection)

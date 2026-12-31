@@ -1896,7 +1896,7 @@ fun OmluvenkyScreen(
     val topBarInset = LocalTopBarInset.current
     val subPagerIsolation = rememberSubPagerIsolationModifier(pagerState)
     val defaultViewConfig = LocalViewConfiguration.current
-    val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.25f)
+    val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.10f)
     Box(modifier = Modifier.fillMaxSize().imePadding()) {
         CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
         HorizontalPager(
