@@ -438,8 +438,32 @@ private fun QeroYoutubePlayerDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val playerOrigin = "https://baka.hyperlandia.cz"
     val embedUrl = remember(videoId) {
-        "https://www.youtube-nocookie.com/embed/$videoId?autoplay=1&playsinline=1&rel=0&modestbranding=1"
+        "https://www.youtube-nocookie.com/embed/$videoId?autoplay=1&playsinline=1&rel=0&modestbranding=1&origin=$playerOrigin"
+    }
+    val embedHtml = remember(embedUrl) {
+        """
+        <!doctype html>
+        <html>
+          <head>
+            <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
+            <style>
+              html, body { margin:0; padding:0; width:100%; height:100%; background:#000; overflow:hidden; }
+              iframe { position:fixed; inset:0; width:100%; height:100%; border:0; }
+            </style>
+          </head>
+          <body>
+            <iframe
+              src="$embedUrl"
+              title="YouTube video player"
+              referrerpolicy="strict-origin-when-cross-origin"
+              allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+              allowfullscreen>
+            </iframe>
+          </body>
+        </html>
+        """.trimIndent()
     }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
@@ -547,7 +571,8 @@ private fun QeroYoutubePlayerDialog(
                                     return true
                                 }
                             }
-                            loadUrl(embedUrl)
+                            // YouTube rejects direct WebView embed loads lacking a Referer header with Error 153
+                            loadDataWithBaseURL("$playerOrigin/", embedHtml, "text/html", "utf-8", null)
                             webViewRef = this
                         }
                     },
