@@ -56,7 +56,7 @@ data class PreparedAttachment(
  */
 object QeroAttachmentCompressor {
 
-    const val MAX_UPLOAD_BYTES: Long = 50L * 1024L * 1024L
+    const val MAX_UPLOAD_BYTES: Long = 15L * 1024L * 1024L
     const val MAX_IMAGE_ORIGINAL_BYTES: Long = 15L * 1024L * 1024L
     private const val MAX_IMAGE_DIM_PX = 1920
     private const val JPEG_QUALITY = 82
