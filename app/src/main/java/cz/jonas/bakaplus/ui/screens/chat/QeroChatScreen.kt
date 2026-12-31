@@ -2843,7 +2843,7 @@ private fun QeroHubView(
                                 label = "dock_avatar_morph"
                             )
                             val avatarBorderColor by animateColorAsState(
-                                targetValue = if (isSelected) sem.accentBlue else subtleBorder,
+                                targetValue = if (isSelected) MiuixTheme.colorScheme.onSurface else subtleBorder,
                                 animationSpec = tween(durationMillis = 190),
                                 label = "dock_avatar_border"
                             )
