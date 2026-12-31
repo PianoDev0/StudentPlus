@@ -1156,6 +1156,36 @@ class QeroManager(
         }
     }
 
+    fun sendFriendRequestByContactId(contactId: String, onDone: (ok: Boolean, needsCodeFallback: Boolean) -> Unit = { _, _ -> }) {
+        val clean = contactId.trim()
+        if (clean.isBlank()) return
+        scope.launch {
+            try {
+                val req = request(
+                    "/friends/requests",
+                    QeroFriendRequest.serializer(),
+                    method = "POST",
+                    bodyJson = JSONObject().put("contactId", clean).toString()
+                )
+                _state.update { s ->
+                    s.copy(outgoingRequests = listOf(req) + s.outgoingRequests.filter { it.id != req.id })
+                }
+                onToast("Žádost o přátelství odeslána.", false)
+                onDone(true, false)
+            } catch (e: Exception) {
+                val msg = e.message.orEmpty()
+                val olderServerNeedsCode = msg.contains("kód", ignoreCase = true) ||
+                    msg.contains("code", ignoreCase = true) ||
+                    msg.contains("blank", ignoreCase = true) ||
+                    msg.contains("must not", ignoreCase = true)
+                if (!olderServerNeedsCode) {
+                    onToast(msg.ifBlank { "Žádost se nepodařilo odeslat." }, true)
+                }
+                onDone(false, olderServerNeedsCode)
+            }
+        }
+    }
+
     fun respondFriendRequest(requestId: Long, accept: Boolean) {
         scope.launch {
             try {

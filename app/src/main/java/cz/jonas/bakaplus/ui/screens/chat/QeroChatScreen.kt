@@ -2079,7 +2079,9 @@ private fun QeroHubView(
                             }
                             if (canScanGlobal) {
                                 Surface(
-                                    modifier = Modifier.clickable {
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
                                         val qLower = trimmedQuery.lowercase()
                                         scope.launch {
                                             isScanningOlderGlobal = true
@@ -2845,6 +2847,8 @@ private fun QeroHubView(
                             .animateItem(placementSpec = null)
                             .width(62.dp)
                             .combinedClickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
                                 onClick = {
                                     haptic("tick")
                                     manager.selectContact(contact.id)
@@ -4197,6 +4201,7 @@ private fun QeroThreadView(
                                             Modifier
                                         } else {
                                             Modifier
+                                                .clip(row.bubbleShape)
                                                 .background(if (isMine) outgoingBg else incomingBg, row.bubbleShape)
                                                 .then(if (!isMine) Modifier.border(1.dp, incomingBorder, row.bubbleShape) else Modifier)
                                         }
@@ -4950,6 +4955,36 @@ private fun QeroThreadView(
                                 }
                             )
                             HorizontalDivider(color = barBorder)
+                            if (!contact.removed && !contact.deleted) {
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PersonRemove,
+                                            contentDescription = null,
+                                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    text = {
+                                        Text(
+                                            text = "Odebrat z přátel",
+                                            fontSize = 13.5.sp,
+                                            color = MiuixTheme.colorScheme.onSurface
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        haptic("medium")
+                                        pendingConfirm = QeroConfirmState(
+                                            title = "Odebrat z přátel?",
+                                            message = "Opravdu chceš odebrat uživatele ${contact.name} z přátel? Zprávy v historii zůstanou, ale nepůjde psát nové.",
+                                            confirmLabel = "Odebrat",
+                                            destructive = false,
+                                            onConfirm = { manager.removeFriend(contact.id) }
+                                        )
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 leadingIcon = {
                                     Icon(
@@ -4981,35 +5016,6 @@ private fun QeroThreadView(
                                     }
                                 }
                             )
-                            if (!contact.removed && !contact.deleted) {
-                                DropdownMenuItem(
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.PersonRemove,
-                                            contentDescription = null,
-                                            tint = sem.danger,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    text = {
-                                        Text(
-                                            text = "Odebrat z přátel",
-                                            fontSize = 13.5.sp,
-                                            color = sem.danger
-                                        )
-                                    },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        haptic("medium")
-                                        pendingConfirm = QeroConfirmState(
-                                            title = "Odebrat z přátel?",
-                                            message = "Opravdu chceš odebrat uživatele ${contact.name} z přátel? Zprávy v historii zůstanou, ale nepůjde psát nové.",
-                                            confirmLabel = "Odebrat",
-                                            onConfirm = { manager.removeFriend(contact.id) }
-                                        )
-                                    }
-                                )
-                            }
                         }
                     }
                 }
@@ -5231,8 +5237,12 @@ private fun QeroThreadView(
                         Button(
                             onClick = {
                                 haptic("tick")
-                                readdFriendCode = ""
-                                showReaddFriendSheet = true
+                                manager.sendFriendRequestByContactId(contact.id) { ok, needsCode ->
+                                    if (!ok && needsCode) {
+                                        readdFriendCode = ""
+                                        showReaddFriendSheet = true
+                                    }
+                                }
                             },
                             colors = ButtonDefaults.buttonColorsPrimary()
                         ) {
@@ -5978,6 +5988,7 @@ private fun QeroThreadView(
                 Surface(
                     modifier = Modifier
                         .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable { riskyConfirmAttachment = null },
                     shape = RoundedCornerShape(12.dp),
                     color = MiuixTheme.colorScheme.surfaceContainerHigh
@@ -5989,6 +6000,7 @@ private fun QeroThreadView(
                 Surface(
                     modifier = Modifier
                         .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable {
                             val target = att
                             riskyConfirmAttachment = null
@@ -6042,6 +6054,7 @@ private fun QeroThreadView(
                 Surface(
                     modifier = Modifier
                         .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable { showReaddFriendSheet = false },
                     shape = RoundedCornerShape(12.dp),
                     color = MiuixTheme.colorScheme.surfaceContainerHigh
@@ -6053,6 +6066,7 @@ private fun QeroThreadView(
                 Surface(
                     modifier = Modifier
                         .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable(enabled = readdFriendCode.isNotBlank()) {
                             val code = readdFriendCode.trim()
                             manager.sendFriendRequest(code) { ok ->
@@ -6194,9 +6208,41 @@ private fun QeroContactProfileSheet(
                             .padding(horizontal = 11.dp, vertical = 7.dp)
                     )
                 }
+                if (!c.deleted) {
+                    val isMutedContact = c.id in qero.mutedContactIds
+                    Row(
+                        modifier = Modifier
+                            .padding(top = 6.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(
+                                if (isMutedContact) sem.accentBlue.copy(alpha = 0.14f)
+                                else MiuixTheme.colorScheme.surfaceContainer
+                            )
+                            .border(
+                                1.dp,
+                                if (isMutedContact) sem.accentBlue.copy(alpha = 0.35f) else cardBorder,
+                                RoundedCornerShape(999.dp)
+                            )
+                            .clickable { manager.toggleMuteContact(c.id) }
+                            .padding(horizontal = 11.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isMutedContact) Icons.Rounded.NotificationsOff else Icons.Rounded.Notifications,
+                            contentDescription = null,
+                            tint = if (isMutedContact) sem.accentBlue else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (isMutedContact) "Ztlumeno" else "Ztlumit notifikace",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isMutedContact) sem.accentBlue else MiuixTheme.colorScheme.onSurface
+                        )
+                    }
+                }
             }
-
-            // User badges (shared sleek chip across contact & own profiles)
             if (!c.deleted && c.badges.isNotEmpty()) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -6365,48 +6411,46 @@ private fun QeroContactProfileSheet(
             }
 
             if (!c.deleted) {
-                val isMutedContact = c.id in qero.mutedContactIds
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            if (isMutedContact) sem.accentBlue.copy(alpha = 0.14f)
-                            else MiuixTheme.colorScheme.surfaceContainer
-                        )
-                        .border(
-                            1.dp,
-                            if (isMutedContact) sem.accentBlue.copy(alpha = 0.35f) else cardBorder,
-                            RoundedCornerShape(12.dp)
-                        )
-                        .clickable { manager.toggleMuteContact(c.id) }
-                        .padding(horizontal = 12.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = if (isMutedContact) Icons.Rounded.NotificationsOff else Icons.Rounded.Notifications,
-                        contentDescription = null,
-                        tint = if (isMutedContact) sem.accentBlue else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = if (isMutedContact) "Notifikace ztlumeny (klepnutím zapnout)" else "Ztlumit notifikace od uživatele",
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isMutedContact) sem.accentBlue else MiuixTheme.colorScheme.onSurface
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                    if (!c.removed) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MiuixTheme.colorScheme.surfaceContainer)
+                                .border(1.dp, cardBorder, RoundedCornerShape(12.dp))
+                                .clickable {
+                                    pendingConfirm = QeroConfirmState(
+                                        title = "Odebrat přítele?",
+                                        message = "Opravdu chceš odebrat uživatele ${c.name} z přátel? Zprávy v historii zůstanou, ale nepůjde psát nové.",
+                                        confirmLabel = "Odebrat",
+                                        destructive = false,
+                                        onConfirm = {
+                                            manager.removeFriend(c.id)
+                                            onDismiss()
+                                        }
+                                    )
+                                }
+                                .padding(vertical = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Odebrat přítele",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = MiuixTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (c.blocked) Color(0xFFF59E0B) else MiuixTheme.colorScheme.surfaceContainer)
-                            .border(1.dp, if (c.blocked) Color.Transparent else cardBorder, RoundedCornerShape(12.dp))
+                            .background(if (c.blocked) Color(0xFFF59E0B) else sem.danger.copy(alpha = 0.14f))
+                            .border(1.dp, if (c.blocked) Color.Transparent else sem.danger.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
                             .clickable {
                                 if (c.blocked) {
                                     manager.setContactBlocked(c.id, false)
@@ -6426,37 +6470,8 @@ private fun QeroContactProfileSheet(
                             text = if (c.blocked) "Odblokovat" else "Zablokovat",
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
-                            color = if (c.blocked) Color(0xFF09090B) else MiuixTheme.colorScheme.onSurface
+                            color = if (c.blocked) Color(0xFF09090B) else sem.danger
                         )
-                    }
-                    if (!c.removed) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(sem.danger.copy(alpha = 0.14f))
-                                .border(1.dp, sem.danger.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
-                                .clickable {
-                                    pendingConfirm = QeroConfirmState(
-                                        title = "Odebrat přítele?",
-                                        message = "Opravdu chceš odebrat uživatele ${c.name} z přátel? Zprávy v historii zůstanou, ale nepůjde psát nové.",
-                                        confirmLabel = "Odebrat",
-                                        onConfirm = {
-                                            manager.removeFriend(c.id)
-                                            onDismiss()
-                                        }
-                                    )
-                                }
-                                .padding(vertical = 12.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Odebrat přítele",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = sem.danger
-                            )
-                        }
                     }
                 }
             }
@@ -7299,6 +7314,7 @@ private fun QeroProfileSheet(
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 42.dp)
+                                .clip(RoundedCornerShape(12.dp))
                                 .clickable(enabled = !uploadingAvatar) { avatarPicker.launch("image/*") },
                             shape = RoundedCornerShape(12.dp),
                             color = MiuixTheme.colorScheme.surfaceContainerHigh
@@ -7317,6 +7333,7 @@ private fun QeroProfileSheet(
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 42.dp)
+                                .clip(RoundedCornerShape(12.dp))
                                 .clickable(enabled = !uploadingBanner) { bannerPicker.launch("image/*") },
                             shape = RoundedCornerShape(12.dp),
                             color = MiuixTheme.colorScheme.surfaceContainerHigh
@@ -7338,6 +7355,7 @@ private fun QeroProfileSheet(
                                 Surface(
                                     modifier = Modifier
                                         .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
                                         .clickable(enabled = !uploadingAvatar) {
                                             pendingConfirm = QeroConfirmState(
                                                 title = "Smazat profilovku?",
@@ -7362,6 +7380,7 @@ private fun QeroProfileSheet(
                                 Surface(
                                     modifier = Modifier
                                         .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
                                         .clickable(enabled = !uploadingBanner) {
                                             pendingConfirm = QeroConfirmState(
                                                 title = "Smazat banner?",
@@ -7393,6 +7412,7 @@ private fun QeroProfileSheet(
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 40.dp)
+                                    .clip(RoundedCornerShape(11.dp))
                                     .background(if (sel) statusColor(st).copy(alpha = 0.25f) else MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(11.dp))
                                     .border(1.dp, if (sel) statusColor(st) else Color.Transparent, RoundedCornerShape(11.dp))
                                     .clickable { status = st }
@@ -7564,6 +7584,7 @@ private fun QeroProfileSheet(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .heightIn(min = 44.dp)
+                                                .clip(RoundedCornerShape(11.dp))
                                                 .clickable {
                                                     if (isMuted) {
                                                         manager.updateNotificationPreferences(np.copy(mutedUntil = null), clearMute = true)
@@ -7598,6 +7619,7 @@ private fun QeroProfileSheet(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .heightIn(min = 44.dp)
+                                                .clip(RoundedCornerShape(11.dp))
                                                 .clickable { manager.registerCurrentPushDevice() },
                                             shape = RoundedCornerShape(11.dp),
                                             color = sem.accentBlue.copy(alpha = 0.18f)
@@ -7698,6 +7720,7 @@ private fun QeroProfileSheet(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .heightIn(min = 44.dp)
+                                            .clip(RoundedCornerShape(10.dp))
                                             .clickable {
                                                 pendingConfirm = QeroConfirmState(
                                                     title = "Odhlásit ostatní zařízení?",
@@ -8359,6 +8382,7 @@ private fun SheetActionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(11.dp))
             .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(11.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 13.dp, vertical = 11.dp),
@@ -8407,6 +8431,7 @@ private fun QeroConfirmSheet(
                 Surface(
                     modifier = Modifier
                         .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable(onClick = onDismiss),
                     shape = RoundedCornerShape(12.dp),
                     color = MiuixTheme.colorScheme.surfaceContainerHigh
@@ -8418,6 +8443,7 @@ private fun QeroConfirmSheet(
                 Surface(
                     modifier = Modifier
                         .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable {
                             val action = cur.onConfirm
                             onDismiss()
