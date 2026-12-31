@@ -65,7 +65,8 @@ class QeroManager(
     private val settings: SettingsRepository,
     private val scope: CoroutineScope,
     private val networkMonitor: NetworkMonitor,
-    private val onToast: (String, Boolean) -> Unit
+    private val onToast: (String, Boolean) -> Unit,
+    private val onClearNotification: (String?) -> Unit = {}
 ) {
     private val qeroHttpClient: OkHttpClient = httpClient.newBuilder()
         .connectTimeout(6, TimeUnit.SECONDS)
@@ -764,6 +765,7 @@ class QeroManager(
 
     fun logout() {
         cancelAutoReconnect()
+        onClearNotification(null)
         val tok = currentToken
         val fcmOnLogout = settings.fcmToken
         val wasLinked = _state.value.accountLinked && canSyncWithStudentAccount()
@@ -841,6 +843,7 @@ class QeroManager(
     }
 
     fun openChat(chatId: String) {
+        onClearNotification(chatId)
         val prev = _state.value.activeChatId
         if (prev != null && prev != chatId) {
             stopTypingImmediately(prev)
@@ -2487,6 +2490,7 @@ class QeroManager(
     }
 
     private suspend fun markChatRead(chatId: String) {
+        onClearNotification(chatId)
         _state.update { s ->
             s.copy(chats = s.chats.map { if (it.id == chatId) it.copy(unread = 0) else it })
         }

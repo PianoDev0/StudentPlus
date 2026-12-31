@@ -97,8 +97,12 @@ class StudentFirebaseMessagingService : FirebaseMessagingService() {
             if (!userId.isNullOrBlank()) putExtra("userId", userId)
         }
 
+        val isQeroChatMessage = type == "qero" &&
+            rawChatId.isNotBlank() &&
+            QeroNotificationHelper.isChatMessageType(rawQeroType)
+
         val id = when {
-            type == "qero" && rawChatId.isNotBlank() -> ("qero_chat_$rawChatId").hashCode()
+            isQeroChatMessage -> QeroNotificationHelper.notificationIdForChat(rawChatId)
             rawNotifId.isNotBlank() -> rawNotifId.hashCode()
             else -> System.currentTimeMillis().toInt()
         }
@@ -108,6 +112,20 @@ class StudentFirebaseMessagingService : FirebaseMessagingService() {
             intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+
+        if (isQeroChatMessage) {
+            val ts = remoteMessage.sentTime.takeIf { it > 0L } ?: System.currentTimeMillis()
+            QeroNotificationHelper.showChatMessageNotification(
+                context = this,
+                chatId = rawChatId,
+                messageId = rawMsgId,
+                rawTitle = title,
+                body = body,
+                timestampMs = ts,
+                pendingIntent = pendingIntent
+            )
+            return
+        }
 
         val notification = NotificationCompat.Builder(this, channelId)
             .setSmallIcon(R.drawable.ic_stat_name)

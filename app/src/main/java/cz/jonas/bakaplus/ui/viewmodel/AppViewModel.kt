@@ -382,7 +382,14 @@ class AppViewModel(
         settings = settings,
         scope = viewModelScope,
         networkMonitor = studentApp.networkMonitor,
-        onToast = ::notifyToast
+        onToast = ::notifyToast,
+        onClearNotification = { chatId ->
+            if (chatId == null) {
+                cz.jonas.bakaplus.notifications.QeroNotificationHelper.cancelAll(studentApp)
+            } else {
+                cz.jonas.bakaplus.notifications.QeroNotificationHelper.cancelForChat(studentApp, chatId)
+            }
+        }
     )
     val qeroState: StateFlow<QeroUiState> = qeroManager.state
 
