@@ -456,18 +456,18 @@ fun HomeworksPage(
                     } else {
                         if (historyGroups.isEmpty()) {
                             item(key = "hw_hist_empty", contentType = "hw_empty") {
-                                FastCard(modifier = Modifier.fillMaxWidth()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(24.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = if (query.isNotBlank()) "Nenalezeny žádné úkoly" else "Žádný archiv úkolů",
-                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                        )
-                                    }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 24.dp, vertical = 48.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (query.isNotBlank()) "Nenalezeny žádné úkoly" else "Žádný archiv úkolů",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
                                 }
                             }
                         } else {

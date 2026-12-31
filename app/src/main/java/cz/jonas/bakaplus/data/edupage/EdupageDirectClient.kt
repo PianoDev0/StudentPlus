@@ -3,6 +3,7 @@ package cz.jonas.bakaplus.data.edupage
 import android.os.Build
 import android.util.Base64
 import cz.jonas.bakaplus.data.model.AbsenceDetailsResponse
+import cz.jonas.bakaplus.data.model.CertificateTerm
 import cz.jonas.bakaplus.data.model.DashboardDataResponse
 import cz.jonas.bakaplus.data.model.HistoryLessonEntry
 import cz.jonas.bakaplus.data.model.HistorySubjectGroup
@@ -58,6 +59,8 @@ class EdupageDirectClient(
         val fetchedAtMs: Long
     )
     private val dbiCache = ConcurrentHashMap<String, CachedDbi>()
+    private data class CachedCerts(val certificates: List<CertificateTerm>, val fetchedAtMs: Long)
+    private val certCache = ConcurrentHashMap<String, CachedCerts>()
     private val homeworkMetaCache = ConcurrentHashMap<String, EdupageDashboardMapper.HomeworkActionMeta>()
 
     fun hasSession(accountId: String): Boolean {
@@ -298,7 +301,7 @@ class EdupageDirectClient(
         val cached = dbiCache[yearKey]?.takeIf { now - it.fetchedAtMs < DBI_CACHE_TTL_MS }
 
         val weekDates = EdupageTimetableMapper.getWeekDates(LocalDate.now().toString())
-        val workMonths = schoolYearMonthKeys(year)
+        val workMonths = homeworkMonthKeys(year, historyYears = 4)
         val gradeKeys = currentYearGradeKeys(year)
         val candidateNumId = EdupageDashboardMapper.extractNumericId(
             if (session.typ == "Rodic" && !session.loggedChild.isNullOrBlank()) session.loggedChild else session.userid
@@ -345,7 +348,7 @@ class EdupageDirectClient(
         dbiCache[yearKey] = CachedDbi(dbi, subjects, System.currentTimeMillis())
 
         val readIds = sessionStore.getReadMessageIds(accountId)
-        EdupageDashboardMapper.mapDashboard(
+        val baseDashboard = EdupageDashboardMapper.mapDashboard(
             tablesRoot = syncTables,
             dbi = dbi,
             subjects = subjects,
@@ -355,6 +358,47 @@ class EdupageDirectClient(
             readMessageIds = readIds,
             onHomeworkMeta = { hwId, meta -> homeworkMetaCache["$accountId:$hwId"] = meta }
         )
+
+        val certCacheKey = "$accountId|$year"
+        val cachedCerts = certCache[certCacheKey]?.takeIf { System.currentTimeMillis() - it.fetchedAtMs < CERT_CACHE_TTL_MS }
+        val histCerts = cachedCerts?.certificates ?: runCatching {
+            val histKeys = historicalCertGradeKeys(year)
+            val histSync = syncTables(
+                accountId,
+                activeSession,
+                JSONObject().put("StudentGrades", JSONObject().put("keys", org.json.JSONArray(histKeys)).put("lastsync", "0"))
+            )
+            val mergedSubjects = EdupageDashboardMapper.enrichSubjectsDict(histSync, subjects)
+            val rawClass = activeSession.className.ifBlank {
+                dbi.classes[user.classId]?.let { c ->
+                    c.optString("short").trim().ifBlank { c.optString("name").trim() }
+                }.orEmpty()
+            }
+            EdupageDashboardMapper.mapCertificates(
+                gradesTable = histSync.optJSONObject("StudentGrades"),
+                subjects = mergedSubjects,
+                rawClassName = rawClass,
+                schoolYear = year
+            ).also { fetched ->
+                certCache[certCacheKey] = CachedCerts(fetched, System.currentTimeMillis())
+            }
+        }.getOrDefault(emptyList())
+
+        val mergedCerts = LinkedHashMap<String, CertificateTerm>()
+        histCerts.forEach { c ->
+            if (c.schoolYear.isNotBlank() && c.semester.isNotBlank()) {
+                mergedCerts["${c.schoolYear}#${c.semester}"] = c
+            }
+        }
+        baseDashboard.certificates.forEach { c ->
+            if (c.schoolYear.isNotBlank() && c.semester.isNotBlank()) {
+                mergedCerts["${c.schoolYear}#${c.semester}"] = c
+            }
+        }
+        val sortedCerts = mergedCerts.values.sortedWith(
+            compareByDescending<CertificateTerm> { it.schoolYear }.thenByDescending { it.semester.toIntOrNull() ?: 0 }
+        )
+        baseDashboard.copy(certificates = sortedCerts)
     }
 
     suspend fun fetchAbsenceDetails(accountId: String): Result<AbsenceDetailsResponse> = runCatching {
@@ -812,8 +856,24 @@ class EdupageDirectClient(
         return out
     }
 
+    private fun homeworkMonthKeys(year: Int, historyYears: Int = 4): List<String> {
+        val minYear = maxOf(2022, year - historyYears)
+        val out = ArrayList<String>()
+        for (y in year downTo minYear) {
+            out.addAll(schoolYearMonthKeys(y))
+        }
+        return out
+    }
+
     private fun currentYearGradeKeys(year: Int): List<String> =
         listOf("%", "$year#P1", "$year#P2", "$year#V1", "$year#V2")
+
+    private fun historicalCertGradeKeys(year: Int): List<String> = buildList {
+        for (yr in (year - 1) downTo (year - 9)) {
+            add("$yr#V1")
+            add("$yr#V2")
+        }
+    }
 
     private suspend fun syncTables(
         accountId: String,
@@ -977,5 +1037,6 @@ class EdupageDirectClient(
         private const val SESSION_TTL_MS = 7L * 24L * 3600L * 1000L
         private const val SAFETY_WINDOW_MS = 10L * 60L * 1000L
         private const val DBI_CACHE_TTL_MS = 15L * 60L * 1000L
+        private const val CERT_CACHE_TTL_MS = 12L * 60L * 60L * 1000L
     }
 }

@@ -560,20 +560,18 @@ fun KomensScreen(
                                     KomensSkeleton()
                                 }
                                 activeTab == 2 && !uiState.noticeboardError.isNullOrBlank() -> {
-                                    FastCard(Modifier.fillMaxWidth()) {
-                                        Column(
-                                            modifier = Modifier.fillMaxWidth().padding(24.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 48.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Campaign, contentDescription = null, tint = sem.warning, modifier = Modifier.size(32.dp))
+                                        Text(uiState.noticeboardError, fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                        Button(
+                                            onClick = { viewModel.loadNoticeboard(force = true) },
+                                            colors = ButtonDefaults.buttonColorsPrimary()
                                         ) {
-                                            Icon(Icons.Rounded.Campaign, contentDescription = null, tint = sem.warning, modifier = Modifier.size(32.dp))
-                                            Text(uiState.noticeboardError, fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                                            Button(
-                                                onClick = { viewModel.loadNoticeboard(force = true) },
-                                                colors = ButtonDefaults.buttonColorsPrimary()
-                                            ) {
-                                                Text("Zkusit znovu", color = Color.White, fontWeight = FontWeight.Bold)
-                                            }
+                                            Text("Zkusit znovu", color = Color.White, fontWeight = FontWeight.Bold)
                                         }
                                     }
                                 }

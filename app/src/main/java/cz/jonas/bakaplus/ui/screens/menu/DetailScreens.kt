@@ -1151,10 +1151,8 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
 
                     if (data.days.isEmpty()) {
                         item {
-                            FastCard(Modifier.fillMaxWidth()) {
-                                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                                    Text("Žádný jídelníček k zobrazení", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                                }
+                            Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 48.dp), contentAlignment = Alignment.Center) {
+                                Text("Žádný jídelníček k zobrazení", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                             }
                         }
                     } else {
