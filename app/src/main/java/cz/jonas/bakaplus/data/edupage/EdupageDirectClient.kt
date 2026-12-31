@@ -14,6 +14,7 @@ import cz.jonas.bakaplus.data.model.TimetableDay
 import java.io.InputStream
 import java.net.URLDecoder
 import kotlinx.coroutines.delay
+import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -393,10 +394,11 @@ class EdupageDirectClient(
     }
 
     suspend fun setHomeworksDoneBulk(accountId: String, homeworkIds: List<String>, done: Boolean): Result<Int> = runCatching {
+        val uniqueIds = homeworkIds.distinct()
         var failed = 0
-        homeworkIds.distinct().forEachIndexed { idx, id ->
+        uniqueIds.forEachIndexed { idx, id ->
             if (setHomeworkDone(accountId, id, done).isFailure) failed++
-            if (idx < homeworkIds.lastIndex) delay(250L)
+            if (idx < uniqueIds.lastIndex) delay(Random.nextLong(1200L, 2500L))
         }
         failed
     }
@@ -415,10 +417,11 @@ class EdupageDirectClient(
     }
 
     suspend fun markMessagesReadBulk(accountId: String, messageIds: List<String>): Result<Int> = runCatching {
+        val uniqueIds = messageIds.distinct()
         var failed = 0
-        messageIds.distinct().forEachIndexed { idx, id ->
+        uniqueIds.forEachIndexed { idx, id ->
             if (markMessageRead(accountId, id).isFailure) failed++
-            if (idx < messageIds.lastIndex) delay(250L)
+            if (idx < uniqueIds.lastIndex) delay(Random.nextLong(1200L, 2500L))
         }
         failed
     }
@@ -437,10 +440,11 @@ class EdupageDirectClient(
     }
 
     suspend fun confirmMessagesBulk(accountId: String, messageIds: List<String>): Result<Int> = runCatching {
+        val uniqueIds = messageIds.distinct()
         var failed = 0
-        messageIds.distinct().forEachIndexed { idx, id ->
+        uniqueIds.forEachIndexed { idx, id ->
             if (confirmMessage(accountId, id).isFailure) failed++
-            if (idx < messageIds.lastIndex) delay(250L)
+            if (idx < uniqueIds.lastIndex) delay(Random.nextLong(1200L, 2500L))
         }
         failed
     }
