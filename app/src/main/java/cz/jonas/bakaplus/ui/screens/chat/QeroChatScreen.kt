@@ -2817,8 +2817,13 @@ private fun QeroThreadView(
 
         if (initialScrolledChatId != chatId) {
             if (messages.isNotEmpty()) {
-                val targetIdx = messages.lastIndex + (if (hasMore) 1 else 0)
-                listState.scrollToItem(targetIdx)
+                val targetIdx = messages.lastIndex + (if (hasMore) 1 else 0) + (if (typingUsers.isNotEmpty()) 1 else 0)
+                // High scrollOffset clamps cleanly to the absolute bottom even for tall images/videos
+                listState.scrollToItem(targetIdx.coerceAtLeast(0), scrollOffset = 1_000_000)
+                androidx.compose.runtime.withFrameNanos { }
+                if (!listState.isScrollInProgress) {
+                    listState.scrollToItem(targetIdx.coerceAtLeast(0), scrollOffset = 1_000_000)
+                }
                 initialScrolledChatId = chatId
                 lastNewestMsgId = newest?.id
                 prevFirstMsgId = oldest?.id
@@ -2870,9 +2875,9 @@ private fun QeroThreadView(
             if (isOwn || !showScrollDown) {
                 val targetIdx = messages.lastIndex + (if (hasMore) 1 else 0) + (if (typingUsers.isNotEmpty()) 1 else 0)
                 if (loadingInitial) {
-                    listState.scrollToItem(targetIdx)
+                    listState.scrollToItem(targetIdx.coerceAtLeast(0), scrollOffset = 1_000_000)
                 } else {
-                    listState.animateScrollToItem(targetIdx)
+                    listState.animateScrollToItem(targetIdx.coerceAtLeast(0), scrollOffset = 1_000_000)
                 }
             }
         }
