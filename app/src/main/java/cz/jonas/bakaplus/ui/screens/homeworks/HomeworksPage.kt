@@ -310,6 +310,59 @@ fun HomeworksPage(
                 }
             )
 
+            val hwWord: (Int) -> String = { n ->
+                when {
+                    n == 1 -> "úkol"
+                    n in 2..4 -> "úkoly"
+                    else -> "úkolů"
+                }
+            }
+            val currentMode = subPagerCtrl.selectedPage
+            val archiveCount = remember(historyGroups) { historyGroups.sumOf { it.value.size } }
+            val allVisibleCount = remember(activeGroupsByMode) {
+                val g = activeGroupsByMode[0]
+                g.dnes.size + g.zitra.size + g.pozdeji.size + g.hotovo.size
+            }
+            val hwSummaryText = when {
+                query.isNotBlank() -> {
+                    val shown = when (currentMode) {
+                        3 -> archiveCount
+                        0 -> allVisibleCount
+                        else -> activeGroupsByMode[currentMode].let { it.dnes.size + it.zitra.size + it.pozdeji.size + it.hotovo.size }
+                    }
+                    "Nalezeno $shown ${hwWord(shown)}"
+                }
+                currentMode == 0 -> "Celkem ${uiState.activeHomeworks.size} ${hwWord(uiState.activeHomeworks.size)} · ${doneHomeworks.size} hotovo"
+                currentMode == 1 -> if (pendingHomeworks.isEmpty()) "Vše hotovo" else "Čeká ${pendingHomeworks.size} ${hwWord(pendingHomeworks.size)}"
+                currentMode == 2 -> "Hotovo ${doneHomeworks.size} ${hwWord(doneHomeworks.size)}"
+                else -> "V archivu $archiveCount ${hwWord(archiveCount)}"
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = hwSummaryText,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+                if (pendingHomeworks.isNotEmpty() && currentMode != 1) {
+                    Text(
+                        text = "${pendingHomeworks.size} čeká",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = sem.accentBlue,
+                        modifier = Modifier
+                            .background(sem.accentBlue.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+            }
+
             val defaultViewConfig = LocalViewConfiguration.current
             val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.25f)
 

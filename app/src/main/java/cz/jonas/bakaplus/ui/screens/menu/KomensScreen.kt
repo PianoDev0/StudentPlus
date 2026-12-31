@@ -495,6 +495,87 @@ fun KomensScreen(
                 }
             )
 
+            val msgWord: (Int) -> String = { n ->
+                when {
+                    n == 1 -> "zpráva"
+                    n in 2..4 -> "zprávy"
+                    else -> "zpráv"
+                }
+            }
+            val postWord: (Int) -> String = { n ->
+                when {
+                    n == 1 -> "příspěvek"
+                    n in 2..4 -> "příspěvky"
+                    else -> "příspěvků"
+                }
+            }
+            val currentKomensPage = subPagerCtrl.selectedPage
+            val komensSummaryText = when (currentKomensPage) {
+                0 -> {
+                    val total = uiState.receivedMessages.size
+                    if (searchQuery.isNotBlank()) {
+                        val shown = uiState.receivedMessages.count {
+                            matchesSearch(searchQuery, it.raw.subject, it.raw.sender, it.raw.receiver, it.plainPreview)
+                        }
+                        "Nalezeno $shown ${msgWord(shown)}"
+                    } else {
+                        "Celkem $total ${msgWord(total)}"
+                    }
+                }
+                1 -> {
+                    val total = uiState.sentMessages.size
+                    if (searchQuery.isNotBlank()) {
+                        val shown = uiState.sentMessages.count {
+                            matchesSearch(searchQuery, it.raw.subject, it.raw.sender, it.raw.receiver, it.plainPreview)
+                        }
+                        "Nalezeno $shown ${msgWord(shown)}"
+                    } else {
+                        "Odesláno $total ${msgWord(total)}"
+                    }
+                }
+                else -> {
+                    val total = uiState.noticeboardMessages.size
+                    if (searchQuery.isNotBlank()) {
+                        val shown = uiState.noticeboardMessages.count {
+                            matchesSearch(searchQuery, it.raw.subject, it.raw.sender, it.raw.receiver, it.plainPreview)
+                        }
+                        "Nalezeno $shown ${postWord(shown)}"
+                    } else {
+                        "Na nástěnce $total ${postWord(total)}"
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = komensSummaryText,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+                if (unreadCount > 0 && currentKomensPage == 0) {
+                    val unreadLabel = when {
+                        unreadCount == 1 -> "1 nepřečtená"
+                        unreadCount in 2..4 -> "$unreadCount nepřečtené"
+                        else -> "$unreadCount nepřečtených"
+                    }
+                    Text(
+                        text = unreadLabel,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = sem.accentBlue,
+                        modifier = Modifier
+                            .background(sem.accentBlue.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+            }
+
             if (mainPageIndex >= 0) {
                 SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
             }
