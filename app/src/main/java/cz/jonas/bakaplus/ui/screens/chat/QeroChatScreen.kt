@@ -6260,12 +6260,12 @@ private fun QeroContactProfileSheet(
                             .padding(top = 6.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .background(
-                                if (isMutedContact) sem.accentBlue.copy(alpha = 0.14f)
+                                if (isMutedContact) MiuixTheme.colorScheme.surfaceContainerHigh
                                 else MiuixTheme.colorScheme.surfaceContainer
                             )
                             .border(
                                 1.dp,
-                                if (isMutedContact) sem.accentBlue.copy(alpha = 0.35f) else cardBorder,
+                                if (isMutedContact) MiuixTheme.colorScheme.onSurface.copy(alpha = 0.28f) else cardBorder,
                                 RoundedCornerShape(999.dp)
                             )
                             .clickable { manager.toggleMuteContact(c.id) }
@@ -6276,14 +6276,14 @@ private fun QeroContactProfileSheet(
                         Icon(
                             imageVector = if (isMutedContact) Icons.Rounded.NotificationsOff else Icons.Rounded.Notifications,
                             contentDescription = null,
-                            tint = if (isMutedContact) sem.accentBlue else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            tint = if (isMutedContact) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
                             text = if (isMutedContact) "Ztlumeno" else "Ztlumit notifikace",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (isMutedContact) sem.accentBlue else MiuixTheme.colorScheme.onSurface
+                            color = MiuixTheme.colorScheme.onSurface
                         )
                     }
                 }
