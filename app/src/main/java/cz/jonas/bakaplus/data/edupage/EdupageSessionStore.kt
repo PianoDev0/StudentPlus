@@ -71,6 +71,11 @@ class EdupageSessionStore(context: Context) {
         prefs.edit().putLong("mig_ts_${accountId.hashCode()}", timestampMs).apply()
     }
 
+    fun clearMigrationAttempt(accountId: String) {
+        if (accountId.isBlank()) return
+        prefs.edit().remove("mig_ts_${accountId.hashCode()}").apply()
+    }
+
     fun lastMigrationAttemptMs(accountId: String): Long {
         if (accountId.isBlank()) return 0L
         return prefs.getLong("mig_ts_${accountId.hashCode()}", 0L)

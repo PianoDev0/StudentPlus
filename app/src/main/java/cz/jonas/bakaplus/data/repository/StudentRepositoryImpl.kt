@@ -36,7 +36,10 @@ import cz.jonas.bakaplus.widget.TimetableWidgetProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import org.json.JSONArray
@@ -54,6 +57,7 @@ class StudentRepositoryImpl(
 ) : StudentRepository {
 
     private val json: Json get() = api.json
+    private val edupageMigrationLocks = ConcurrentHashMap<String, Mutex>()
 
     override suspend fun getSchools(): Result<List<SchoolInfo>> = runCatching {
         val raw = runCatching { cache.read("schools") }.getOrNull()
@@ -254,34 +258,43 @@ class StudentRepositoryImpl(
         val direct = edupageDirect ?: return
         if (token.isBlank() || accountId.isBlank()) return
         if (direct.hasSession(accountId)) return
-        val now = System.currentTimeMillis()
-        val lastAttempt = direct.sessionStore.lastMigrationAttemptMs(accountId)
-        if (now - lastAttempt < 6L * 3600L * 1000L) return
-        direct.sessionStore.markMigrationAttempted(accountId, now)
 
-        runCatching {
-            val reqBody = JSONObject().put("accountId", accountId).toString()
-            val raw = api.postJsonRaw("/api/links/edupage/bootstrap", reqBody, token = token)
-            val obj = JSONObject(raw)
-            val edumeno = obj.optString("edumeno")
-            val eduheslo = obj.optString("eduheslo")
-            val edupage = obj.optString("edupage")
-            val userid = obj.optString("userid")
-            if (edumeno.isBlank() || eduheslo.isBlank() || edupage.isBlank() || userid.isBlank()) {
-                return@runCatching
+        val lock = edupageMigrationLocks.getOrPut(accountId) { Mutex() }
+        lock.withLock {
+            if (direct.hasSession(accountId)) return@withLock
+            val now = System.currentTimeMillis()
+            val lastAttempt = direct.sessionStore.lastMigrationAttemptMs(accountId)
+            // Short cooldown on failed attempts so transient network glitches retry quickly.
+            if (now - lastAttempt < 60_000L) return@withLock
+            direct.sessionStore.markMigrationAttempted(accountId, now)
+
+            val result = runCatching {
+                val reqBody = JSONObject().put("accountId", accountId).toString()
+                val raw = api.postJsonRaw("/api/links/edupage/bootstrap", reqBody, token = token)
+                val obj = JSONObject(raw)
+                val edumeno = obj.optString("edumeno")
+                val eduheslo = obj.optString("eduheslo")
+                val edupage = obj.optString("edupage")
+                val userid = obj.optString("userid")
+                if (edumeno.isBlank() || eduheslo.isBlank() || edupage.isBlank() || userid.isBlank()) {
+                    throw IllegalStateException("Incomplete EduPage bootstrap payload")
+                }
+                direct.bootstrapSession(
+                    accountId = accountId,
+                    baseUrl = obj.optString("baseUrl"),
+                    edumeno = edumeno,
+                    eduheslo = eduheslo,
+                    edupage = edupage,
+                    userid = userid,
+                    typ = obj.optString("typ").ifBlank { "Student" },
+                    loggedChild = obj.optString("loggedChild").takeIf { it.isNotBlank() && it != "null" },
+                    displayName = obj.optString("displayName"),
+                    className = obj.optString("className")
+                ).getOrThrow()
             }
-            direct.bootstrapSession(
-                accountId = accountId,
-                baseUrl = obj.optString("baseUrl"),
-                edumeno = edumeno,
-                eduheslo = eduheslo,
-                edupage = edupage,
-                userid = userid,
-                typ = obj.optString("typ").ifBlank { "Student" },
-                loggedChild = obj.optString("loggedChild").takeIf { it.isNotBlank() && it != "null" },
-                displayName = obj.optString("displayName"),
-                className = obj.optString("className")
-            )
+            if (result.isSuccess) {
+                direct.sessionStore.clearMigrationAttempt(accountId)
+            }
         }
     }
 
@@ -442,18 +455,24 @@ class StudentRepositoryImpl(
     ): Result<List<TimetableDay>> = runCatching {
         val cacheKey = if (type == "permanent") "permanent" else (date ?: "actual")
 
-        // Route EduPage timetable requests directly from the phone IP when a local direct session exists.
-        if (edupageDirect != null && edupageDirect.hasSession(accountId)) {
-            val directResult = edupageDirect.fetchTimetable(accountId, type, date)
-            if (directResult.isSuccess) {
-                val parsed = directResult.getOrThrow()
-                withContext(Dispatchers.IO) {
-                    runCatching {
-                        val encoded = json.encodeToString(ListSerializer(TimetableDay.serializer()), parsed)
-                        cache.write("tt_${accountId}_$cacheKey", encoded)
+        // Coalesce on any in-flight B->A migration and immediately fetch directly from the phone IP
+        // instead of hitting the backend BFF while the server IP may be rate-limited/timed out.
+        if (edupageDirect != null) {
+            if (!edupageDirect.hasSession(accountId) && accountId.contains(".edupage.org", ignoreCase = true)) {
+                ensureEdupageDirectMigrated(token, accountId)
+            }
+            if (edupageDirect.hasSession(accountId)) {
+                val directResult = edupageDirect.fetchTimetable(accountId, type, date)
+                if (directResult.isSuccess) {
+                    val parsed = directResult.getOrThrow()
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            val encoded = json.encodeToString(ListSerializer(TimetableDay.serializer()), parsed)
+                            cache.write("tt_${accountId}_$cacheKey", encoded)
+                        }
                     }
+                    return@runCatching parsed
                 }
-                return@runCatching parsed
             }
         }
 

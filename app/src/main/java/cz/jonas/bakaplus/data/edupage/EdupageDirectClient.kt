@@ -356,14 +356,9 @@ class EdupageDirectClient(
     ): JSONObject = withContext(Dispatchers.IO) {
         val baseUrl = initialSession.baseUrl.ifBlank { "https://${initialSession.edupage}.edupage.org" }.trimEnd('/')
         val qs = buildString {
-            append("mobile=2&mobileApp=").append(enc(EDUPAGE_APP_VERSION))
-            append("&ESID=").append(enc(initialSession.esid))
-            append("&lang=cz")
+            append("mobile=2")
             if (initialSession.typ == "Rodic" && !initialSession.loggedChild.isNullOrBlank()) {
                 append("&plgc=").append(enc(initialSession.loggedChild))
-            }
-            if (initialSession.edid.isNotBlank()) {
-                append("&edid=").append(enc(initialSession.edid))
             }
         }
         val bodyBuilder = FormBody.Builder()
@@ -394,7 +389,7 @@ class EdupageDirectClient(
 
         val rawBody = httpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw IllegalStateException("EduPage HTTP ${resp.code}")
-            resp.body?.string().orEmpty()
+            resp.body.string()
         }
 
         val isHtml = rawBody.contains("<html", ignoreCase = true) || rawBody.contains("<form", ignoreCase = true)
@@ -417,15 +412,8 @@ class EdupageDirectClient(
     }
 
     private suspend fun executeMauth(body: FormBody, edid: String): JSONObject = withContext(Dispatchers.IO) {
-        val url = buildString {
-            append(DEFAULT_PORTAL_BASE)
-            append("/login/mauth?mobile=2&mobileApp=")
-            append(enc(EDUPAGE_APP_VERSION))
-            append("&lang=cz")
-            if (edid.isNotBlank()) append("&edid=").append(enc(edid))
-        }
         val req = Request.Builder()
-            .url(url)
+            .url("$DEFAULT_PORTAL_BASE/login/mauth?mobile=2")
             .post(body)
             .header("User-Agent", MOBILE_USER_AGENT)
             .header("Accept", "application/json, text/javascript, */*; q=0.01")
@@ -435,7 +423,7 @@ class EdupageDirectClient(
             .build()
         val raw = httpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw IllegalStateException("EduPage auth HTTP ${resp.code}")
-            resp.body?.string().orEmpty()
+            resp.body.string()
         }
         runCatching { JSONObject(raw) }.getOrElse {
             throw IllegalStateException("EduPage vrátilo neplatnou odpověď.")
