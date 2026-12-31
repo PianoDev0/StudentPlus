@@ -357,9 +357,11 @@ fun MainScreen(
             visibleSlots.getOrElse(mainPagerState.selectedPage) { NavSlot.TIMETABLE }
         }
         val isInMenuSubview = activeSlot == NavSlot.MENU && uiState.activeMenuSection != MenuSection.MAIN
-        val isInChatThread = (activeSlot == NavSlot.CHAT || (isInMenuSubview && uiState.activeMenuSection == MenuSection.CHAT)) &&
-            qeroState.isAuthenticated && qeroState.activeChatId != null
+        val isQeroTabActive = (activeSlot == NavSlot.CHAT || (isInMenuSubview && uiState.activeMenuSection == MenuSection.CHAT)) &&
+            qeroState.isAuthenticated
+        val isInChatThread = isQeroTabActive && qeroState.activeChatId != null
         val isFullscreenChatThread = !windowLayout.isExpandedWidth && isInChatThread
+        val hideMainTopBar = isFullscreenChatThread || (!windowLayout.isExpandedWidth && isQeroTabActive)
         val isAnyRefreshing = uiState.isRefreshing || uiState.isTimetableLoading || uiState.stravaLoading ||
             uiState.historyLoading || uiState.transitLoading || uiState.isAbsenceDetailsLoading ||
             ((activeSlot == NavSlot.CHAT || (isInMenuSubview && uiState.activeMenuSection == MenuSection.CHAT)) && qeroState.refreshing)
@@ -414,7 +416,7 @@ fun MainScreen(
         ) {
             Scaffold(
                 topBar = {
-                    if (!isFullscreenChatThread) {
+                    if (!hideMainTopBar) {
                         val barTitle = if (isInMenuSubview) uiState.activeMenuSection.title else activeSlot.label
                         val spinAngleState = if (isAnyRefreshing) {
                             val inf = rememberInfiniteTransition(label = "refresh_spin")
@@ -642,7 +644,7 @@ fun MainScreen(
                                 key = { page -> visibleSlots.getOrNull(page)?.id ?: page },
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(top = if (isFullscreenChatThread) 0.dp else innerPadding.calculateTopPadding()),
+                                    .padding(top = if (hideMainTopBar) 0.dp else innerPadding.calculateTopPadding()),
                                 beyondViewportPageCount = beyondPageCount
                             ) { page ->
                                 CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
@@ -801,7 +803,8 @@ fun MainScreen(
                                         }
                                         NavSlot.CHAT -> QeroChatScreen(
                                             viewModel = viewModel,
-                                            bottomPadding = contentBottomPad
+                                            bottomPadding = contentBottomPad,
+                                            showHubBackButton = false
                                         )
                                         NavSlot.MENU -> MenuSlotContainer(
                                             uiState = uiState,
@@ -958,7 +961,12 @@ private fun MenuSlotContainer(
                         onOpenRegister = { viewModel.startAddAccount() },
                         onOpenBottomNavEditor = onOpenBottomNavEditor
                     )
-                    MenuSection.CHAT -> QeroChatScreen(viewModel, bottomPadding)
+                    MenuSection.CHAT -> QeroChatScreen(
+                        viewModel = viewModel,
+                        bottomPadding = bottomPadding,
+                        showHubBackButton = true,
+                        onHubBack = { viewModel.closeMenuSection() }
+                    )
                 }
             }
         }
