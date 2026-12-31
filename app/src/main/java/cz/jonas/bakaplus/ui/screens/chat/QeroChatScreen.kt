@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -2969,23 +2970,31 @@ private fun QeroThreadView(
                                                 val isRisky = att.risky || QeroAttachmentCompressor.isRiskyFile(att.fileName)
                                                 when {
                                                     QeroAttachmentCompressor.isInlineImageMime(att.contentType) && !isRisky -> {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .widthIn(min = 120.dp, max = 236.dp)
-                                                                .heightIn(min = 90.dp, max = 260.dp)
-                                                                .clip(RoundedCornerShape(12.dp))
-                                                                .background(Color.Black.copy(alpha = 0.25f))
-                                                                .clickable {
-                                                                    onPreviewImage(attUrl, att.fileName)
-                                                                }
-                                                        ) {
+                                                        val thumbUrl = manager.resolveAttachmentThumbnailUrl(att)
+                                                        val ratio = if (att.width != null && att.height != null && att.width > 0 && att.height > 0) {
+                                                            (att.width.toFloat() / att.height.toFloat()).coerceIn(0.55f, 2.2f)
+                                                        } else null
+                                                        val boxMod = Modifier
+                                                            .widthIn(min = 120.dp, max = 236.dp)
+                                                            .heightIn(min = 90.dp, max = 260.dp)
+                                                            .then(if (ratio != null) Modifier.fillMaxWidth().aspectRatio(ratio) else Modifier)
+                                                            .clip(RoundedCornerShape(12.dp))
+                                                            .background(Color.Black.copy(alpha = 0.25f))
+                                                            .clickable {
+                                                                onPreviewImage(attUrl, att.fileName)
+                                                            }
+                                                        Box(modifier = boxMod) {
                                                             RemoteImage(
-                                                                url = attUrl,
+                                                                url = thumbUrl,
                                                                 contentDescription = att.fileName,
                                                                 contentScale = ContentScale.Crop,
-                                                                maxDimPx = 1024,
+                                                                maxDimPx = if (thumbUrl != attUrl) 640 else 1024,
                                                                 authToken = manager.getCurrentAuthToken(),
-                                                                modifier = Modifier.fillMaxWidth().heightIn(min = 90.dp, max = 260.dp),
+                                                                modifier = if (ratio != null) {
+                                                                    Modifier.fillMaxSize()
+                                                                } else {
+                                                                    Modifier.fillMaxWidth().heightIn(min = 90.dp, max = 260.dp)
+                                                                },
                                                                 fallback = {
                                                                     Box(
                                                                         modifier = Modifier.fillMaxWidth().height(100.dp),

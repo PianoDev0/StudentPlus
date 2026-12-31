@@ -922,8 +922,16 @@ class QeroManager(
 
     fun getCurrentAuthToken(): String = currentToken
 
-    fun resolveAttachmentUrl(attachment: QeroAttachment): String {
-        val raw = attachment.url.trim()
+    fun resolveAttachmentUrl(attachment: QeroAttachment): String =
+        resolveRelativeHostUrl(attachment.url)
+
+    fun resolveAttachmentThumbnailUrl(attachment: QeroAttachment): String {
+        val thumb = attachment.thumbnailUrl?.trim().orEmpty()
+        return if (thumb.isNotEmpty()) resolveRelativeHostUrl(thumb) else resolveAttachmentUrl(attachment)
+    }
+
+    private fun resolveRelativeHostUrl(rawInput: String): String {
+        val raw = rawInput.trim()
         if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) {
             return raw
         }

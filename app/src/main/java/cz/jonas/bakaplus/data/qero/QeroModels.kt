@@ -111,7 +111,10 @@ data class QeroAttachment(
     val sizeBytes: Long = 0L,
     val url: String = "",
     val encrypted: Boolean = true,
-    val risky: Boolean = false
+    val risky: Boolean = false,
+    val width: Int? = null,
+    val height: Int? = null,
+    val thumbnailUrl: String? = null
 )
 
 @Immutable
