@@ -1,20 +1,12 @@
-**Student+ v3.4.0:**
+**Student+ v3.4.1:**
 
 **Přidáno:**
-- Qero Chat – in-app výběr fotek a videí s dlaždicí pro vyfocení, odesláním souboru a fallbackem na systémovou galerii
-- Qero Chat – automatická komprese videí (720p H.264) a fotek (možnost poslat fotku v originální kvalitě do 15 MB), přehrávač streamů s náhledy videí a stahováním
-- Qero Chat – GIF picker a automatické přehrávání GIFů
-- Qero Chat – reakce pod bublinou zprávy s náhledem kdo reagoval po podržení, swipe doleva pro úpravu vlastní zprávy, přeposílání/sdílení/stahování příloh a řazení kontaktů podle poslední zprávy
-- Qero Chat – seskupené konverzační notifikace s profilovkou, rychlou odpovědí a akcí Přečteno, ztlumení konkrétního uživatele a odznak nepřečtených na šipce zpět
-- Úkoly a Komens – hromadné akce v ⋮ menu v hlavičce a přehledový řádek s počty položek
+- Qero Chat – vyhledávání zpráv, náhledy odkazů, přehrávání YouTube v aplikaci, swipe mezi lidmi, HD kvalita fotek do 15 MB a potvrzení u nevratných akcí
 
 **Vylepšeno:**
-- Nové rozložení Qero hubu s horním panelem Qero účtu, oddělenou kartou kontaktu a kanálů, spodní ukotvenou lištou Lidé (vybraný kontakt jako squircle) a animovanými přechody
-- Qero Chat je nově výchozí v záložce Menu
+- Qero Chat – nový vlastní profil a celoobrazovkové nastavení, plynulejší scroll i přechody
+- Prázdné a chybové hlášky nově čistě na AMOLED pozadí napříč aplikací
 
 **Opraveno:**
-- Ukládání přečtených/potvrzených zpráv v Komens a stavu úkolů do lokální cache
-- Falešný offline stav po návratu do aplikace
-- Počítání úkolů pouze z aktuálního školního roku
-- Větší pole pro psaní zpráv v chatu
-- Ukotvení na spodek vlákna a odskakování scrollu při načítání zpráv v chatu
+- Oprava EduPage blokace
+- Vysvědčení a archiv úkolů v EduPage, odesílání GIFů, přepínání účtu z Qero notifikací, falešný offline stav, skákání horní lišty a chyba YouTube přehrávače (153)
