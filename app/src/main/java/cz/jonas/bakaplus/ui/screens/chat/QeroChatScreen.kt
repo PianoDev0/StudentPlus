@@ -1723,12 +1723,19 @@ private fun QeroHubView(
     var contextMenuState by remember { mutableStateOf<ContextMenuState?>(null) }
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    var isScanningOlderGlobal by remember { mutableStateOf(false) }
+    var globalScanHint by remember { mutableStateOf<String?>(null) }
     val searchFocusRequester = remember { FocusRequester() }
     LaunchedEffect(searchOpen) {
         if (searchOpen) {
             delay(80L)
             runCatching { searchFocusRequester.requestFocus() }
+        } else {
+            globalScanHint = null
         }
+    }
+    LaunchedEffect(searchQuery) {
+        globalScanHint = null
     }
     val me = qero.user ?: return
     val subtleBorder = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
@@ -2046,22 +2053,89 @@ private fun QeroHubView(
             ) {
                 if (matchingContacts.isEmpty() && matchingChats.isEmpty() && matchingMessages.isEmpty()) {
                     item(key = "qero_search_empty") {
-                        Box(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(MiuixTheme.colorScheme.surfaceContainer)
                                 .border(1.dp, subtleBorder, RoundedCornerShape(16.dp))
                                 .padding(20.dp),
-                            contentAlignment = Alignment.Center
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = if (trimmedQuery.length < 2) "Zadej alespoň 2 znaky pro hledání ve zprávách."
-                                else "Žádné výsledky pro „$trimmedQuery“.",
+                                text = when {
+                                    trimmedQuery.length < 2 -> "Zadej alespoň 2 znaky pro hledání ve zprávách."
+                                    isScanningOlderGlobal -> "Prohledávám starší zprávy…"
+                                    globalScanHint != null -> globalScanHint.orEmpty()
+                                    else -> "V načtených zprávách nenalezeno pro „$trimmedQuery“."
+                                },
                                 fontSize = 12.5.sp,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                 textAlign = TextAlign.Center
                             )
+                            val canScanGlobal = trimmedQuery.length >= 2 && !isScanningOlderGlobal && qero.chats.any { ch ->
+                                qero.messagesByChat[ch.id] == null || qero.hasMoreByChat[ch.id] == true
+                            }
+                            if (canScanGlobal) {
+                                Surface(
+                                    modifier = Modifier.clickable {
+                                        val qLower = trimmedQuery.lowercase()
+                                        scope.launch {
+                                            isScanningOlderGlobal = true
+                                            globalScanHint = null
+                                            try {
+                                                var foundAny = false
+                                                for (ch in manager.state.value.chats) {
+                                                    if (searchQuery.trim().lowercase() != qLower) break
+                                                    if (manager.state.value.messagesByChat[ch.id] == null) {
+                                                        manager.loadInitialMessagesIfMissing(ch.id)
+                                                    }
+                                                    var pages = 0
+                                                    while (pages < 5 &&
+                                                        manager.state.value.hasMoreByChat[ch.id] == true &&
+                                                        searchQuery.trim().lowercase() == qLower
+                                                    ) {
+                                                        val msgsNow = manager.state.value.messagesByChat[ch.id].orEmpty()
+                                                        if (msgsNow.any { it.text.lowercase().contains(qLower) }) {
+                                                            foundAny = true
+                                                            break
+                                                        }
+                                                        val loaded = manager.loadOlderMessagesPage(ch.id, showErrorToast = false)
+                                                        if (!loaded) break
+                                                        pages++
+                                                    }
+                                                    if (manager.state.value.messagesByChat[ch.id].orEmpty().any { it.text.lowercase().contains(qLower) }) {
+                                                        foundAny = true
+                                                    }
+                                                }
+                                                if (!foundAny && searchQuery.trim().lowercase() == qLower) {
+                                                    globalScanHint = "Ani ve starších zprávách nenalezeno pro „$trimmedQuery“."
+                                                }
+                                            } finally {
+                                                isScanningOlderGlobal = false
+                                            }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = sem.accentBlue.copy(alpha = 0.16f)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Rounded.Search, contentDescription = null, tint = sem.accentBlue, modifier = Modifier.size(15.dp))
+                                        Text("Prohledat starší zprávy", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = sem.accentBlue)
+                                    }
+                                }
+                            } else if (isScanningOlderGlobal) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = sem.accentBlue
+                                )
+                            }
                         }
                     }
                 }
@@ -2769,8 +2843,7 @@ private fun QeroHubView(
                     Column(
                         modifier = Modifier
                             .animateItem(placementSpec = null)
-                            .width(56.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .width(62.dp)
                             .combinedClickable(
                                 onClick = {
                                     haptic("tick")
@@ -2830,7 +2903,7 @@ private fun QeroHubView(
                                     )
                                 }
                             )
-                            .padding(vertical = 2.dp),
+                            .padding(horizontal = 2.dp, vertical = 3.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
@@ -2910,7 +2983,8 @@ private fun QeroHubView(
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
                             color = if (isSelected) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
@@ -3136,6 +3210,8 @@ private fun QeroThreadView(
     var searchOpen by remember(chatId) { mutableStateOf(false) }
     var searchQuery by remember(chatId) { mutableStateOf("") }
     var searchMatchIdx by remember(chatId) { mutableIntStateOf(0) }
+    var isSearchingOlder by remember(chatId) { mutableStateOf(false) }
+    var searchExhausted by remember(chatId) { mutableStateOf(false) }
     val searchFocusRequester = remember { FocusRequester() }
     var showReaddFriendSheet by remember(chatId) { mutableStateOf(false) }
     var readdFriendCode by remember(chatId) { mutableStateOf("") }
@@ -3147,6 +3223,9 @@ private fun QeroThreadView(
         if (searchOpen) {
             delay(80L)
             runCatching { searchFocusRequester.requestFocus() }
+        } else {
+            isSearchingOlder = false
+            searchExhausted = false
         }
     }
     val searchMatches = remember(searchQuery, messages) {
@@ -3157,7 +3236,7 @@ private fun QeroThreadView(
     LaunchedEffect(searchMatches) {
         if (searchMatches.isEmpty()) {
             searchMatchIdx = 0
-        } else {
+        } else if (searchMatchIdx !in searchMatches.indices) {
             searchMatchIdx = searchMatches.lastIndex
         }
     }
@@ -3169,6 +3248,56 @@ private fun QeroThreadView(
     }
     val listState = rememberLazyListState()
     val isLoadingOlder = qero.loadingOlderByChat[chatId] == true
+
+    // Automatically scan older pages when the query isn't found in currently loaded messages
+    LaunchedEffect(searchOpen, searchQuery, chatId) {
+        val q = searchQuery.trim().lowercase()
+        searchExhausted = false
+        if (!searchOpen || q.length < 2) {
+            isSearchingOlder = false
+            return@LaunchedEffect
+        }
+        delay(350L)
+        val initialFound = manager.state.value.messagesByChat[chatId].orEmpty()
+            .filter { it.text.lowercase().contains(q) }
+        if (initialFound.isNotEmpty()) {
+            searchMatchIdx = initialFound.lastIndex
+            return@LaunchedEffect
+        }
+        if (manager.state.value.hasMoreByChat[chatId] != true) {
+            searchExhausted = true
+            return@LaunchedEffect
+        }
+        isSearchingOlder = true
+        try {
+            var safety = 0
+            while (safety < 20 && manager.state.value.hasMoreByChat[chatId] == true) {
+                safety++
+                val loaded = manager.loadOlderMessagesPage(chatId, showErrorToast = false)
+                if (!loaded) break
+                val foundNow = manager.state.value.messagesByChat[chatId].orEmpty()
+                    .filter { it.text.lowercase().contains(q) }
+                if (foundNow.isNotEmpty()) {
+                    searchMatchIdx = foundNow.lastIndex
+                    val matchId = foundNow.last().id
+                    isSearchingOlder = false
+                    val hasMoreNow = manager.state.value.hasMoreByChat[chatId] == true
+                    val foundIdx = manager.state.value.messagesByChat[chatId].orEmpty().indexOfFirst { it.id == matchId }
+                    if (foundIdx >= 0) {
+                        val targetItem = foundIdx + if (hasMoreNow) 1 else 0
+                        listState.animateScrollToItem(targetItem)
+                        highlightedMessageId = matchId
+                    }
+                    return@LaunchedEffect
+                }
+            }
+            if (manager.state.value.messagesByChat[chatId].orEmpty().none { it.text.lowercase().contains(q) }) {
+                searchExhausted = true
+            }
+        } finally {
+            isSearchingOlder = false
+        }
+    }
 
     LaunchedEffect(highlightedMessageId) {
         val id = highlightedMessageId ?: return@LaunchedEffect
@@ -4921,8 +5050,20 @@ private fun QeroThreadView(
                         )
                     }
                     if (searchQuery.isNotBlank()) {
+                        if (isSearchingOlder) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(13.dp),
+                                strokeWidth = 1.8.dp,
+                                color = sem.accentBlue
+                            )
+                        }
                         Text(
-                            text = if (searchMatches.isEmpty()) "0/0" else "${searchMatchIdx + 1}/${searchMatches.size}",
+                            text = when {
+                                isSearchingOlder -> "…"
+                                searchMatches.isEmpty() && searchExhausted -> "0/0"
+                                searchMatches.isEmpty() -> "0"
+                                else -> "${searchMatchIdx + 1}/${searchMatches.size}"
+                            },
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary
@@ -4930,13 +5071,50 @@ private fun QeroThreadView(
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowUp,
                             contentDescription = "Předchozí shoda",
-                            tint = if (searchMatches.isNotEmpty()) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.35f),
+                            tint = if (searchMatches.isNotEmpty() || (hasMore && !isSearchingOlder)) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.35f),
                             modifier = Modifier
                                 .size(20.dp)
-                                .clickable(enabled = searchMatches.isNotEmpty()) {
-                                    val nextIdx = if (searchMatchIdx > 0) searchMatchIdx - 1 else searchMatches.lastIndex
-                                    searchMatchIdx = nextIdx
-                                    jumpToQuotedMessage(searchMatches[nextIdx])
+                                .clickable(enabled = !isSearchingOlder && (searchMatches.isNotEmpty() || hasMore)) {
+                                    if (searchMatchIdx > 0 && searchMatches.isNotEmpty()) {
+                                        val nextIdx = searchMatchIdx - 1
+                                        searchMatchIdx = nextIdx
+                                        jumpToQuotedMessage(searchMatches[nextIdx])
+                                    } else if (hasMore) {
+                                        val q = searchQuery.trim().lowercase()
+                                        scope.launch {
+                                            isSearchingOlder = true
+                                            try {
+                                                val prevMatchCount = searchMatches.size
+                                                var safety = 0
+                                                var foundOlderId: String? = null
+                                                while (safety < 15 && manager.state.value.hasMoreByChat[chatId] == true) {
+                                                    safety++
+                                                    val loaded = manager.loadOlderMessagesPage(chatId, showErrorToast = false)
+                                                    if (!loaded) break
+                                                    val updatedMatches = manager.state.value.messagesByChat[chatId].orEmpty()
+                                                        .filter { it.text.lowercase().contains(q) }
+                                                    if (updatedMatches.size > prevMatchCount) {
+                                                        val newIdx = updatedMatches.size - prevMatchCount - 1
+                                                        searchMatchIdx = newIdx.coerceAtLeast(0)
+                                                        foundOlderId = updatedMatches[searchMatchIdx].id
+                                                        break
+                                                    }
+                                                }
+                                                if (foundOlderId != null) {
+                                                    isSearchingOlder = false
+                                                    jumpToQuotedMessage(foundOlderId)
+                                                } else if (searchMatches.isNotEmpty()) {
+                                                    searchMatchIdx = searchMatches.lastIndex
+                                                    jumpToQuotedMessage(searchMatches[searchMatchIdx])
+                                                }
+                                            } finally {
+                                                isSearchingOlder = false
+                                            }
+                                        }
+                                    } else if (searchMatches.isNotEmpty()) {
+                                        searchMatchIdx = searchMatches.lastIndex
+                                        jumpToQuotedMessage(searchMatches[searchMatchIdx])
+                                    }
                                 }
                         )
                         Icon(

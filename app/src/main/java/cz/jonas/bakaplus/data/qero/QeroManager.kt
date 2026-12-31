@@ -982,6 +982,24 @@ class QeroManager(
         }
     }
 
+    suspend fun loadInitialMessagesIfMissing(chatId: String): Boolean {
+        val existing = _state.value.messagesByChat[chatId]
+        if (!existing.isNullOrEmpty()) return false
+        return try {
+            val page = request("/conversations/$chatId/messages?limit=30", QeroMessagesPage.serializer())
+            _state.update { cur ->
+                val curMsgs = cur.messagesByChat[chatId].orEmpty()
+                cur.copy(
+                    messagesByChat = cur.messagesByChat + (chatId to mergeDedupeMessages(page.messages, curMsgs)),
+                    hasMoreByChat = cur.hasMoreByChat + (chatId to page.hasMore)
+                )
+            }
+            page.messages.isNotEmpty()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun getCurrentAuthToken(): String = currentToken
 
     fun resolveAttachmentUrl(attachment: QeroAttachment): String =
