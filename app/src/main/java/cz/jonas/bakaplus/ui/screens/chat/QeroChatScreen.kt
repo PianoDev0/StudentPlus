@@ -6007,31 +6007,14 @@ private fun QeroContactProfileSheet(
                 }
             }
 
-            // User badges (matches QeroContactModal.svelte)
+            // User badges (shared sleek chip across contact & own profiles)
             if (!c.deleted && c.badges.isNotEmpty()) {
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     c.badges.forEach { badge ->
-                        Row(
-                            modifier = Modifier
-                                .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(10.dp))
-                                .border(1.dp, cardBorder, RoundedCornerShape(10.dp))
-                                .padding(horizontal = 9.dp, vertical = 5.dp),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (badge.icon.isNotBlank()) {
-                                Text(badge.icon, fontSize = 12.sp)
-                            }
-                            Text(
-                                text = badge.title,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MiuixTheme.colorScheme.onSurface
-                            )
-                        }
+                        QeroBadgeChip(badge = badge, cardBorder = cardBorder)
                     }
                 }
             }
@@ -6640,6 +6623,48 @@ private fun QeroChannelSheet(
     )
 }
 
+@Composable
+private fun QeroBadgeChip(
+    badge: cz.jonas.bakaplus.data.qero.QeroBadge,
+    cardBorder: Color
+) {
+    val iconRaw = badge.icon.trim()
+    val isUrlIcon = iconRaw.startsWith("http://", ignoreCase = true) ||
+        iconRaw.startsWith("https://", ignoreCase = true)
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(10.dp))
+            .border(1.dp, cardBorder, RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (isUrlIcon) {
+            RemoteImage(
+                url = iconRaw,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(16.dp)
+            )
+        } else if (iconRaw.isNotEmpty()) {
+            Text(
+                text = iconRaw,
+                fontSize = 14.sp,
+                lineHeight = 16.sp
+            )
+        }
+        Text(
+            text = badge.title,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = MiuixTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun QeroProfileSheet(
@@ -6651,7 +6676,11 @@ private fun QeroProfileSheet(
     onDismiss: () -> Unit
 ) {
     val sem = LocalStudentColors.current
+    val ownClipboard = LocalClipboardManager.current
+    val haptic = LocalHaptic.current
     val me = qero.user ?: return
+    // 0 = Overview (mirrors QeroContactProfileSheet), 1 = Edit profile, 2 = Qero settings
+    var page by remember(show) { mutableIntStateOf(0) }
     var displayName by remember(me.name, show) { mutableStateOf(me.name) }
     var status by remember(me.status, show) { mutableStateOf(me.status) }
     var statusText by remember(me.statusText, show) { mutableStateOf(me.statusText.orEmpty()) }
@@ -6659,25 +6688,21 @@ private fun QeroProfileSheet(
     var bannerUrl by remember(me.bannerUrl, show) { mutableStateOf(me.bannerUrl) }
     var uploadingAvatar by remember { mutableStateOf(false) }
     var uploadingBanner by remember { mutableStateOf(false) }
-    var showPw by remember { mutableStateOf(false) }
-    var showNotifs by remember { mutableStateOf(false) }
-    var showSessions by remember { mutableStateOf(false) }
+    var showPw by remember(show) { mutableStateOf(false) }
+    var showNotifs by remember(show) { mutableStateOf(false) }
+    var showSessions by remember(show) { mutableStateOf(false) }
     var pendingConfirm by remember(show) { mutableStateOf<QeroConfirmState?>(null) }
     var oldPw by remember { mutableStateOf("") }
     var newPw by remember { mutableStateOf("") }
-
     var pendingCrop by remember { mutableStateOf<Pair<Uri, CropPreset>?>(null) }
 
-    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) {
-            pendingCrop = uri to CropPreset.AVATAR
-        }
-    }
+    val cardBorder = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
 
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) pendingCrop = uri to CropPreset.AVATAR
+    }
     val bannerPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) {
-            pendingCrop = uri to CropPreset.BANNER
-        }
+        if (uri != null) pendingCrop = uri to CropPreset.BANNER
     }
 
     pendingCrop?.let { (cropUri, cropPreset) ->
@@ -6736,405 +6761,758 @@ private fun QeroProfileSheet(
     }
 
     OverlayBottomSheet(show = show, backgroundColor = sem.sheetBackground, onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding()
-                .navigationBarsPadding()
-                .heightIn(max = 600.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text("Můj Qero profil", fontSize = 18.sp, fontWeight = FontWeight.Black)
-
-            // Banner + avatar editor card
-            Box(modifier = Modifier.fillMaxWidth().height(132.dp)) {
-                Box(
+        when (page) {
+            0 -> {
+                val memberSinceLabel = if (me.memberSince.isNotBlank()) formatQeroDate(me.memberSince) else ""
+                val hasStatusText = !me.statusText.isNullOrBlank()
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(96.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Brush.linearGradient(listOf(Color(0xFF2563EB), Color(0xFF8B5CF6))))
-                        .clickable(enabled = !bannerUrl.isNullOrBlank() && !uploadingBanner) {
-                            bannerUrl?.let { onPreviewImage(it, "Banner") }
-                        }
+                        .navigationBarsPadding()
+                        .heightIn(max = 640.dp)
+                        .verticalScroll(rememberScrollState(), overscrollEffect = null)
+                        .padding(bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(13.dp)
                 ) {
-                    RemoteImage(url = bannerUrl, contentDescription = "Banner", modifier = Modifier.fillMaxSize())
-                    if (uploadingBanner) {
+                    // Banner + overlapping avatar (mirrors QeroContactProfileSheet)
+                    Box(modifier = Modifier.fillMaxWidth().height(136.dp)) {
                         Box(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.45f)),
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .height(100.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Brush.linearGradient(listOf(Color(0xFF2563EB), Color(0xFF8B5CF6))))
+                                .clickable(enabled = !bannerUrl.isNullOrBlank()) {
+                                    bannerUrl?.let { onPreviewImage(it, "Banner") }
+                                }
                         ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(22.dp),
-                                strokeWidth = 2.5.dp,
-                                color = Color.White
+                            RemoteImage(url = bannerUrl, contentDescription = "Banner", modifier = Modifier.fillMaxSize())
+                            Row(
+                                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.55f))
+                                        .clickable {
+                                            haptic("tick")
+                                            manager.loadSessions()
+                                            manager.loadNotificationSettings()
+                                            page = 2
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Rounded.Settings, contentDescription = "Qero nastavení", tint = Color.White, modifier = Modifier.size(18.dp))
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.55f))
+                                        .clickable(onClick = onDismiss),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Zavřít", tint = Color.White, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(start = 10.dp)
+                        ) {
+                            QeroAvatar(
+                                name = me.name,
+                                avatarUrl = avatarUrl,
+                                size = 68.dp,
+                                status = me.status,
+                                tint = sem.accentBlue,
+                                cornerRadius = 16.dp,
+                                ringColor = sem.sheetBackground,
+                                outerBorderWidth = 3.5.dp,
+                                outerBorderColor = sem.sheetBackground,
+                                onClick = { avatarUrl?.let { onPreviewImage(it, me.name) } }
                             )
                         }
                     }
-                    Row(
-                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color.Black.copy(alpha = 0.72f))
-                                .clickable(enabled = !uploadingBanner) { bannerPicker.launch("image/*") }
-                                .padding(horizontal = 9.dp, vertical = 5.dp)
-                        ) { Text(if (uploadingBanner) "…" else "Banner", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White) }
-                        if (!bannerUrl.isNullOrBlank()) {
+
+                    // Name + online status (matches QeroContactProfileSheet)
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(me.name.ifBlank { "Qero" }, fontSize = 21.sp, fontWeight = FontWeight.Black)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color.Black.copy(alpha = 0.72f))
-                                    .clickable(enabled = !uploadingBanner) {
-                                        bannerUrl?.let { RemoteImageCache.evict(it) }
-                                        bannerUrl = null
-                                        manager.deleteBanner()
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 5.dp)
-                            ) { Text("×", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFCA5A5)) }
+                                    .size(9.dp)
+                                    .background(statusColor(me.status), CircleShape)
+                            )
+                            Text(
+                                text = me.status.label,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            )
                         }
                     }
-                }
-                Row(
-                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp),
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        QeroAvatar(
-                            name = displayName,
-                            avatarUrl = avatarUrl,
-                            size = 62.dp,
-                            status = status,
-                            cornerRadius = 15.dp,
-                            ringColor = sem.sheetBackground,
-                            outerBorderWidth = 3.5.dp,
-                            outerBorderColor = sem.sheetBackground,
-                            onClick = { avatarUrl?.let { onPreviewImage(it, displayName) } }
-                        )
-                        if (uploadingAvatar) {
-                            Box(
-                                modifier = Modifier
-                                    .size(62.dp)
-                                    .clip(RoundedCornerShape(15.dp))
-                                    .background(Color.Black.copy(alpha = 0.45f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.5.dp,
-                                    color = Color.White
-                                )
+
+                    // Badges (clean standalone row just like other users' profiles)
+                    if (me.badges.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            me.badges.forEach { badge ->
+                                QeroBadgeChip(badge = badge, cardBorder = cardBorder)
                             }
                         }
                     }
-                    Surface(
-                        modifier = Modifier.clickable(enabled = !uploadingAvatar) { avatarPicker.launch("image/*") },
-                        shape = RoundedCornerShape(8.dp),
-                        color = MiuixTheme.colorScheme.surfaceContainerHigh
-                    ) {
-                        Row(Modifier.padding(horizontal = 8.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(13.dp))
-                            Text(if (uploadingAvatar) "…" else "Profilovka", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    if (!avatarUrl.isNullOrBlank()) {
-                        Surface(
-                            modifier = Modifier.clickable(enabled = !uploadingAvatar) {
-                                avatarUrl?.let { RemoteImageCache.evict(it) }
-                                avatarUrl = null
-                                manager.deleteAvatar()
-                            },
-                            shape = RoundedCornerShape(8.dp),
-                            color = sem.danger.copy(alpha = 0.16f)
-                        ) { Text("Smazat", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = sem.danger, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) }
-                    }
-                }
-            }
 
-            QeroInput(displayName, { displayName = it }, "Zobrazované jméno (3–20 znaků)")
-            if (me.badges.isNotEmpty() || qero.accountLinked || !me.friendCode.isNullOrBlank() || me.memberSince.isNotBlank()) {
-                val ownClipboard = LocalClipboardManager.current
-                val infoBorder = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (qero.accountLinked) {
-                        Text(
-                            text = "Synchronizováno se Student+",
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF34D399),
+                    // Structured info card (mirrors QeroContactProfileSheet)
+                    if (hasStatusText || memberSinceLabel.isNotBlank() || !me.friendCode.isNullOrBlank() || qero.accountLinked) {
+                        Column(
                             modifier = Modifier
-                                .background(Color(0xFF10B981).copy(alpha = 0.14f), RoundedCornerShape(999.dp))
-                                .border(1.dp, Color(0xFF10B981).copy(alpha = 0.25f), RoundedCornerShape(999.dp))
-                                .padding(horizontal = 9.dp, vertical = 4.dp)
-                        )
-                    }
-                    if (!me.friendCode.isNullOrBlank()) {
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(MiuixTheme.colorScheme.surfaceContainer)
-                                .border(1.dp, infoBorder, RoundedCornerShape(999.dp))
-                                .clickable {
-                                    ownClipboard.setText(AnnotatedString(me.friendCode))
-                                    onNotify("Friend kód ${me.friendCode} zkopírován.", false)
-                                }
-                                .padding(horizontal = 9.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .fillMaxWidth()
+                                .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(14.dp))
+                                .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text("Kód: ${me.friendCode}", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Kopírovat", modifier = Modifier.size(11.dp), tint = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                        }
-                    }
-                    if (me.memberSince.isNotBlank()) {
-                        Text(
-                            text = "Na Qero od ${formatQeroDate(me.memberSince)}",
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier
-                                .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(999.dp))
-                                .border(1.dp, infoBorder, RoundedCornerShape(999.dp))
-                                .padding(horizontal = 9.dp, vertical = 4.dp)
-                        )
-                    }
-                    me.badges.forEach { badge ->
-                        Row(
-                            modifier = Modifier
-                                .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(999.dp))
-                                .border(1.dp, infoBorder, RoundedCornerShape(999.dp))
-                                .padding(horizontal = 9.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (badge.icon.isNotBlank()) Text(badge.icon, fontSize = 11.sp)
-                            Text(badge.title, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                QeroStatus.entries.forEach { st ->
-                    val sel = status == st
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .background(if (sel) statusColor(st).copy(alpha = 0.25f) else MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(9.dp))
-                            .border(1.dp, if (sel) statusColor(st) else Color.Transparent, RoundedCornerShape(9.dp))
-                            .clickable { status = st }
-                            .padding(vertical = 7.dp),
-                        contentAlignment = Alignment.Center
-                    ) { Text(st.shortLabel, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                }
-            }
-            QeroInput(statusText, { statusText = it }, "Vlastní status (volitelné)")
-            Button(
-                onClick = {
-                    manager.updateProfile(displayName.trim(), status, statusText.trim().ifBlank { null }, avatarUrl, bannerUrl) { ok ->
-                        if (ok) onDismiss()
-                    }
-                },
-                colors = ButtonDefaults.buttonColorsPrimary(),
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Uložit profil", color = Color.White, fontWeight = FontWeight.Bold) }
-
-            SheetActionRow(Icons.Rounded.Edit, if (showPw) "Skrýt změnu hesla" else "Změna hesla") { showPw = !showPw }
-            if (showPw) {
-                QeroInput(oldPw, { oldPw = it }, "Aktuální heslo", isPassword = true)
-                QeroInput(newPw, { newPw = it }, "Nové heslo (min. 6 znaků)", isPassword = true)
-                Surface(
-                    modifier = Modifier.fillMaxWidth().clickable(enabled = oldPw.isNotBlank() && newPw.length >= 6) {
-                        manager.changePassword(oldPw, newPw) { ok, msg ->
-                            if (ok) { oldPw = ""; newPw = ""; showPw = false }
-                            onNotify(msg ?: if (ok) "Heslo změněno" else "Změna hesla selhala", !ok)
-                        }
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    color = MiuixTheme.colorScheme.surfaceContainerHigh
-                ) { Box(Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) { Text("Změnit heslo", fontWeight = FontWeight.Bold, fontSize = 13.sp) } }
-            }
-
-            if (qero.notificationsSupported) {
-                SheetActionRow(Icons.Rounded.Notifications, "Notifikace a zařízení") {
-                    showNotifs = !showNotifs
-                    if (showNotifs) manager.loadNotificationSettings()
-                }
-                if (showNotifs) {
-                    val np = qero.notificationPreferences
-                    val isMuted = !np.mutedUntil.isNullOrBlank()
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(12.dp))
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        QeroToggleRow("Zprávy", np.messagesEnabled) {
-                            manager.updateNotificationPreferences(np.copy(messagesEnabled = it))
-                        }
-                        QeroToggleRow("Reakce", np.reactionsEnabled) {
-                            manager.updateNotificationPreferences(np.copy(reactionsEnabled = it))
-                        }
-                        QeroToggleRow("Žádosti o přátelství", np.friendRequestsEnabled) {
-                            manager.updateNotificationPreferences(np.copy(friendRequestsEnabled = it))
-                        }
-                        QeroToggleRow("Náhled textu v notifikaci", np.includePreview) {
-                            manager.updateNotificationPreferences(np.copy(includePreview = it))
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable {
-                                        if (isMuted) {
-                                            manager.updateNotificationPreferences(np.copy(mutedUntil = null), clearMute = true)
-                                        } else {
-                                            val until = java.time.LocalDateTime.now().plusHours(1).toString().substringBefore('.')
-                                            manager.updateNotificationPreferences(np.copy(mutedUntil = until))
-                                        }
-                                    },
-                                shape = RoundedCornerShape(9.dp),
-                                color = if (isMuted) Color(0xFFF59E0B).copy(alpha = 0.22f) else MiuixTheme.colorScheme.surfaceContainerHigh
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = if (isMuted) Icons.Rounded.Notifications else Icons.Rounded.NotificationsOff,
-                                        contentDescription = null,
-                                        tint = if (isMuted) Color(0xFFF59E0B) else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(Modifier.width(5.dp))
+                            if (hasStatusText) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
-                                        text = if (isMuted) "Zrušit ztišení" else "Ztišit na 1 h",
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold
+                                        text = "STAVOVÁ ZPRÁVA",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Black,
+                                        letterSpacing = 0.6.sp,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.72f)
+                                    )
+                                    Text(
+                                        text = me.statusText.orEmpty(),
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MiuixTheme.colorScheme.onSurface
                                     )
                                 }
                             }
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable { manager.registerCurrentPushDevice() },
-                                shape = RoundedCornerShape(9.dp),
-                                color = sem.accentBlue.copy(alpha = 0.18f)
-                            ) {
-                                Box(Modifier.padding(vertical = 8.dp, horizontal = 8.dp), contentAlignment = Alignment.Center) {
-                                    Text("Registrovat mobil", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = sem.accentBlue)
-                                }
-                            }
-                        }
-                        if (qero.notificationDevices.isNotEmpty()) {
-                            qero.notificationDevices.forEach { d ->
+                            if (!me.friendCode.isNullOrBlank()) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(8.dp))
-                                        .padding(horizontal = 9.dp, vertical = 6.dp),
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            haptic("tick")
+                                            ownClipboard.setText(AnnotatedString(me.friendCode))
+                                            onNotify("Friend kód ${me.friendCode} zkopírován.", false)
+                                        }
+                                        .padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = "KÓD PŘÍTELE",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Black,
+                                            letterSpacing = 0.6.sp,
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.72f)
+                                        )
+                                        Text(
+                                            text = me.friendCode,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Black,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = MiuixTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MiuixTheme.colorScheme.surfaceContainerHigh),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.ContentCopy,
+                                            contentDescription = "Kopírovat kód",
+                                            modifier = Modifier.size(16.dp),
+                                            tint = MiuixTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                            if (memberSinceLabel.isNotBlank()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "NA QERO OD",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Black,
+                                        letterSpacing = 0.6.sp,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.72f)
+                                    )
+                                    Text(
+                                        text = memberSinceLabel,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MiuixTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                            if (qero.accountLinked) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "PROPOJENÍ",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Black,
+                                        letterSpacing = 0.6.sp,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.72f)
+                                    )
+                                    Text(
+                                        text = "Synchronizováno se Student+",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF34D399)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Big primary actions
+                    Button(
+                        onClick = {
+                            haptic("tick")
+                            page = 1
+                        },
+                        colors = ButtonDefaults.buttonColorsPrimary(),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Edit, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            Text("Upravit profil", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(14.dp))
+                            .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
+                            .clickable {
+                                haptic("tick")
+                                manager.loadSessions()
+                                manager.loadNotificationSettings()
+                                page = 2
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Settings,
+                            contentDescription = null,
+                            tint = MiuixTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Qero nastavení", fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "Heslo, notifikace, relace a odhlášení",
+                                fontSize = 11.5.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            )
+                        }
+                        Icon(
+                            Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.6f),
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+            }
+
+            1 -> {
+                // Dedicated Edit Profile view with comfortable large buttons
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .imePadding()
+                        .navigationBarsPadding()
+                        .heightIn(max = 640.dp)
+                        .verticalScroll(rememberScrollState(), overscrollEffect = null)
+                        .padding(bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(MiuixTheme.colorScheme.surfaceContainer)
+                                .clickable { page = 0 },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Zpět", modifier = Modifier.size(19.dp))
+                        }
+                        Text("Upravit profil", fontSize = 19.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
+                    }
+
+                    // Preview banner + avatar
+                    Box(modifier = Modifier.fillMaxWidth().height(132.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(98.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Brush.linearGradient(listOf(Color(0xFF2563EB), Color(0xFF8B5CF6))))
+                                .clickable(enabled = !uploadingBanner) { bannerPicker.launch("image/*") }
+                        ) {
+                            RemoteImage(url = bannerUrl, contentDescription = "Banner", modifier = Modifier.fillMaxSize())
+                            if (uploadingBanner) {
+                                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp, color = Color.White)
+                                }
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(start = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            QeroAvatar(
+                                name = displayName,
+                                avatarUrl = avatarUrl,
+                                size = 66.dp,
+                                status = status,
+                                tint = sem.accentBlue,
+                                cornerRadius = 16.dp,
+                                ringColor = sem.sheetBackground,
+                                outerBorderWidth = 3.5.dp,
+                                outerBorderColor = sem.sheetBackground,
+                                onClick = { if (!uploadingAvatar) avatarPicker.launch("image/*") }
+                            )
+                            if (uploadingAvatar) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(66.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color.Black.copy(alpha = 0.45f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp, color = Color.White)
+                                }
+                            }
+                        }
+                    }
+
+                    // Large comfortable media action buttons
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 42.dp)
+                                .clickable(enabled = !uploadingAvatar) { avatarPicker.launch("image/*") },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MiuixTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (uploadingAvatar) "Nahrávám…" else "Změnit fotku", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 42.dp)
+                                .clickable(enabled = !uploadingBanner) { bannerPicker.launch("image/*") },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MiuixTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (uploadingBanner) "Nahrávám…" else "Změnit banner", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    if (!avatarUrl.isNullOrBlank() || !bannerUrl.isNullOrBlank()) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (!avatarUrl.isNullOrBlank()) {
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable(enabled = !uploadingAvatar) {
+                                            pendingConfirm = QeroConfirmState(
+                                                title = "Smazat profilovku?",
+                                                message = "Vrátí se zpět výchozí avatar s iniciály.",
+                                                confirmLabel = "Smazat",
+                                                onConfirm = {
+                                                    avatarUrl?.let { RemoteImageCache.evict(it) }
+                                                    avatarUrl = null
+                                                    manager.deleteAvatar()
+                                                }
+                                            )
+                                        },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = sem.danger.copy(alpha = 0.14f)
+                                ) {
+                                    Box(Modifier.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
+                                        Text("Odebrat fotku", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = sem.danger)
+                                    }
+                                }
+                            }
+                            if (!bannerUrl.isNullOrBlank()) {
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable(enabled = !uploadingBanner) {
+                                            pendingConfirm = QeroConfirmState(
+                                                title = "Smazat banner?",
+                                                message = "Vrátí se výchozí barevný přechod.",
+                                                confirmLabel = "Smazat",
+                                                onConfirm = {
+                                                    bannerUrl?.let { RemoteImageCache.evict(it) }
+                                                    bannerUrl = null
+                                                    manager.deleteBanner()
+                                                }
+                                            )
+                                        },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = sem.danger.copy(alpha = 0.14f)
+                                ) {
+                                    Box(Modifier.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
+                                        Text("Odebrat banner", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = sem.danger)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    QeroInput(displayName, { displayName = it }, "Zobrazované jméno (3–20 znaků)")
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        QeroStatus.entries.forEach { st ->
+                            val sel = status == st
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 40.dp)
+                                    .background(if (sel) statusColor(st).copy(alpha = 0.25f) else MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(11.dp))
+                                    .border(1.dp, if (sel) statusColor(st) else Color.Transparent, RoundedCornerShape(11.dp))
+                                    .clickable { status = st }
+                                    .padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center
+                            ) { Text(st.shortLabel, fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
+                        }
+                    }
+                    QeroInput(statusText, { statusText = it }, "Vlastní status (volitelné)")
+
+                    Button(
+                        onClick = {
+                            manager.updateProfile(displayName.trim(), status, statusText.trim().ifBlank { null }, avatarUrl, bannerUrl) { ok ->
+                                if (ok) page = 0
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColorsPrimary(),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) { Text("Uložit změny", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold) }
+                }
+            }
+
+            else -> {
+                // Dedicated Qero Settings view (password, notifications, sessions, logout)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .imePadding()
+                        .navigationBarsPadding()
+                        .heightIn(max = 640.dp)
+                        .verticalScroll(rememberScrollState(), overscrollEffect = null)
+                        .padding(bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(MiuixTheme.colorScheme.surfaceContainer)
+                                .clickable { page = 0 },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Zpět", modifier = Modifier.size(19.dp))
+                        }
+                        Text("Qero nastavení", fontSize = 19.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
+                    }
+
+                    SheetActionRow(Icons.Rounded.Lock, if (showPw) "Skrýt změnu hesla" else "Změna hesla") { showPw = !showPw }
+                    if (showPw) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(14.dp))
+                                .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            QeroInput(oldPw, { oldPw = it }, "Aktuální heslo", isPassword = true)
+                            QeroInput(newPw, { newPw = it }, "Nové heslo (min. 6 znaků)", isPassword = true)
+                            Button(
+                                onClick = {
+                                    manager.changePassword(oldPw, newPw) { ok, msg ->
+                                        if (ok) { oldPw = ""; newPw = ""; showPw = false }
+                                        onNotify(msg ?: if (ok) "Heslo změněno" else "Změna hesla selhala", !ok)
+                                    }
+                                },
+                                enabled = oldPw.isNotBlank() && newPw.length >= 6,
+                                colors = ButtonDefaults.buttonColorsPrimary(),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                            ) {
+                                Text("Změnit heslo", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = Color.White)
+                            }
+                        }
+                    }
+
+                    if (qero.notificationsSupported) {
+                        SheetActionRow(Icons.Rounded.Notifications, "Notifikace a zařízení") {
+                            showNotifs = !showNotifs
+                            if (showNotifs) manager.loadNotificationSettings()
+                        }
+                        if (showNotifs) {
+                            val np = qero.notificationPreferences
+                            val isMuted = !np.mutedUntil.isNullOrBlank()
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(14.dp))
+                                    .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                QeroToggleRow("Zprávy", np.messagesEnabled) {
+                                    manager.updateNotificationPreferences(np.copy(messagesEnabled = it))
+                                }
+                                QeroToggleRow("Reakce", np.reactionsEnabled) {
+                                    manager.updateNotificationPreferences(np.copy(reactionsEnabled = it))
+                                }
+                                QeroToggleRow("Žádosti o přátelství", np.friendRequestsEnabled) {
+                                    manager.updateNotificationPreferences(np.copy(friendRequestsEnabled = it))
+                                }
+                                QeroToggleRow("Náhled textu v notifikaci", np.includePreview) {
+                                    manager.updateNotificationPreferences(np.copy(includePreview = it))
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Surface(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 42.dp)
+                                            .clickable {
+                                                if (isMuted) {
+                                                    manager.updateNotificationPreferences(np.copy(mutedUntil = null), clearMute = true)
+                                                } else {
+                                                    val until = java.time.LocalDateTime.now().plusHours(1).toString().substringBefore('.')
+                                                    manager.updateNotificationPreferences(np.copy(mutedUntil = until))
+                                                }
+                                            },
+                                        shape = RoundedCornerShape(11.dp),
+                                        color = if (isMuted) Color(0xFFF59E0B).copy(alpha = 0.22f) else MiuixTheme.colorScheme.surfaceContainerHigh
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(vertical = 9.dp, horizontal = 10.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isMuted) Icons.Rounded.Notifications else Icons.Rounded.NotificationsOff,
+                                                contentDescription = null,
+                                                tint = if (isMuted) Color(0xFFF59E0B) else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(Modifier.width(5.dp))
+                                            Text(
+                                                text = if (isMuted) "Zrušit ztišení" else "Ztišit na 1 h",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 42.dp)
+                                            .clickable { manager.registerCurrentPushDevice() },
+                                        shape = RoundedCornerShape(11.dp),
+                                        color = sem.accentBlue.copy(alpha = 0.18f)
+                                    ) {
+                                        Box(Modifier.padding(vertical = 9.dp, horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                                            Text("Registrovat mobil", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = sem.accentBlue)
+                                        }
+                                    }
+                                }
+                                if (qero.notificationDevices.isNotEmpty()) {
+                                    qero.notificationDevices.forEach { d ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(
+                                                    text = d.deviceName?.ifBlank { d.platform } ?: d.platform,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                Text(d.platform, fontSize = 10.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                            }
+                                            Text(
+                                                text = "Odebrat",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = sem.danger,
+                                                modifier = Modifier.clickable { manager.unregisterNotificationDevice(d.id) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    SheetActionRow(Icons.Rounded.Settings, "Aktivní relace (${qero.sessions.size})") {
+                        showSessions = !showSessions
+                        if (showSessions) manager.loadSessions()
+                    }
+                    if (showSessions) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(14.dp))
+                                .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            qero.sessions.forEach { s ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))
+                                        .padding(10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(Modifier.weight(1f)) {
                                         Text(
-                                            text = d.deviceName?.ifBlank { d.platform } ?: d.platform,
-                                            fontSize = 11.5.sp,
+                                            text = if (s.current) "Toto zařízení" else s.userAgent?.take(36).orEmpty().ifBlank { "Relace" },
+                                            fontSize = 12.5.sp,
                                             fontWeight = FontWeight.SemiBold
                                         )
-                                        Text(d.platform, fontSize = 9.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                        Text(
+                                            text = formatQeroDate(s.lastUsedAt.ifBlank { s.createdAt }),
+                                            fontSize = 11.sp,
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                        )
                                     }
-                                    Text(
-                                        text = "Odebrat",
-                                        fontSize = 11.sp,
-                                        color = sem.danger,
-                                        modifier = Modifier.clickable { manager.unregisterNotificationDevice(d.id) }
-                                    )
+                                    if (!s.current) {
+                                        Text(
+                                            text = "Odhlásit",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = sem.danger,
+                                            modifier = Modifier.clickable {
+                                                pendingConfirm = QeroConfirmState(
+                                                    title = "Odhlásit zařízení?",
+                                                    message = "Relace bude okamžitě ukončena.",
+                                                    confirmLabel = "Odhlásit",
+                                                    onConfirm = { manager.revokeSession(s.id) }
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            if (qero.sessions.any { !it.current }) {
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 42.dp)
+                                        .clickable {
+                                            pendingConfirm = QeroConfirmState(
+                                                title = "Odhlásit ostatní zařízení?",
+                                                message = "Všechny aktivní relace kromě tohoto zařízení budou ukončeny.",
+                                                confirmLabel = "Odhlásit vše",
+                                                onConfirm = { manager.revokeOtherSessions() }
+                                            )
+                                        },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = sem.danger.copy(alpha = 0.14f)
+                                ) {
+                                    Box(Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "Odhlásit všechna ostatní zařízení",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = sem.danger
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
-                }
-            }
 
-            SheetActionRow(Icons.Rounded.Settings, "Aktivní relace (${qero.sessions.size})") {
-                showSessions = !showSessions
-                if (showSessions) manager.loadSessions()
-            }
-            if (showSessions) {
-                qero.sessions.forEach { s ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(10.dp)).padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Spacer(Modifier.height(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(sem.danger.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                            .border(1.dp, sem.danger.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                            .clickable {
+                                pendingConfirm = QeroConfirmState(
+                                    title = "Odhlásit z Qero?",
+                                    message = "Budeš odhlášen(a) ze svého Qero účtu v této aplikaci.",
+                                    confirmLabel = "Odhlásit",
+                                    onConfirm = {
+                                        onDismiss()
+                                        manager.logout()
+                                    }
+                                )
+                            }
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(if (s.current) "Toto zařízení" else s.userAgent?.take(36).orEmpty().ifBlank { "Relace" }, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            Text(formatQeroDate(s.lastUsedAt.ifBlank { s.createdAt }), fontSize = 10.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                        }
-                        if (!s.current) {
-                            Text(
-                                text = "Odhlásit",
-                                fontSize = 11.5.sp,
-                                color = sem.danger,
-                                modifier = Modifier.clickable {
-                                    pendingConfirm = QeroConfirmState(
-                                        title = "Odhlásit zařízení?",
-                                        message = "Relace bude okamžitě ukončena.",
-                                        confirmLabel = "Odhlásit",
-                                        onConfirm = { manager.revokeSession(s.id) }
-                                    )
-                                }
-                            )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = sem.danger, modifier = Modifier.size(18.dp))
+                            Text("Odhlásit z Qero", color = sem.danger, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-                }
-                if (qero.sessions.any { !it.current }) {
-                    Text(
-                        text = "Odhlásit všechna ostatní zařízení",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = sem.danger,
-                        modifier = Modifier.clickable {
-                            pendingConfirm = QeroConfirmState(
-                                title = "Odhlásit ostatní zařízení?",
-                                message = "Všechny aktivní relace kromě tohoto zařízení budou ukončeny.",
-                                confirmLabel = "Odhlásit vše",
-                                onConfirm = { manager.revokeOtherSessions() }
-                            )
-                        }.padding(vertical = 4.dp)
-                    )
-                }
-            }
-
-            Box(
-                modifier = Modifier.fillMaxWidth().background(sem.danger.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
-                    .clickable {
-                        pendingConfirm = QeroConfirmState(
-                            title = "Odhlásit z Qero?",
-                            message = "Budeš odhlášen(a) ze svého Qero účtu v této aplikaci.",
-                            confirmLabel = "Odhlásit",
-                            onConfirm = {
-                                onDismiss()
-                                manager.logout()
-                            }
-                        )
-                    }
-                    .padding(vertical = 11.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = sem.danger, modifier = Modifier.size(16.dp))
-                    Text("Odhlásit z Qero", color = sem.danger, fontWeight = FontWeight.Bold)
                 }
             }
         }
