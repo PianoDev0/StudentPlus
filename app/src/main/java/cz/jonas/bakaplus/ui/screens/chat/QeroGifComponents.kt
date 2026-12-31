@@ -93,40 +93,42 @@ private object QeroGifCache {
     private fun cacheDir(context: Context): File = File(context.cacheDir, "qero_gifs").apply { mkdirs() }
 
     suspend fun fetchToFile(context: Context, url: String, authToken: String?): File? =
-        fetchSemaphore.withPermit {
-            val file = File(cacheDir(context), "${keyFor(url)}.gif")
-            if (file.exists() && file.length() > 0L) return@withPermit file
-            val temp = File(cacheDir(context), "${keyFor(url)}.part")
-            try {
-                val base = (context.applicationContext as? StudentNativeApp)?.httpClient ?: OkHttpClient()
-                val client = base.newBuilder()
-                    .connectTimeout(6, TimeUnit.SECONDS)
-                    .readTimeout(20, TimeUnit.SECONDS)
-                    .callTimeout(30, TimeUnit.SECONDS)
-                    .build()
-                val reqBuilder = Request.Builder().url(url).get()
-                if (!authToken.isNullOrBlank()) {
-                    reqBuilder.header("Authorization", "Bearer $authToken")
-                }
-                client.newCall(reqBuilder.build()).execute().use { resp ->
-                    if (!resp.isSuccessful) return@withPermit null
-                    resp.body.byteStream().use { input ->
-                        FileOutputStream(temp).use { output -> input.copyTo(output, 16 * 1024) }
+        withContext(Dispatchers.IO) {
+            fetchSemaphore.withPermit {
+                val file = File(cacheDir(context), "${keyFor(url)}.gif")
+                if (file.exists() && file.length() > 0L) return@withPermit file
+                val temp = File(cacheDir(context), "${keyFor(url)}.part")
+                try {
+                    val base = (context.applicationContext as? StudentNativeApp)?.httpClient ?: OkHttpClient()
+                    val client = base.newBuilder()
+                        .connectTimeout(6, TimeUnit.SECONDS)
+                        .readTimeout(20, TimeUnit.SECONDS)
+                        .callTimeout(30, TimeUnit.SECONDS)
+                        .build()
+                    val reqBuilder = Request.Builder().url(url).get()
+                    if (!authToken.isNullOrBlank()) {
+                        reqBuilder.header("Authorization", "Bearer $authToken")
                     }
-                }
-                if (temp.length() <= 0L) {
+                    client.newCall(reqBuilder.build()).execute().use { resp ->
+                        if (!resp.isSuccessful) return@withPermit null
+                        resp.body.byteStream().use { input ->
+                            FileOutputStream(temp).use { output -> input.copyTo(output, 16 * 1024) }
+                        }
+                    }
+                    if (temp.length() <= 0L) {
+                        temp.delete()
+                        return@withPermit null
+                    }
+                    if (file.exists()) file.delete()
+                    if (!temp.renameTo(file)) {
+                        temp.copyTo(file, overwrite = true)
+                        temp.delete()
+                    }
+                    file
+                } catch (_: Exception) {
                     temp.delete()
-                    return@withPermit null
+                    null
                 }
-                if (file.exists()) file.delete()
-                if (!temp.renameTo(file)) {
-                    temp.copyTo(file, overwrite = true)
-                    temp.delete()
-                }
-                file
-            } catch (_: Exception) {
-                temp.delete()
-                null
             }
         }
 }

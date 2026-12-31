@@ -111,6 +111,7 @@ class QeroManager(
     private var skipNextWsConnectedRefresh: Boolean = false
     private var lastSyncedBackendToken: String = ""
     private var studentUserId: String? = null
+    val currentStudentUserId: String? get() = studentUserId
     private var studentSessionToken: String = ""
     private var isGuestAccount: Boolean = true
     private var currentToken: String = ""
@@ -461,9 +462,29 @@ class QeroManager(
         backgroundDisconnectJob = null
         val online = networkMonitor.checkOnlineNow()
         if (!online) {
-            _state.update { it.copy(isOffline = true) }
+            // Re-check after a short grace window instead of flashing fake offline during Doze/resume wake-up.
+            offlineDebounceJob?.cancel()
+            offlineDebounceJob = scope.launch {
+                delay(1800L)
+                if (networkMonitor.checkOnlineNow()) {
+                    _state.update { it.copy(isOffline = false) }
+                    if (isAppInForeground) {
+                        if (_state.value.isAuthenticated && currentToken.isNotBlank()) {
+                            stomp.resumeIfOnline()
+                            if (_state.value.wsState == QeroWsState.DISCONNECTED) connectWs()
+                        } else {
+                            retryIfPending()
+                        }
+                    }
+                } else {
+                    _state.update { it.copy(isOffline = true) }
+                    scheduleAutoReconnect()
+                }
+            }
             return
         }
+        offlineDebounceJob?.cancel()
+        offlineDebounceJob = null
         if (_state.value.isOffline) {
             _state.update { it.copy(isOffline = false) }
         }
@@ -884,7 +905,7 @@ class QeroManager(
         }
         scope.launch {
             try {
-                val page = request("/conversations/$chatId/messages?limit=30", QeroMessagesPage.serializer())
+                val page = request("/conversations/$chatId/messages?limit=40", QeroMessagesPage.serializer())
                 _state.update { s ->
                     val existing = s.messagesByChat[chatId].orEmpty()
                     val merged = mergeDedupeMessages(existing, page.messages)
@@ -941,7 +962,7 @@ class QeroManager(
         _state.update { it.copy(loadingOlderByChat = it.loadingOlderByChat + (chatId to true)) }
         return try {
             val encodedBefore = URLEncoder.encode(oldest.createdAt, "UTF-8")
-            val page = request("/conversations/$chatId/messages?limit=30&before=$encodedBefore", QeroMessagesPage.serializer())
+            val page = request("/conversations/$chatId/messages?limit=40&before=$encodedBefore", QeroMessagesPage.serializer())
             val prevCount = _state.value.messagesByChat[chatId]?.size ?: 0
             _state.update { cur ->
                 val currentMsgs = cur.messagesByChat[chatId].orEmpty()
@@ -959,6 +980,24 @@ class QeroManager(
             false
         } finally {
             _state.update { it.copy(loadingOlderByChat = it.loadingOlderByChat + (chatId to false)) }
+        }
+    }
+
+    suspend fun loadInitialMessagesIfMissing(chatId: String): Boolean {
+        val existing = _state.value.messagesByChat[chatId]
+        if (!existing.isNullOrEmpty()) return false
+        return try {
+            val page = request("/conversations/$chatId/messages?limit=30", QeroMessagesPage.serializer())
+            _state.update { cur ->
+                val curMsgs = cur.messagesByChat[chatId].orEmpty()
+                cur.copy(
+                    messagesByChat = cur.messagesByChat + (chatId to mergeDedupeMessages(page.messages, curMsgs)),
+                    hasMoreByChat = cur.hasMoreByChat + (chatId to page.hasMore)
+                )
+            }
+            page.messages.isNotEmpty()
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -1114,6 +1153,36 @@ class QeroManager(
             } catch (e: Exception) {
                 onToast(e.message ?: "Žádost se nepodařilo odeslat.", true)
                 onDone(false)
+            }
+        }
+    }
+
+    fun sendFriendRequestByContactId(contactId: String, onDone: (ok: Boolean, needsCodeFallback: Boolean) -> Unit = { _, _ -> }) {
+        val clean = contactId.trim()
+        if (clean.isBlank()) return
+        scope.launch {
+            try {
+                val req = request(
+                    "/friends/requests",
+                    QeroFriendRequest.serializer(),
+                    method = "POST",
+                    bodyJson = JSONObject().put("contactId", clean).toString()
+                )
+                _state.update { s ->
+                    s.copy(outgoingRequests = listOf(req) + s.outgoingRequests.filter { it.id != req.id })
+                }
+                onToast("Žádost o přátelství odeslána.", false)
+                onDone(true, false)
+            } catch (e: Exception) {
+                val msg = e.message.orEmpty()
+                val olderServerNeedsCode = msg.contains("kód", ignoreCase = true) ||
+                    msg.contains("code", ignoreCase = true) ||
+                    msg.contains("blank", ignoreCase = true) ||
+                    msg.contains("must not", ignoreCase = true)
+                if (!olderServerNeedsCode) {
+                    onToast(msg.ifBlank { "Žádost se nepodařilo odeslat." }, true)
+                }
+                onDone(false, olderServerNeedsCode)
             }
         }
     }
@@ -1342,7 +1411,7 @@ class QeroManager(
         if (current.originalQuality == originalQuality) return
         val uriStr = current.localUri ?: return
         if (originalQuality && current.originalSizeBytes > QeroAttachmentCompressor.MAX_IMAGE_ORIGINAL_BYTES) {
-            onToast("Originální obrázek přesahuje limit 15 MB.", true)
+            onToast("HD obrázek přesahuje limit 15 MB.", true)
             return
         }
         if (!networkMonitor.checkOnlineNow()) {
@@ -2638,6 +2707,11 @@ class QeroManager(
             if (url.isNotBlank()) chatAvatarMap[ch.id] = url
         }
         cz.jonas.bakaplus.notifications.QeroNotificationHelper.saveChatAvatarMap(settings.prefs, chatAvatarMap)
+        cz.jonas.bakaplus.notifications.QeroNotificationHelper.saveChatOwners(
+            settings.prefs,
+            studentUserId,
+            chats.map { it.id }
+        )
     }
 
     private fun markLocalChatNotificationsRead(chatId: String) {

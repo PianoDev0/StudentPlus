@@ -112,26 +112,42 @@ class NetworkMonitor(context: Context) {
     @Suppress("DEPRECATION")
     fun checkOnlineNow(excluding: Network? = null): Boolean {
         val cm = connectivityManager ?: return true
-        val net = cm.activeNetwork ?: return false
-        if (excluding != null && net == excluding) return false
-        val caps = cm.getNetworkCapabilities(net) ?: return false
-        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return false
-        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)) return false
-        if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)) return false
-        // Always check VPN before VALIDATED because Android can keep VALIDATED cached on a VPN after Wi-Fi/data are turned off.
-        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
-            return cm.allNetworks.any { other ->
-                other != net && other != excluding && runCatching {
-                    val otherCaps = cm.getNetworkCapabilities(other) ?: return@any false
-                    !otherCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
-                        otherCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                        otherCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED) &&
-                        !otherCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
-                }.getOrDefault(false)
+        val net = cm.activeNetwork
+        if (net != null && net != excluding) {
+            val caps = cm.getNetworkCapabilities(net)
+            if (caps != null &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
+            ) {
+                // Always check VPN before returning online because Android can keep VALIDATED cached on a VPN after Wi-Fi/data are turned off.
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                    return hasUsableNonVpnNetwork(cm, excluding, skipNetwork = net)
+                }
+                if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED) ||
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                ) {
+                    return true
+                }
             }
         }
-        // Treat INTERNET + NOT_SUSPENDED (non-captive) as online so transient VALIDATED flickers on Doze/resume never trigger fake offline states.
-        return true
+        // Fallback across allNetworks so brief activeNetwork=null flickers during Doze/resume or handoffs do not report fake offline.
+        return hasUsableNonVpnNetwork(cm, excluding, skipNetwork = null)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun hasUsableNonVpnNetwork(
+        cm: ConnectivityManager,
+        excluding: Network?,
+        skipNetwork: Network?
+    ): Boolean = cm.allNetworks.any { other ->
+        other != skipNetwork && other != excluding && runCatching {
+            val otherCaps = cm.getNetworkCapabilities(other) ?: return@any false
+            !otherCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                otherCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                !otherCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) &&
+                (otherCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED) ||
+                    otherCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+        }.getOrDefault(false)
     }
 
     companion object {

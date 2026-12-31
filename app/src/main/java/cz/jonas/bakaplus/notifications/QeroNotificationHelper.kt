@@ -49,6 +49,7 @@ object QeroNotificationHelper {
     const val PREF_MUTED_CONTACTS = "qero_muted_contact_ids"
     const val PREF_MUTED_CHATS = "qero_muted_chat_ids"
     const val PREF_CHAT_AVATARS = "qero_chat_avatars"
+    const val PREF_CHAT_OWNERS = "qero_chat_owners"
     private const val AVATAR_SIZE_PX = 128
 
     @Volatile
@@ -64,11 +65,36 @@ object QeroNotificationHelper {
     )
 
     fun saveChatAvatarMap(prefs: android.content.SharedPreferences, map: Map<String, String>) {
-        val obj = JSONObject()
+        val obj = runCatching {
+            JSONObject(prefs.getString(PREF_CHAT_AVATARS, null).orEmpty().ifBlank { "{}" })
+        }.getOrDefault(JSONObject())
         for ((k, v) in map) {
             if (k.isNotBlank() && v.isNotBlank()) obj.put(k, v)
         }
         prefs.edit().putString(PREF_CHAT_AVATARS, obj.toString()).apply()
+    }
+
+    /**
+     * Records which central Student+ userId owns each Qero chatId so tapping a Qero notification
+     * can switch to the right Student+ account even when the push payload omits userId.
+     */
+    fun saveChatOwners(prefs: android.content.SharedPreferences, userId: String?, chatIds: List<String>) {
+        val cleanUid = userId?.trim().orEmpty()
+        if (cleanUid.isEmpty() || chatIds.isEmpty()) return
+        val obj = runCatching {
+            JSONObject(prefs.getString(PREF_CHAT_OWNERS, null).orEmpty().ifBlank { "{}" })
+        }.getOrDefault(JSONObject())
+        for (cid in chatIds) {
+            if (cid.isNotBlank()) obj.put(cid, cleanUid)
+        }
+        prefs.edit().putString(PREF_CHAT_OWNERS, obj.toString()).apply()
+    }
+
+    fun lookupChatOwnerUserId(context: Context, chatId: String): String? {
+        if (chatId.isBlank()) return null
+        val prefs = context.applicationContext.getSharedPreferences("BakaPlusPrefs", Context.MODE_PRIVATE)
+        val raw = prefs.getString(PREF_CHAT_OWNERS, null)?.takeIf { it.isNotBlank() } ?: return null
+        return runCatching { JSONObject(raw).optString(chatId).trim() }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
     private fun lookupChatAvatarUrl(context: Context, chatId: String): String? {
@@ -215,13 +241,27 @@ object QeroNotificationHelper {
         return senderName to conversationTitle
     }
 
-    fun buildContentPendingIntent(context: Context, chatId: String, notifId: Int = notificationIdForChat(chatId)): PendingIntent {
+    fun buildContentPendingIntent(
+        context: Context,
+        chatId: String,
+        notifId: Int = notificationIdForChat(chatId),
+        messageId: String? = null,
+        userId: String? = null
+    ): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             putExtra("targetTab", "chat")
             putExtra("type", "qero")
             putExtra("qeroType", "MESSAGE")
             putExtra(EXTRA_CHAT_ID, chatId)
+            val cleanMsgId = messageId?.trim().orEmpty()
+            if (cleanMsgId.isNotEmpty()) {
+                putExtra("messageId", cleanMsgId)
+            }
+            val cleanUid = userId?.trim().orEmpty()
+            if (cleanUid.isNotEmpty()) {
+                putExtra("userId", cleanUid)
+            }
         }
         return PendingIntent.getActivity(
             context,

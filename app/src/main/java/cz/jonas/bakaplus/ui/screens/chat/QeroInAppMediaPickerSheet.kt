@@ -364,7 +364,7 @@ fun QeroInAppMediaPickerSheet(
                 }
             }
 
-            // Original quality toggle row
+            // HD quality toggle row (for images up to 15 MB)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -375,16 +375,37 @@ fun QeroInAppMediaPickerSheet(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                    Text(
-                        text = "Originální kvalita obrázků (do 15 MB)",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(
+                                    if (originalQuality) sem.accentBlue
+                                    else MiuixTheme.colorScheme.surfaceContainerHighest
+                                )
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                text = "HD",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Black,
+                                color = if (originalQuality) Color.White else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            )
+                        }
+                        Text(
+                            text = "Fotky ve vysoké kvalitě (do 15 MB)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                     Text(
                         text = if (originalQuality) {
-                            "Zachová plné rozlišení i EXIF metadata."
+                            "Odešle fotky do 15 MB bez zmenšení včetně EXIF."
                         } else {
-                            "Videa i velké fotky se automaticky zmenší."
+                            "Zmenší fotky i videa, ale zachová EXIF metadata."
                         },
                         fontSize = 10.5.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
