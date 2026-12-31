@@ -589,25 +589,54 @@ class EdupageDirectClient(
             }.getOrElse { URLDecoder.decode(raw, "UTF-8") }
         }
         val url = if (decoded.startsWith("http")) decoded else "$baseUrl${if (decoded.startsWith("/")) "" else "/"}$decoded"
-        withContext(Dispatchers.IO) {
-            val req = Request.Builder()
-                .url(url)
-                .get()
-                .header("User-Agent", MOBILE_USER_AGENT)
-                .header("Cookie", "ESID=${session.esid}")
-                .build()
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) throw IllegalStateException("Chyba stažení přílohy (HTTP ${resp.code})")
-                reader(resp.header("Content-Type"), resp.header("Content-Disposition"), resp.body.byteStream())
+        executeAttachmentDownload(accountId, session, url, retryOnAuth = true, reader = reader)
+    }
+
+    private suspend fun <T> executeAttachmentDownload(
+        accountId: String,
+        session: EdupageDirectSession,
+        url: String,
+        retryOnAuth: Boolean,
+        reader: (contentType: String?, contentDisposition: String?, stream: InputStream) -> T
+    ): T = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url(url)
+            .get()
+            .header("User-Agent", MOBILE_USER_AGENT)
+            .header("Cookie", "ESID=${session.esid}")
+            .build()
+        var needsRefresh = false
+        val result: T? = httpClient.newCall(req).execute().use { resp ->
+            val ct = resp.header("Content-Type").orEmpty()
+            if ((resp.code == 401 || resp.code == 403 || (resp.isSuccessful && ct.contains("text/html", ignoreCase = true))) && retryOnAuth) {
+                needsRefresh = true
+                return@use null
             }
+            if (!resp.isSuccessful) throw IllegalStateException("Chyba stažení přílohy (HTTP ${resp.code})")
+            reader(resp.header("Content-Type"), resp.header("Content-Disposition"), resp.body.byteStream())
         }
+        if (needsRefresh) {
+            val refreshed = refreshSession(accountId, session, force = true)
+                ?: throw IllegalStateException("Přímá EduPage relace vypršela.")
+            return@withContext executeAttachmentDownload(accountId, refreshed, url, retryOnAuth = false, reader = reader)
+        }
+        @Suppress("UNCHECKED_CAST")
+        result as T
     }
 
     suspend fun fetchCanteenMenu(accountId: String): Result<StravaParsedData> = runCatching {
-        val session = getValidSession(accountId)
+        var session = getValidSession(accountId)
             ?: throw IllegalStateException("Přímá EduPage relace není dostupná.")
-        val baseUrl = session.baseUrl.ifBlank { "https://${session.edupage}.edupage.org" }.trimEnd('/')
-        val curHtml = fetchHtmlPage("$baseUrl/menu/", session.esid).orEmpty()
+        var baseUrl = session.baseUrl.ifBlank { "https://${session.edupage}.edupage.org" }.trimEnd('/')
+        var curHtml = fetchHtmlPage("$baseUrl/menu/", session.esid).orEmpty()
+        if (!curHtml.contains("edupageData") && (curHtml.contains("<form", ignoreCase = true) || curHtml.contains("login", ignoreCase = true))) {
+            val refreshed = refreshSession(accountId, session, force = true)
+            if (refreshed != null) {
+                session = refreshed
+                baseUrl = refreshed.baseUrl.ifBlank { "https://${refreshed.edupage}.edupage.org" }.trimEnd('/')
+                curHtml = fetchHtmlPage("$baseUrl/menu/", refreshed.esid).orEmpty()
+            }
+        }
         val nextMonday = EdupageCanteenMapper.nextMondayIso()
         val nextHtml = fetchHtmlPage("$baseUrl/menu/?week=$nextMonday", session.esid).orEmpty()
         EdupageCanteenMapper.parseCanteenHtmlWeeks(listOf(curHtml, nextHtml), session.edupage)
@@ -621,7 +650,6 @@ class EdupageDirectClient(
         val session = getValidSession(accountId)
             ?: throw IllegalStateException("Přímá EduPage relace není dostupná.")
         val meta = JSONObject(edupageMetaJson)
-        val baseUrl = session.baseUrl.ifBlank { "https://${session.edupage}.edupage.org" }.trimEnd('/')
         val sub = meta.optString("edupage").ifBlank { session.edupage }
         val prevStav = meta.optString("stav").trim()
         val prevObj = meta.optString("obj").trim()
@@ -653,6 +681,17 @@ class EdupageDirectClient(
             .add("jedlaStravnika", udaje.toString())
             .add("options", JSONObject().put("modified_from", "web").toString())
             .build()
+        executeOrderCanteenMeal(accountId, session, form, retryOnAuth = true)
+        Unit
+    }
+
+    private suspend fun executeOrderCanteenMeal(
+        accountId: String,
+        session: EdupageDirectSession,
+        form: FormBody,
+        retryOnAuth: Boolean
+    ) {
+        val baseUrl = session.baseUrl.ifBlank { "https://${session.edupage}.edupage.org" }.trimEnd('/')
         val raw = withContext(Dispatchers.IO) {
             val req = Request.Builder()
                 .url("$baseUrl/menu/")
@@ -667,10 +706,21 @@ class EdupageDirectClient(
                 resp.body.string()
             }
         }
-        val parsed = runCatching { JSONObject(raw) }.getOrNull()
+        val isHtml = raw.contains("<html", ignoreCase = true) || raw.contains("<form", ignoreCase = true)
+        val parsed = if (!isHtml) runCatching { JSONObject(raw) }.getOrNull() else null
+        val isInsufficient = parsed?.optString("status") == "insufficient_privileges" ||
+            parsed?.optString("error") == "insufficient_privileges"
+        if (isHtml || isInsufficient) {
+            if (retryOnAuth) {
+                val refreshed = refreshSession(accountId, session, force = true)
+                if (refreshed != null) {
+                    return executeOrderCanteenMeal(accountId, refreshed, form, retryOnAuth = false)
+                }
+            }
+            throw IllegalStateException("Přímá EduPage relace vypršela.")
+        }
         val err = parsed?.optString("error").orEmpty().trim()
         if (err.isNotBlank()) throw IllegalStateException(err)
-        Unit
     }
 
     suspend fun fetchHistory(accountId: String): Result<List<HistorySubjectGroup>> = runCatching {
@@ -760,11 +810,19 @@ class EdupageDirectClient(
         return refreshSession(accountId, current)
     }
 
-    private suspend fun refreshSession(accountId: String, stale: EdupageDirectSession): EdupageDirectSession? {
+    private suspend fun refreshSession(
+        accountId: String,
+        stale: EdupageDirectSession,
+        force: Boolean = false
+    ): EdupageDirectSession? {
         val mutex = refreshLocks.getOrPut(accountId) { Mutex() }
         return mutex.withLock {
             val latest = sessionStore.get(accountId) ?: stale
-            if (latest.esid.isNotBlank() && System.currentTimeMillis() < latest.expiryMs - SAFETY_WINDOW_MS) {
+            val hasFreshWindow = latest.esid.isNotBlank() &&
+                System.currentTimeMillis() < latest.expiryMs - SAFETY_WINDOW_MS
+            // When force=true (e.g. EduPage rejected stale.esid with insufficient_privileges),
+            // only skip /login/mauth if a concurrent coroutine ALREADY replaced the ESID.
+            if (hasFreshWindow && (!force || latest.esid != stale.esid)) {
                 return@withLock latest
             }
             if (latest.eduheslo.isBlank() || latest.edumeno.isBlank()) return@withLock null
@@ -811,6 +869,9 @@ class EdupageDirectClient(
                         relogin.add("edupage", latest.edupage)
                         relogin.add("fromEdupage", latest.edupage)
                     }
+                    if (latest.typ == "Rodic" && !latest.loggedChild.isNullOrBlank()) {
+                        relogin.add("plgc", latest.loggedChild)
+                    }
                     data = executeMauth(relogin.build(), edid = data.optString("edid").ifBlank { latest.edid })
                     picked = pickMatchingUser(data, latest.userid, latest.edupage)
                 }
@@ -832,8 +893,9 @@ class EdupageDirectClient(
         accountId: String,
         session: EdupageDirectSession,
         akcia: String,
-        params: Map<String, String>
-    ) = withContext(Dispatchers.IO) {
+        params: Map<String, String>,
+        retryOnAuth: Boolean = true
+    ): Unit = withContext(Dispatchers.IO) {
         val baseUrl = session.baseUrl.ifBlank { "https://${session.edupage}.edupage.org" }.trimEnd('/')
         val form = FormBody.Builder().apply { params.forEach { (k, v) -> add(k, v) } }.build()
         val req = Request.Builder()
@@ -844,8 +906,23 @@ class EdupageDirectClient(
             .header("Referer", "$baseUrl/timeline/")
             .header("Cookie", "ESID=${session.esid}")
             .build()
-        httpClient.newCall(req).execute().use { resp ->
+        val rawBody = httpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw IllegalStateException("EduPage timeline HTTP ${resp.code}")
+            resp.body.string()
+        }
+        val isHtml = rawBody.contains("<html", ignoreCase = true) || rawBody.contains("<form", ignoreCase = true)
+        val parsed = if (!isHtml) runCatching { JSONObject(rawBody) }.getOrNull() else null
+        val isInsufficient = parsed?.optString("status") == "insufficient_privileges" ||
+            parsed?.optString("error") == "insufficient_privileges"
+        if (isHtml || isInsufficient) {
+            if (retryOnAuth) {
+                val refreshed = refreshSession(accountId, session, force = true)
+                if (refreshed != null) {
+                    postTimelineAction(accountId, refreshed, akcia, params, retryOnAuth = false)
+                    return@withContext
+                }
+            }
+            throw IllegalStateException("Přímá EduPage relace vypršela.")
         }
     }
 
@@ -929,7 +1006,7 @@ class EdupageDirectClient(
 
         if (isHtml || parsed == null || isInsufficient || userMismatch) {
             if (retryOnAuth) {
-                val refreshed = refreshSession(accountId, initialSession)
+                val refreshed = refreshSession(accountId, initialSession, force = true)
                 if (refreshed != null) {
                     return@withContext syncTables(accountId, refreshed, tablesReq, retryOnAuth = false, actionsObj = actionsObj)
                 }
