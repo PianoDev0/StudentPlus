@@ -3318,10 +3318,11 @@ private fun QeroThreadView(
                     searchMatchIdx = foundNow.lastIndex
                     val matchId = foundNow.last().id
                     isSearchingOlder = false
-                    val hasMoreNow = manager.state.value.hasMoreByChat[chatId] == true
-                    val foundIdx = manager.state.value.messagesByChat[chatId].orEmpty().indexOfFirst { it.id == matchId }
+                    val allNow = manager.state.value.messagesByChat[chatId].orEmpty()
+                    val foundIdx = allNow.indexOfFirst { it.id == matchId }
                     if (foundIdx >= 0) {
-                        val targetItem = foundIdx + if (hasMoreNow) 1 else 0
+                        val bottomOffset = if (typingUsers.isNotEmpty()) 1 else 0
+                        val targetItem = (allNow.lastIndex - foundIdx) + bottomOffset
                         listState.animateScrollToItem(targetItem)
                         highlightedMessageId = matchId
                     }
@@ -3352,12 +3353,10 @@ private fun QeroThreadView(
                 try {
                     var foundIdx = (manager.state.value.messagesByChat[chatId].orEmpty()).indexOfFirst { it.id == targetId }
                     if (foundIdx < 0) {
-                        // Single smooth upward glide toward the top loader without restarting scroll each page.
+                        // In reverseLayout, older messages live at higher indices.
                         val startScrollJob = launch {
-                            if (listState.firstVisibleItemIndex > 45) {
-                                listState.scrollToItem(24)
-                            }
-                            listState.animateScrollToItem(0)
+                            val topIdx = (manager.state.value.messagesByChat[chatId]?.lastIndex ?: 0).coerceAtLeast(0)
+                            listState.animateScrollToItem(topIdx)
                         }
                         var safety = 0
                         while (foundIdx < 0 && manager.state.value.hasMoreByChat[chatId] == true && safety < 25) {
@@ -3373,11 +3372,12 @@ private fun QeroThreadView(
                     } else {
                         androidx.compose.runtime.withFrameNanos { }
                         androidx.compose.runtime.withFrameNanos { }
-                        val hasMoreNow = manager.state.value.hasMoreByChat[chatId] == true
-                        val targetItem = foundIdx + if (hasMoreNow) 1 else 0
-                        val dist = listState.firstVisibleItemIndex - targetItem
+                        val allNow = manager.state.value.messagesByChat[chatId].orEmpty()
+                        val bottomOffset = if (typingUsers.isNotEmpty()) 1 else 0
+                        val targetItem = (allNow.lastIndex - foundIdx) + bottomOffset
+                        val dist = targetItem - listState.firstVisibleItemIndex
                         if (kotlin.math.abs(dist) > 18) {
-                            val approachIdx = if (dist > 0) targetItem + 8 else (targetItem - 8).coerceAtLeast(0)
+                            val approachIdx = if (dist > 0) (targetItem - 8).coerceAtLeast(0) else targetItem + 8
                             listState.scrollToItem(approachIdx)
                         }
                         listState.animateScrollToItem(targetItem)
@@ -3399,10 +3399,8 @@ private fun QeroThreadView(
                     val hasMoreInitially = manager.state.value.hasMoreByChat[chatId] == true
                     if (hasMoreInitially) {
                         val startScrollJob = launch {
-                            if (listState.firstVisibleItemIndex > 45) {
-                                listState.scrollToItem(24)
-                            }
-                            listState.animateScrollToItem(0)
+                            val topIdx = (manager.state.value.messagesByChat[chatId]?.lastIndex ?: 0).coerceAtLeast(0)
+                            listState.animateScrollToItem(topIdx)
                         }
                         var safety = 0
                         while (manager.state.value.hasMoreByChat[chatId] == true && safety < 40) {
@@ -3414,12 +3412,13 @@ private fun QeroThreadView(
                     }
                     androidx.compose.runtime.withFrameNanos { }
                     androidx.compose.runtime.withFrameNanos { }
-                    val firstMsg = manager.state.value.messagesByChat[chatId]?.firstOrNull()
+                    val allNow = manager.state.value.messagesByChat[chatId].orEmpty()
+                    val firstMsg = allNow.firstOrNull()
                     if (firstMsg != null) {
-                        val hasMoreNow = manager.state.value.hasMoreByChat[chatId] == true
-                        val targetItem = if (hasMoreNow) 1 else 0
-                        if (listState.firstVisibleItemIndex > targetItem + 16) {
-                            listState.scrollToItem(targetItem + 8)
+                        val bottomOffset = if (typingUsers.isNotEmpty()) 1 else 0
+                        val targetItem = allNow.lastIndex + bottomOffset
+                        if (targetItem - listState.firstVisibleItemIndex > 16) {
+                            listState.scrollToItem((targetItem - 8).coerceAtLeast(0))
                         }
                         listState.animateScrollToItem(targetItem)
                         highlightedMessageId = firstMsg.id
@@ -3502,118 +3501,56 @@ private fun QeroThreadView(
         }
     }
 
+    val reversedRows = remember(uiRows) { uiRows.asReversed() }
     var initialScrolledChatId by remember(chatId) { mutableStateOf<String?>(null) }
     var lastNewestMsgId by remember(chatId) { mutableStateOf<String?>(null) }
-    var prevFirstMsgId by remember(chatId) { mutableStateOf<String?>(null) }
-    var prevMsgCount by remember(chatId) { mutableIntStateOf(0) }
-    var prevHasMore by remember(chatId) { mutableStateOf(hasMore) }
 
     val showScrollDown by remember {
         derivedStateOf {
-            val total = listState.layoutInfo.totalItemsCount
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            total > 4 && lastVisible < total - 2
+            listState.firstVisibleItemIndex > 1 || listState.firstVisibleItemScrollOffset > 180
         }
     }
 
-    // Seamless infinite scroll — automatically load older pages when scrolling near the top
-    // Guarded by !loadingInitial and lastVis > 0 so an unmeasured or refreshing list never
-    // prematurely prepends older pages and bounces the viewport.
+    // Seamless infinite scroll in reverseLayout: older messages append at the END of the list (top of screen),
+    // so visible items never shift index or jump away from the user's reading position.
     val loadingInitialNow = qero.loadingMessagesByChat[chatId] == true
     LaunchedEffect(chatId, hasMore, isLoadingOlder, loadingInitialNow, initialScrolledChatId, isJumpingToMessage, isSearchingOlder) {
         if (initialScrolledChatId != chatId || !hasMore || isLoadingOlder || loadingInitialNow || isJumpingToMessage || isSearchingOlder) return@LaunchedEffect
         snapshotFlow {
             val info = listState.layoutInfo
             val lastVis = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-            Triple(listState.firstVisibleItemIndex, info.totalItemsCount, lastVis)
+            lastVis to info.totalItemsCount
         }
             .distinctUntilChanged()
-            .collect { (firstIdx, total, lastVis) ->
-                if (total > 0 && lastVis > 0 && firstIdx <= 30 && hasMore && !isLoadingOlder && !loadingInitialNow && !isJumpingToMessage && !isSearchingOlder) {
+            .collect { (lastVis, total) ->
+                if (total > 0 && lastVis >= total - 15 && hasMore && !isLoadingOlder && !loadingInitialNow && !isJumpingToMessage && !isSearchingOlder) {
                     manager.loadOlderMessages(chatId)
                 }
             }
     }
 
-    // Initial scroll to bottom + key-based anchor on older-message prepend + scroll to new message
-    LaunchedEffect(chatId, messages.size, messages.firstOrNull()?.id, messages.lastOrNull()?.id, qero.loadingMessagesByChat[chatId], hasMore) {
+    // Mark thread ready at index 0 (newest message at bottom in reverseLayout) and scroll to new outgoing/bottom messages.
+    // Loading older messages requires zero scroll anchoring in reverseLayout!
+    LaunchedEffect(chatId, messages.lastOrNull()?.id, loadingInitialNow) {
         val newest = messages.lastOrNull()
-        val oldest = messages.firstOrNull()
-        val loadingInitial = qero.loadingMessagesByChat[chatId] == true
-
         if (initialScrolledChatId != chatId) {
-            if (messages.isNotEmpty()) {
-                val targetIdx = messages.lastIndex + (if (hasMore) 1 else 0) + (if (typingUsers.isNotEmpty()) 1 else 0)
-                // High scrollOffset clamps cleanly to the absolute bottom even for tall images/videos
-                listState.scrollToItem(targetIdx.coerceAtLeast(0), scrollOffset = 1_000_000)
-                androidx.compose.runtime.withFrameNanos { }
-                if (!listState.isScrollInProgress) {
-                    listState.scrollToItem(targetIdx.coerceAtLeast(0), scrollOffset = 1_000_000)
-                }
+            if (messages.isNotEmpty() || !loadingInitialNow) {
                 initialScrolledChatId = chatId
                 lastNewestMsgId = newest?.id
-                prevFirstMsgId = oldest?.id
-                prevMsgCount = messages.size
-                prevHasMore = hasMore
-            } else if (!loadingInitial) {
-                initialScrolledChatId = chatId
-                lastNewestMsgId = null
-                prevFirstMsgId = null
-                prevMsgCount = 0
-                prevHasMore = hasMore
             }
             return@LaunchedEffect
         }
-
-        // Do not anchor back to bottom during programmatic jumps (reply quote / first message)
         if (isJumpingToMessage) {
-            prevFirstMsgId = oldest?.id
-            prevMsgCount = messages.size
-            prevHasMore = hasMore
+            lastNewestMsgId = newest?.id
             return@LaunchedEffect
         }
-
-        // Older messages prepended — use requestScrollToItem to preserve active fling momentum without jank
-        if (messages.size > prevMsgCount && oldest?.id != prevFirstMsgId && newest?.id == lastNewestMsgId && prevMsgCount > 0) {
-            val headerOffset = if (hasMore) 1 else 0
-            val anchorItem = listState.layoutInfo.visibleItemsInfo
-                .firstOrNull { (it.key as? String)?.let { k -> k != "load_older" && k != "typing_indicator" && k != "empty_thread_state" } == true }
-            val anchorKey = (anchorItem?.key as? String) ?: prevFirstMsgId
-            val anchorOffset = when {
-                anchorItem != null && anchorItem.index == listState.firstVisibleItemIndex -> listState.firstVisibleItemScrollOffset
-                anchorItem != null -> (-anchorItem.offset).coerceAtLeast(0)
-                else -> listState.firstVisibleItemScrollOffset
-            }
-            val newMsgIdx = if (anchorKey != null) messages.indexOfFirst { it.id == anchorKey } else -1
-            if (newMsgIdx >= 0) {
-                listState.requestScrollToItem((newMsgIdx + headerOffset).coerceAtLeast(0), anchorOffset)
-            } else {
-                val added = messages.size - prevMsgCount
-                val headerDelta = if (prevHasMore && !hasMore) -1 else if (!prevHasMore && hasMore) 1 else 0
-                listState.requestScrollToItem((listState.firstVisibleItemIndex + added + headerDelta).coerceAtLeast(0), anchorOffset)
-            }
-            prevFirstMsgId = oldest?.id
-            prevMsgCount = messages.size
-            prevHasMore = hasMore
-            return@LaunchedEffect
-        }
-
-        // New message at the end — snap silently if user is already at the bottom or sent it
         if (newest != null && newest.id != lastNewestMsgId) {
             lastNewestMsgId = newest.id
             val isOwn = newest.authorId == myId
             if (isOwn || !showScrollDown) {
-                val targetIdx = messages.lastIndex + (if (hasMore) 1 else 0) + (if (typingUsers.isNotEmpty()) 1 else 0)
-                if (loadingInitial) {
-                    listState.scrollToItem(targetIdx.coerceAtLeast(0), scrollOffset = 1_000_000)
-                } else {
-                    listState.animateScrollToItem(targetIdx.coerceAtLeast(0), scrollOffset = 1_000_000)
-                }
+                listState.animateScrollToItem(0)
             }
         }
-        prevFirstMsgId = oldest?.id
-        prevMsgCount = messages.size
-        prevHasMore = hasMore
     }
 
     // Auto-scroll to exact message when deep-linked from a notification or global search
@@ -3628,17 +3565,12 @@ private fun QeroThreadView(
     val isAnyoneTyping = typingUsers.isNotEmpty()
     LaunchedEffect(isAnyoneTyping, chatId) {
         if (isAnyoneTyping && initialScrolledChatId == chatId && !isJumpingToMessage && !showScrollDown) {
-            val targetIdx = messages.lastIndex + (if (hasMore) 1 else 0) + 1
-            if (targetIdx >= 0) {
-                listState.animateScrollToItem(targetIdx)
-            }
+            listState.animateScrollToItem(0)
         }
     }
 
-    // Scroll to the latest message when the keyboard opens (isolated composable so IME does not recompose the whole chat)
-    val imeTargetIdx = if (messages.isNotEmpty()) {
-        messages.lastIndex + (if (hasMore) 1 else 0) + (if (typingUsers.isNotEmpty()) 1 else 0)
-    } else -1
+    // Keep bottom anchored when the keyboard opens (index 0 in reverseLayout)
+    val imeTargetIdx = if (messages.isNotEmpty()) 0 else -1
     QeroImeAutoScrollEffect(
         listState = listState,
         targetIdx = imeTargetIdx,
@@ -3676,9 +3608,10 @@ private fun QeroThreadView(
             .background(threadBg)
             .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
     ) {
-        // Messages list beneath the translucent blur panels at top and bottom
+        // Messages list in reverseLayout so index 0 is the newest message and older pages append seamlessly at the top without shifting visible items
         LazyColumn(
             state = listState,
+            reverseLayout = true,
             modifier = Modifier
                 .fillMaxSize()
                 .then(if (threadBackdrop != null) Modifier.layerBackdrop(threadBackdrop) else Modifier)
@@ -3690,44 +3623,59 @@ private fun QeroThreadView(
             ),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            if (hasMore) {
-                item(key = "load_older") {
+            if (typingUsers.isNotEmpty()) {
+                item(key = "typing_indicator") {
+                    val inf = rememberInfiniteTransition(label = "typing_dots")
+                    val phase by inf.animateFloat(
+                        initialValue = 0f,
+                        targetValue = 3f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 900, easing = LinearEasing),
+                            repeatMode = RepeatMode.Restart
+                        ),
+                        label = "typing_phase"
+                    )
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(38.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 2.dp),
+                        horizontalArrangement = Arrangement.Start,
+                        verticalAlignment = Alignment.Bottom
                     ) {
-                            if (isLoadingOlder || isJumpingToMessage) {
-                                Row(
+                        if (contact != null) {
+                            QeroAvatar(
+                                name = contact.name,
+                                avatarUrl = if (contact.deleted) null else contact.avatarUrl,
+                                size = 28.dp,
+                                tint = sem.accentBlue,
+                                onClick = { onOpenContactProfile(contact.id) }
+                            )
+                        } else {
+                            Spacer(Modifier.size(28.dp))
+                        }
+                        Spacer(Modifier.size(7.dp))
+                        Row(
+                            modifier = Modifier
+                                .background(incomingBg, RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp))
+                                .border(1.dp, incomingBorder, RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp))
+                                .padding(horizontal = 13.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            repeat(3) { i ->
+                                val dist = kotlin.math.abs((phase - i).let { d -> if (d > 1.5f) 3f - d else d }).coerceIn(0f, 1f)
+                                val lift = (1f - dist) * -4f
+                                Box(
                                     modifier = Modifier
-                                        .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(999.dp))
-                                        .border(1.dp, barBorder, RoundedCornerShape(999.dp))
-                                        .padding(horizontal = 12.dp, vertical = 5.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(12.dp),
-                                        strokeWidth = 1.8.dp,
-                                        color = sem.accentBlue
-                                    )
-                                    Text(
-                                        text = "Načítám starší zprávy…",
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                    )
-                                }
-                            } else {
-                                Spacer(Modifier.height(4.dp))
+                                        .size(6.dp)
+                                        .graphicsLayer { translationY = lift }
+                                        .background(sem.accentBlue, CircleShape)
+                                )
                             }
                         }
                     }
                 }
+            }
 
-                if (uiRows.isEmpty()) {
+            if (reversedRows.isEmpty()) {
                     item(key = "empty_thread_state") {
                         val loadingInitial = qero.loadingMessagesByChat[chatId] == true
                         Column(
@@ -3788,7 +3736,7 @@ private fun QeroThreadView(
                 }
 
                 items(
-                    items = uiRows,
+                    items = reversedRows,
                     key = { it.msg.id },
                     contentType = { if (it.isMine) "msg_mine" else "msg_other" }
                 ) { row ->
@@ -4580,53 +4528,38 @@ private fun QeroThreadView(
                     }
                 }
 
-                if (typingUsers.isNotEmpty()) {
-                    item(key = "typing_indicator") {
-                        val inf = rememberInfiniteTransition(label = "typing_dots")
-                        val phase by inf.animateFloat(
-                            initialValue = 0f,
-                            targetValue = 3f,
-                            animationSpec = infiniteRepeatable(
-                                animation = tween(durationMillis = 900, easing = LinearEasing),
-                                repeatMode = RepeatMode.Restart
-                            ),
-                            label = "typing_phase"
-                        )
+                if (hasMore) {
+                    item(key = "load_older") {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 2.dp),
-                            horizontalArrangement = Arrangement.Start,
-                            verticalAlignment = Alignment.Bottom
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(38.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (contact != null) {
-                                QeroAvatar(
-                                    name = contact.name,
-                                    avatarUrl = if (contact.deleted) null else contact.avatarUrl,
-                                    size = 28.dp,
-                                    tint = sem.accentBlue,
-                                    onClick = { onOpenContactProfile(contact.id) }
-                                )
-                            } else {
-                                Spacer(Modifier.size(28.dp))
-                            }
-                            Spacer(Modifier.size(7.dp))
-                            Row(
-                                modifier = Modifier
-                                    .background(incomingBg, RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp))
-                                    .border(1.dp, incomingBorder, RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp))
-                                    .padding(horizontal = 13.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                repeat(3) { i ->
-                                    val dist = kotlin.math.abs((phase - i).let { d -> if (d > 1.5f) 3f - d else d }).coerceIn(0f, 1f)
-                                    val lift = (1f - dist) * -4f
-                                    Box(
-                                        modifier = Modifier
-                                            .size(6.dp)
-                                            .graphicsLayer { translationY = lift }
-                                            .background(sem.accentBlue, CircleShape)
+                            if (isLoadingOlder || isJumpingToMessage) {
+                                Row(
+                                    modifier = Modifier
+                                        .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(999.dp))
+                                        .border(1.dp, barBorder, RoundedCornerShape(999.dp))
+                                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(12.dp),
+                                        strokeWidth = 1.8.dp,
+                                        color = sem.accentBlue
+                                    )
+                                    Text(
+                                        text = "Načítám starší zprávy…",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                                     )
                                 }
+                            } else {
+                                Spacer(Modifier.height(4.dp))
                             }
                         }
                     }
@@ -5652,7 +5585,7 @@ private fun QeroThreadView(
                     .background(MiuixTheme.colorScheme.surfaceContainerHighest, CircleShape)
                     .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
                     .clickable {
-                        scope.launch { listState.animateScrollToItem(messages.lastIndex) }
+                        scope.launch { listState.animateScrollToItem(0) }
                     },
                 contentAlignment = Alignment.Center
             ) {
