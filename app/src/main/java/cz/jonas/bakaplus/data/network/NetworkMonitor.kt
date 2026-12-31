@@ -87,6 +87,10 @@ class NetworkMonitor(context: Context) {
         }
     }
 
+    fun refreshNow() {
+        update(excluding = null, notifyChange = false)
+    }
+
     private fun update(excluding: Network? = null, notifyChange: Boolean = false) {
         val currentNet = runCatching { connectivityManager?.activeNetwork }.getOrNull()
         val netChanged = currentNet != null && currentNet != excluding && currentNet != lastActiveNetwork
@@ -113,6 +117,7 @@ class NetworkMonitor(context: Context) {
         val caps = cm.getNetworkCapabilities(net) ?: return false
         if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return false
         if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)) return false
+        if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)) return false
         // Always check VPN before VALIDATED because Android can keep VALIDATED cached on a VPN after Wi-Fi/data are turned off.
         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
             return cm.allNetworks.any { other ->
@@ -121,11 +126,12 @@ class NetworkMonitor(context: Context) {
                     !otherCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
                         otherCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
                         otherCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED) &&
-                        otherCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                        !otherCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
                 }.getOrDefault(false)
             }
         }
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        // Treat INTERNET + NOT_SUSPENDED (non-captive) as online so transient VALIDATED flickers on Doze/resume never trigger fake offline states.
+        return true
     }
 
     companion object {

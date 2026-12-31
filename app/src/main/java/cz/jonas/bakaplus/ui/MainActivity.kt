@@ -243,6 +243,7 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
                         Lifecycle.Event.ON_RESUME -> {
+                            studentApp.networkMonitor.refreshNow()
                             viewModel.sendDailyPingIfNeeded()
                             if (wasInBackground && isAuthenticatedState.value && isUnlockedState.value) {
                                 wasInBackground = false

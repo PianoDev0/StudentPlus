@@ -437,7 +437,7 @@ class AppViewModel(
                     // Debounce transient offline flickers during deep-link resumes / Doze wake-ups.
                     offlineToastJob?.cancel()
                     offlineToastJob = viewModelScope.launch {
-                        kotlinx.coroutines.delay(1200L)
+                        kotlinx.coroutines.delay(2500L)
                         if (!studentApp.networkMonitor.checkOnlineNow() && _uiState.value.isAuthenticated) {
                             if (rawDashboard != null || _uiState.value.timetableDays.isNotEmpty()) {
                                 notifyToast("Offline · uložená data")

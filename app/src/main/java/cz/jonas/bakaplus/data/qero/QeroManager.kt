@@ -92,6 +92,7 @@ class QeroManager(
     private var syncJob: Job? = null
     private var autoReconnectJob: Job? = null
     private var refreshJob: Job? = null
+    private var offlineDebounceJob: Job? = null
     private var pendingOnlineSync: Boolean = false
     @Volatile
     private var lastFullSyncAtMs: Long = 0L
@@ -468,19 +469,28 @@ class QeroManager(
     }
 
     fun onNetworkChanged(online: Boolean) {
-        _state.update { it.copy(isOffline = !online) }
         if (!online) {
-            syncJob?.cancel()
-            syncJob = null
-            tokenRefreshJob?.cancel()
-            tokenRefreshJob = null
-            stomp.pauseForOffline()
-            _state.update { it.copy(initializing = false, refreshing = false) }
-            if (_state.value.hasSavedSession || currentToken.isNotBlank() || canSyncWithStudentAccount()) {
-                scheduleAutoReconnect()
+            // Debounce brief connectivity flickers on wake-up / Wi-Fi↔mobile handoff before tearing down WS.
+            offlineDebounceJob?.cancel()
+            offlineDebounceJob = scope.launch {
+                delay(1500L)
+                if (networkMonitor.checkOnlineNow()) return@launch
+                _state.update { it.copy(isOffline = true) }
+                syncJob?.cancel()
+                syncJob = null
+                tokenRefreshJob?.cancel()
+                tokenRefreshJob = null
+                stomp.pauseForOffline()
+                _state.update { it.copy(initializing = false, refreshing = false) }
+                if (_state.value.hasSavedSession || currentToken.isNotBlank() || canSyncWithStudentAccount()) {
+                    scheduleAutoReconnect()
+                }
             }
             return
         }
+        offlineDebounceJob?.cancel()
+        offlineDebounceJob = null
+        _state.update { it.copy(isOffline = false) }
         if (_state.value.isAuthenticated) {
             stomp.resumeIfOnline()
             if (_state.value.wsState == QeroWsState.DISCONNECTED) {
