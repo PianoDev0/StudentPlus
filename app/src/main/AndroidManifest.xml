@@ -65,6 +65,10 @@
         </service>
 
         <receiver
+            android:name=".notifications.QeroNotificationActionReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".notifications.LessonAlarmReceiver"
             android:exported="false">
             <intent-filter>
