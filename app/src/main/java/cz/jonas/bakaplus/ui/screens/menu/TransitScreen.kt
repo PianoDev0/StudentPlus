@@ -126,10 +126,7 @@ import cz.jonas.bakaplus.ui.components.rememberCurrentMinute
 import cz.jonas.bakaplus.ui.components.transitModeColor
 import cz.jonas.bakaplus.ui.components.transitModeIcon
 import cz.jonas.bakaplus.ui.components.transitModeLabel
-import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
 import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
-import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
-import cz.jonas.bakaplus.ui.navigation.rememberSubPagerIsolationModifier
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.theme.LocalTopBarInset
@@ -245,24 +242,62 @@ private fun formatDurationMin(minutes: Int): String = when {
     else -> "${minutes / 60} h ${minutes % 60} min"
 }
 
+class TransitTabState {
+    var expandedKey by mutableStateOf<String?>(null)
+}
+
 @Composable
-fun TransitScreen(
+fun rememberTransitTabState(): TransitTabState = remember { TransitTabState() }
+
+@Composable
+fun TransitSubTabPage(
+    activeTab: Int,
+    state: TransitTabState,
     uiState: AppUiState,
     viewModel: AppViewModel,
     bottomPadding: PaddingValues,
-    mainPageIndex: Int = -1
+    onSelectSubTab: (Int) -> Unit
 ) {
-    val pagerState = rememberPagerState(initialPage = if (uiState.openTransitOnSettings) 1 else 0, pageCount = { 2 })
-    val subPagerCtrl = rememberSyncedPagerController(pagerState)
-    var expandedKey by remember { mutableStateOf<String?>(null) }
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (activeTab == 0) {
+            TransitIdosPlannerTab(
+                uiState = uiState,
+                viewModel = viewModel,
+                expandedKey = state.expandedKey,
+                onToggleExpand = { key -> state.expandedKey = if (state.expandedKey == key) null else key },
+                bottomPadding = bottomPadding
+            )
+        } else {
+            TransitSettingsTab(
+                uiState = uiState,
+                viewModel = viewModel,
+                bottomPadding = bottomPadding,
+                onSaved = {
+                    onSelectSubTab(0)
+                    viewModel.loadTransitConnections()
+                }
+            )
+        }
+    }
+}
 
+@Composable
+fun TransitTabChrome(
+    activeSubTab: Int,
+    onSelectSubTab: (Int) -> Unit,
+    uiState: AppUiState,
+    viewModel: AppViewModel,
+    bottomPadding: PaddingValues
+) {
     LaunchedEffect(uiState.openTransitOnSettings) {
         if (uiState.openTransitOnSettings) {
-            subPagerCtrl.animateToPage(1)
+            onSelectSubTab(1)
             viewModel.consumeTransitSettingsTab()
         }
     }
-
+    LaunchedEffect(Unit) {
+        viewModel.initTransitPlannerIfNeeded()
+    }
     val missingStops = uiState.transitConfig.fromStop == null || uiState.transitConfig.toStop == null
     val subItems = remember(missingStops) {
         listOf(
@@ -271,59 +306,52 @@ fun TransitScreen(
         )
     }
 
-    LaunchedEffect(Unit) {
-        viewModel.initTransitPlannerIfNeeded()
-    }
-
-    val defaultViewConfig = LocalViewConfiguration.current
-    val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.35f)
-
-    if (mainPageIndex >= 0) {
-        SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
-    }
-    val subPagerIsolation = rememberSubPagerIsolationModifier(pagerState)
     Box(modifier = Modifier.fillMaxSize()) {
-        CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
-            HorizontalPager(
-                state = pagerState,
-                userScrollEnabled = true,
-                flingBehavior = PagerDefaults.flingBehavior(state = pagerState, snapPositionalThreshold = 0.30f),
-                beyondViewportPageCount = 1,
-                modifier = Modifier.fillMaxSize().then(subPagerIsolation)
-            ) { activeTab ->
-                CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        if (activeTab == 0) {
-                            TransitIdosPlannerTab(
-                                uiState = uiState,
-                                viewModel = viewModel,
-                                expandedKey = expandedKey,
-                                onToggleExpand = { key -> expandedKey = if (expandedKey == key) null else key },
-                                bottomPadding = bottomPadding
-                            )
-                        } else {
-                            TransitSettingsTab(
-                                uiState = uiState,
-                                viewModel = viewModel,
-                                bottomPadding = bottomPadding,
-                                onSaved = {
-                                    subPagerCtrl.animateToPage(0)
-                                    viewModel.loadTransitConnections()
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
         SubNavPillBar(
             items = subItems,
-            selectedIndex = subPagerCtrl.selectedPage,
-            onSelect = { target -> subPagerCtrl.animateToPage(target) },
+            selectedIndex = activeSubTab.coerceIn(0, subItems.lastIndex),
+            onSelect = onSelectSubTab,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = bottomPadding.calculateBottomPadding() + 10.dp)
+        )
+    }
+}
+
+@Composable
+fun TransitScreen(
+    uiState: AppUiState,
+    viewModel: AppViewModel,
+    bottomPadding: PaddingValues,
+    mainPageIndex: Int = -1
+) {
+    val state = rememberTransitTabState()
+    val pagerState = rememberPagerState(initialPage = if (uiState.openTransitOnSettings) 1 else 0, pageCount = { 2 })
+    val subPagerCtrl = rememberSyncedPagerController(pagerState)
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        HorizontalPager(
+            state = pagerState,
+            userScrollEnabled = true,
+            flingBehavior = PagerDefaults.flingBehavior(state = pagerState, snapPositionalThreshold = 0.30f),
+            beyondViewportPageCount = 1,
+            modifier = Modifier.fillMaxSize()
+        ) { activeTab ->
+            TransitSubTabPage(
+                activeTab = activeTab,
+                state = state,
+                uiState = uiState,
+                viewModel = viewModel,
+                bottomPadding = bottomPadding,
+                onSelectSubTab = { target -> subPagerCtrl.animateToPage(target) }
+            )
+        }
+        TransitTabChrome(
+            activeSubTab = subPagerCtrl.selectedPage,
+            onSelectSubTab = { target -> subPagerCtrl.animateToPage(target) },
+            uiState = uiState,
+            viewModel = viewModel,
+            bottomPadding = bottomPadding
         )
     }
 }

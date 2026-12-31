@@ -60,11 +60,7 @@ import cz.jonas.bakaplus.ui.components.LocalWindowLayout
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.SubjectIconBadge
-import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
 import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
-import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
-import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
-import cz.jonas.bakaplus.ui.navigation.rememberSubPagerIsolationModifier
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.theme.LocalTopBarInset
@@ -120,32 +116,31 @@ private fun lessonStatusColor(l: AbsenceLessonDetail): Color = when {
     else -> Color(0xFF64748B)
 }
 
+class AbsenceTabState {
+    var selectedTileKey by mutableStateOf<String?>(null)
+}
+
 @Composable
-fun AbsenceScreen(
+fun rememberAbsenceTabState(): AbsenceTabState = remember { AbsenceTabState() }
+
+private val AbsenceSubItems = listOf(
+    SubNavItem("records", "Záznamy", Icons.Rounded.Schedule),
+    SubNavItem("subjects", "Předměty", Icons.Rounded.GridView)
+)
+
+@Composable
+fun AbsenceSubTabPage(
+    activeTab: Int,
+    state: AbsenceTabState,
     uiState: AppUiState,
     viewModel: AppViewModel,
     bottomPadding: PaddingValues,
-    onOpenOmluvenky: () -> Unit,
-    mainPageIndex: Int = -1
+    onOpenOmluvenky: () -> Unit
 ) {
     val sem = LocalStudentColors.current
     val absence = uiState.absence
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
-    val subPagerCtrl = rememberSyncedPagerController(pagerState)
-    var selectedTileKey by remember { mutableStateOf<String?>(null) }
-
-    val subItems = remember {
-        listOf(
-            SubNavItem("records", "Záznamy", Icons.Rounded.Schedule),
-            SubNavItem("subjects", "Předměty", Icons.Rounded.GridView)
-        )
-    }
-
-    LaunchedEffect(Unit) {
-        if (absence != null && absence.dailyDetails.isEmpty()) {
-            viewModel.loadAbsenceDetails()
-        }
-    }
+    val windowLayout = LocalWindowLayout.current
+    val topBarInset = LocalTopBarInset.current
 
     val totals = remember(absence?.absences) {
         var ok = 0
@@ -175,31 +170,10 @@ fun AbsenceScreen(
         else absence.dailyDetails.sortedByDescending { it.date }
     }
 
-    val windowLayout = LocalWindowLayout.current
-    val defaultViewConfig = LocalViewConfiguration.current
-    val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.10f)
-
-    if (mainPageIndex >= 0) {
-        SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
-    }
-    val topBarInset = LocalTopBarInset.current
-    val subPagerIsolation = rememberSubPagerIsolationModifier(pagerState)
-    Box(modifier = Modifier.fillMaxSize()) {
-        CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
-        HorizontalPager(
-            state = pagerState,
-            userScrollEnabled = true,
-            flingBehavior = PagerDefaults.flingBehavior(state = pagerState, snapPositionalThreshold = 0.30f),
-            beyondViewportPageCount = 1,
-            modifier = Modifier.fillMaxSize().then(subPagerIsolation)
-        ) { activeTab ->
-            CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .enforceHorizontalSwipeAngle(),
-                contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
-            ) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
+    ) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -365,7 +339,7 @@ fun AbsenceScreen(
                                     ) {
                                         tiles.forEachIndexed { idx, les ->
                                             val tileKey = "${detail.date}_${idx}_${les.hourCaption}"
-                                            val isSelected = selectedTileKey == tileKey
+                                            val isSelected = state.selectedTileKey == tileKey
                                             val col = lessonStatusColor(les)
                                             Column(
                                                 modifier = Modifier
@@ -381,7 +355,7 @@ fun AbsenceScreen(
                                                         RoundedCornerShape(12.dp)
                                                     )
                                                     .clickable {
-                                                        selectedTileKey = if (isSelected) null else tileKey
+                                                        state.selectedTileKey = if (isSelected) null else tileKey
                                                     }
                                                     .padding(6.dp),
                                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -412,7 +386,7 @@ fun AbsenceScreen(
 
                                     // Inline detail for selected lesson
                                     val selectedLesson = tiles.withIndex().firstOrNull { (idx, les) ->
-                                        selectedTileKey == "${detail.date}_${idx}_${les.hourCaption}"
+                                        state.selectedTileKey == "${detail.date}_${idx}_${les.hourCaption}"
                                     }?.value
                                     if (selectedLesson != null) {
                                         val col = lessonStatusColor(selectedLesson)
@@ -557,18 +531,71 @@ fun AbsenceScreen(
                     }
                 }
             }
-            }
-            }
-        }
-        }
+    }
+}
 
+@Composable
+fun AbsenceTabChrome(
+    activeSubTab: Int,
+    onSelectSubTab: (Int) -> Unit,
+    uiState: AppUiState,
+    viewModel: AppViewModel,
+    bottomPadding: PaddingValues
+) {
+    val absence = uiState.absence
+    LaunchedEffect(Unit) {
+        if (absence != null && absence.dailyDetails.isEmpty()) {
+            viewModel.loadAbsenceDetails()
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
         SubNavPillBar(
-            items = subItems,
-            selectedIndex = subPagerCtrl.selectedPage,
-            onSelect = { target -> subPagerCtrl.animateToPage(target) },
+            items = AbsenceSubItems,
+            selectedIndex = activeSubTab.coerceIn(0, AbsenceSubItems.lastIndex),
+            onSelect = onSelectSubTab,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = bottomPadding.calculateBottomPadding() + 10.dp)
+        )
+    }
+}
+
+@Composable
+fun AbsenceScreen(
+    uiState: AppUiState,
+    viewModel: AppViewModel,
+    bottomPadding: PaddingValues,
+    onOpenOmluvenky: () -> Unit,
+    mainPageIndex: Int = -1
+) {
+    val state = rememberAbsenceTabState()
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+    val subPagerCtrl = rememberSyncedPagerController(pagerState)
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        HorizontalPager(
+            state = pagerState,
+            userScrollEnabled = true,
+            flingBehavior = PagerDefaults.flingBehavior(state = pagerState, snapPositionalThreshold = 0.30f),
+            beyondViewportPageCount = 1,
+            modifier = Modifier.fillMaxSize()
+        ) { activeTab ->
+            AbsenceSubTabPage(
+                activeTab = activeTab,
+                state = state,
+                uiState = uiState,
+                viewModel = viewModel,
+                bottomPadding = bottomPadding,
+                onOpenOmluvenky = onOpenOmluvenky
+            )
+        }
+        AbsenceTabChrome(
+            activeSubTab = subPagerCtrl.selectedPage,
+            onSelectSubTab = { target -> subPagerCtrl.animateToPage(target) },
+            uiState = uiState,
+            viewModel = viewModel,
+            bottomPadding = bottomPadding
         )
     }
 }

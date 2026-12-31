@@ -81,13 +81,7 @@ import cz.jonas.bakaplus.ui.components.clearFocusOnTap
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.matchesSearch
-import cz.jonas.bakaplus.ui.navigation.LocalMainPagerState
-import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
 import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
-import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
-import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
-import cz.jonas.bakaplus.ui.navigation.rememberStagedBeyondPageCount
-import cz.jonas.bakaplus.ui.navigation.rememberSubPagerIsolationModifier
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import cz.jonas.bakaplus.ui.theme.LocalEnableBlur
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
@@ -115,30 +109,40 @@ private data class GroupedHomeworks(
     val isEmpty: Boolean get() = dnes.isEmpty() && zitra.isEmpty() && pozdeji.isEmpty() && hotovo.isEmpty()
 }
 
+class HomeworksTabState {
+    var query by mutableStateOf("")
+    var contextMenuState by mutableStateOf<ContextMenuState?>(null)
+    var headerHeightPx by mutableIntStateOf(0)
+}
+
 @Composable
-fun HomeworksPage(
+fun rememberHomeworksTabState(): HomeworksTabState = remember { HomeworksTabState() }
+
+private val HomeworksSubItems = listOf(
+    SubNavItem("all", "Vše", Icons.AutoMirrored.Rounded.FormatListBulleted),
+    SubNavItem("pending", "Čeká", Icons.Rounded.Schedule),
+    SubNavItem("done", "Hotovo", Icons.Rounded.CheckCircle),
+    SubNavItem("history", "Archiv", Icons.Rounded.CalendarMonth)
+)
+
+@Composable
+fun HomeworksSubTabPage(
+    mode: Int,
+    state: HomeworksTabState,
     uiState: AppUiState,
     bottomPadding: PaddingValues,
     onToggleHomework: (UiHomework) -> Unit,
-    onSetAllDone: (Boolean) -> Unit = {},
-    onToast: (String, Boolean) -> Unit = { _, _ -> },
-    mainPageIndex: Int = 2
+    onToast: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     val sem = LocalStudentColors.current
     val haptic = LocalHaptic.current
     val clipboard = LocalClipboardManager.current
     val windowLayout = LocalWindowLayout.current
-    var query by remember { mutableStateOf("") }
-    var contextMenuState by remember { mutableStateOf<ContextMenuState?>(null) }
-    val pagerState = rememberPagerState(initialPage = 1, pageCount = { 4 })
-    val subPagerCtrl = rememberSyncedPagerController(pagerState)
-    val outerPager = LocalMainPagerState.current
-    val beyondCount = rememberStagedBeyondPageCount(
-        maxBeyond = 3,
-        paused = outerPager.isNavigating ||
-            outerPager.pagerState.isScrollInProgress ||
-            outerPager.pagerState.settledPage != mainPageIndex
-    )
+    val density = LocalDensity.current
+    val topBarInset = LocalTopBarInset.current
+    val headerHeightDp = with(density) { state.headerHeightPx.toDp() }.let { if (it > 0.dp) it else topBarInset + 80.dp }
+    val query = state.query
+    val listState = rememberLazyListState()
 
     val openHomeworkContextMenu: (UiHomework, Boolean) -> Unit = { hw, isArchive ->
         haptic("medium")
@@ -171,32 +175,15 @@ fun HomeworksPage(
                     ContextMenuAction(
                         label = "Filtrovat předmět ${hw.subject}",
                         icon = Icons.Rounded.FilterList,
-                        onSelect = { query = hw.subject }
+                        onSelect = { state.query = hw.subject }
                     )
                 )
             }
         }
-        contextMenuState = ContextMenuState(
+        state.contextMenuState = ContextMenuState(
             title = hw.subject.ifBlank { "Domácí úkol" },
             subtitle = hw.deadlineLabel.ifBlank { hw.plainText },
             actions = actions
-        )
-    }
-
-    LaunchedEffect(uiState.pendingDeepLink) {
-        val link = uiState.pendingDeepLink ?: return@LaunchedEffect
-        if (link.targetTab == "homeworks") {
-            subPagerCtrl.animateToPage(1)
-            if (!link.targetSubject.isNullOrBlank()) query = link.targetSubject
-        }
-    }
-
-    val subItems = remember {
-        listOf(
-            SubNavItem("all", "Vše", Icons.AutoMirrored.Rounded.FormatListBulleted),
-            SubNavItem("pending", "Čeká", Icons.Rounded.Schedule),
-            SubNavItem("done", "Hotovo", Icons.Rounded.CheckCircle),
-            SubNavItem("history", "Archiv", Icons.Rounded.CalendarMonth)
         )
     }
 
@@ -207,9 +194,7 @@ fun HomeworksPage(
         val hotovo = mutableListOf<UiHomework>()
 
         for (hw in uiState.activeHomeworks) {
-            if (!matchesSearch(query, hw.subject, hw.plainText)) {
-                continue
-            }
+            if (!matchesSearch(query, hw.subject, hw.plainText)) continue
             if (hw.isDone) {
                 hotovo.add(hw)
             } else {
@@ -235,23 +220,6 @@ fun HomeworksPage(
         filtered.groupBy { it.schoolYearTermLabel }.entries.toList()
     }
 
-    val topBarInset = LocalTopBarInset.current
-    val enableBlur = LocalEnableBlur.current
-    val headerBackdrop = rememberBlurBackdrop(enableBlur)
-    val density = LocalDensity.current
-    var headerHeightPx by remember { mutableIntStateOf(0) }
-    val headerHeightDp = with(density) { headerHeightPx.toDp() }.let { if (it > 0.dp) it else topBarInset + 80.dp }
-    val headerBlurModifier = if (headerBackdrop != null) {
-        Modifier.textureBlur(
-            backdrop = headerBackdrop,
-            shape = RectangleShape,
-            colors = BlurColors(
-                listOf(BlendColorEntry(MiuixTheme.colorScheme.surface.copy(alpha = 0.72f)))
-            )
-        )
-    } else Modifier
-    val headerBgColor = if (headerBackdrop != null) Color.Transparent else MiuixTheme.colorScheme.surface
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -263,30 +231,6 @@ fun HomeworksPage(
                 .fillMaxSize()
                 .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
         ) {
-            val defaultViewConfig = LocalViewConfiguration.current
-            val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.10f)
-
-            val subPagerIsolation = rememberSubPagerIsolationModifier(pagerState)
-            SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
-            CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
-            HorizontalPager(
-                state = pagerState,
-                userScrollEnabled = true,
-                flingBehavior = PagerDefaults.flingBehavior(state = pagerState, snapPositionalThreshold = 0.30f),
-                beyondViewportPageCount = beyondCount,
-                key = { it },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(subPagerIsolation)
-                    .then(if (headerBackdrop != null) Modifier.layerBackdrop(headerBackdrop) else Modifier)
-            ) { mode ->
-                val listState = rememberLazyListState()
-                CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .enforceHorizontalSwipeAngle()
-                ) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
@@ -485,45 +429,111 @@ fun HomeworksPage(
                         }
                     }
                 }
-                }
-                }
-            }
-            }
+        }
+    }
+}
 
-            val pendingHomeworks = uiState.activeHomeworks.filter { !it.isLocked && !it.isDone }
-            val doneHomeworks = uiState.activeHomeworks.filter { !it.isLocked && it.isDone }
-            val hwWord: (Int) -> String = { n ->
-                when {
-                    n == 1 -> "úkol"
-                    n in 2..4 -> "úkoly"
-                    else -> "úkolů"
-                }
+@Composable
+fun HomeworksTabChrome(
+    state: HomeworksTabState,
+    activeSubTab: Int,
+    onSelectSubTab: (Int) -> Unit,
+    uiState: AppUiState,
+    bottomPadding: PaddingValues,
+    blurBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop?
+) {
+    val sem = LocalStudentColors.current
+    val windowLayout = LocalWindowLayout.current
+    val topBarInset = LocalTopBarInset.current
+    val query = state.query
+
+    LaunchedEffect(uiState.pendingDeepLink) {
+        val link = uiState.pendingDeepLink ?: return@LaunchedEffect
+        if (link.targetTab == "homeworks") {
+            onSelectSubTab(1)
+            if (!link.targetSubject.isNullOrBlank()) state.query = link.targetSubject
+        }
+    }
+
+    val activeGroupsByMode = remember(uiState.activeHomeworks, query) {
+        val dnes = mutableListOf<UiHomework>()
+        val zitra = mutableListOf<UiHomework>()
+        val pozdeji = mutableListOf<UiHomework>()
+        val hotovo = mutableListOf<UiHomework>()
+        for (hw in uiState.activeHomeworks) {
+            if (!matchesSearch(query, hw.subject, hw.plainText)) continue
+            if (hw.isDone) hotovo.add(hw)
+            else when (hw.deadlineDaysDelta) {
+                0L -> dnes.add(hw)
+                1L -> zitra.add(hw)
+                else -> pozdeji.add(hw)
             }
-            val currentMode = subPagerCtrl.selectedPage
-            val archiveCount = remember(historyGroups) { historyGroups.sumOf { it.value.size } }
-            val allVisibleCount = remember(activeGroupsByMode) {
-                val g = activeGroupsByMode[0]
-                g.dnes.size + g.zitra.size + g.pozdeji.size + g.hotovo.size
+        }
+        arrayOf(
+            GroupedHomeworks(dnes, zitra, pozdeji, hotovo),
+            GroupedHomeworks(dnes, zitra, pozdeji, emptyList()),
+            GroupedHomeworks(emptyList(), emptyList(), emptyList(), hotovo)
+        )
+    }
+    val historyGroups = remember(uiState.historyHomeworks, query) {
+        val filtered = if (query.isBlank()) uiState.historyHomeworks
+        else uiState.historyHomeworks.filter { matchesSearch(query, it.subject, it.plainText) }
+        filtered.groupBy { it.schoolYearTermLabel }.entries.toList()
+    }
+    val pendingHomeworks = uiState.activeHomeworks.filter { !it.isLocked && !it.isDone }
+    val doneHomeworks = uiState.activeHomeworks.filter { !it.isLocked && it.isDone }
+    val hwWord: (Int) -> String = { n ->
+        when {
+            n == 1 -> "úkol"
+            n in 2..4 -> "úkoly"
+            else -> "úkolů"
+        }
+    }
+    val currentMode = activeSubTab.coerceIn(0, 3)
+    val archiveCount = remember(historyGroups) { historyGroups.sumOf { it.value.size } }
+    val allVisibleCount = remember(activeGroupsByMode) {
+        val g = activeGroupsByMode[0]
+        g.dnes.size + g.zitra.size + g.pozdeji.size + g.hotovo.size
+    }
+    val hwSummaryText = when {
+        query.isNotBlank() -> {
+            val shown = when (currentMode) {
+                3 -> archiveCount
+                0 -> allVisibleCount
+                else -> activeGroupsByMode[currentMode].let { it.dnes.size + it.zitra.size + it.pozdeji.size + it.hotovo.size }
             }
-            val hwSummaryText = when {
-                query.isNotBlank() -> {
-                    val shown = when (currentMode) {
-                        3 -> archiveCount
-                        0 -> allVisibleCount
-                        else -> activeGroupsByMode[currentMode].let { it.dnes.size + it.zitra.size + it.pozdeji.size + it.hotovo.size }
-                    }
-                    "Nalezeno $shown ${hwWord(shown)}"
-                }
-                currentMode == 0 -> "Celkem ${uiState.activeHomeworks.size} ${hwWord(uiState.activeHomeworks.size)} · ${doneHomeworks.size} hotovo"
-                currentMode == 1 -> if (pendingHomeworks.isEmpty()) "Vše hotovo" else "Čeká ${pendingHomeworks.size} ${hwWord(pendingHomeworks.size)}"
-                currentMode == 2 -> "Hotovo ${doneHomeworks.size} ${hwWord(doneHomeworks.size)}"
-                else -> "V archivu $archiveCount ${hwWord(archiveCount)}"
-            }
+            "Nalezeno $shown ${hwWord(shown)}"
+        }
+        currentMode == 0 -> "Celkem ${uiState.activeHomeworks.size} ${hwWord(uiState.activeHomeworks.size)} · ${doneHomeworks.size} hotovo"
+        currentMode == 1 -> if (pendingHomeworks.isEmpty()) "Vše hotovo" else "Čeká ${pendingHomeworks.size} ${hwWord(pendingHomeworks.size)}"
+        currentMode == 2 -> "Hotovo ${doneHomeworks.size} ${hwWord(doneHomeworks.size)}"
+        else -> "V archivu $archiveCount ${hwWord(archiveCount)}"
+    }
+    val headerBlurModifier = if (blurBackdrop != null) {
+        Modifier.textureBlur(
+            backdrop = blurBackdrop,
+            shape = RectangleShape,
+            colors = BlurColors(
+                listOf(BlendColorEntry(MiuixTheme.colorScheme.surface.copy(alpha = 0.72f)))
+            )
+        )
+    } else Modifier
+    val headerBgColor = if (blurBackdrop != null) Color.Transparent else MiuixTheme.colorScheme.surface
+
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
+        ) {
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .onSizeChanged { headerHeightPx = it.height }
+                    .onSizeChanged { state.headerHeightPx = it.height }
                     .then(headerBlurModifier)
                     .background(headerBgColor)
                     .blockPagerHorizontalDrag()
@@ -531,7 +541,7 @@ fun HomeworksPage(
             ) {
                 StudentSearchBar(
                     query = query,
-                    onQueryChange = { query = it },
+                    onQueryChange = { state.query = it },
                     placeholder = "Hledat v úkolech…",
                     modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 0.dp)
                 )
@@ -564,9 +574,9 @@ fun HomeworksPage(
         }
 
         SubNavPillBar(
-            items = subItems,
-            selectedIndex = subPagerCtrl.selectedPage,
-            onSelect = { target -> subPagerCtrl.animateToPage(target) },
+            items = HomeworksSubItems,
+            selectedIndex = currentMode,
+            onSelect = onSelectSubTab,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = bottomPadding.calculateBottomPadding() + 10.dp)
@@ -574,9 +584,55 @@ fun HomeworksPage(
     }
 
     StudentContextMenuSheet(
-        state = contextMenuState,
-        onDismiss = { contextMenuState = null }
+        state = state.contextMenuState,
+        onDismiss = { state.contextMenuState = null }
     )
+}
+
+@Composable
+fun HomeworksPage(
+    uiState: AppUiState,
+    bottomPadding: PaddingValues,
+    onToggleHomework: (UiHomework) -> Unit,
+    onSetAllDone: (Boolean) -> Unit = {},
+    onToast: (String, Boolean) -> Unit = { _, _ -> },
+    mainPageIndex: Int = 2
+) {
+    val state = rememberHomeworksTabState()
+    val pagerState = rememberPagerState(initialPage = 1, pageCount = { 4 })
+    val subPagerCtrl = rememberSyncedPagerController(pagerState)
+    val enableBlur = LocalEnableBlur.current
+    val headerBackdrop = rememberBlurBackdrop(enableBlur)
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        HorizontalPager(
+            state = pagerState,
+            userScrollEnabled = true,
+            flingBehavior = PagerDefaults.flingBehavior(state = pagerState, snapPositionalThreshold = 0.30f),
+            beyondViewportPageCount = 1,
+            key = { it },
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (headerBackdrop != null) Modifier.layerBackdrop(headerBackdrop) else Modifier)
+        ) { mode ->
+            HomeworksSubTabPage(
+                mode = mode,
+                state = state,
+                uiState = uiState,
+                bottomPadding = bottomPadding,
+                onToggleHomework = onToggleHomework,
+                onToast = onToast
+            )
+        }
+        HomeworksTabChrome(
+            state = state,
+            activeSubTab = subPagerCtrl.selectedPage,
+            onSelectSubTab = { target -> subPagerCtrl.animateToPage(target) },
+            uiState = uiState,
+            bottomPadding = bottomPadding,
+            blurBackdrop = headerBackdrop
+        )
+    }
 }
 
 @Composable

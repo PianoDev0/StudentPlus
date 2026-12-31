@@ -171,11 +171,7 @@ import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.SubjectIconBadge
 import cz.jonas.bakaplus.ui.components.matchesSearch
-import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
 import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
-import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
-import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
-import cz.jonas.bakaplus.ui.navigation.rememberSubPagerIsolationModifier
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.DirectionsBus
@@ -1724,39 +1720,41 @@ private data class ExcuseRecipientOption(
     val isDefault: Boolean
 )
 
+class OmluvenkyTabState(today: LocalDate) {
+    var wholeDayMode by mutableStateOf(true)
+    var dateFrom by mutableStateOf(today)
+    var dateTo by mutableStateOf(today)
+    var singleDate by mutableStateOf(today)
+    var hourFrom by mutableIntStateOf(1)
+    var hourTo by mutableIntStateOf(1)
+    var reason by mutableStateOf("")
+    var selectedRecipientKey by mutableStateOf<String?>(null)
+    var recipientDropdownOpen by mutableStateOf(false)
+    var hourFromDropdownOpen by mutableStateOf(false)
+    var hourToDropdownOpen by mutableStateOf(false)
+}
+
+@Composable
+fun rememberOmluvenkyTabState(): OmluvenkyTabState {
+    val today = remember { LocalDate.now() }
+    return remember { OmluvenkyTabState(today) }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun OmluvenkyScreen(
+fun OmluvenkySubTabPage(
+    activeTab: Int,
+    state: OmluvenkyTabState,
     uiState: AppUiState,
     viewModel: AppViewModel,
     bottomPadding: PaddingValues,
-    mainPageIndex: Int = -1
+    onSelectSubTab: (Int) -> Unit
 ) {
     val sem = LocalStudentColors.current
     val context = LocalContext.current
     val haptic = LocalHaptic.current
     val scope = rememberCoroutineScope()
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
-    val subPagerCtrl = rememberSyncedPagerController(pagerState)
-
     val today = remember { LocalDate.now() }
-    var wholeDayMode by remember { mutableStateOf(true) }
-    var dateFrom by remember { mutableStateOf(today) }
-    var dateTo by remember { mutableStateOf(today) }
-    var singleDate by remember { mutableStateOf(today) }
-    var hourFrom by remember { mutableIntStateOf(1) }
-    var hourTo by remember { mutableIntStateOf(1) }
-    var reason by remember { mutableStateOf("") }
-    var selectedRecipientKey by remember { mutableStateOf<String?>(null) }
-    var recipientDropdownOpen by remember { mutableStateOf(false) }
-    var hourFromDropdownOpen by remember { mutableStateOf(false) }
-    var hourToDropdownOpen by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        if (uiState.komensMessageTypes.isEmpty()) {
-            viewModel.loadKomensMessageTypes()
-        }
-    }
 
     val excuseType = remember(uiState.komensMessageTypes) {
         uiState.komensMessageTypes.firstOrNull { mt ->
@@ -1802,8 +1800,8 @@ fun OmluvenkyScreen(
         )
     }
 
-    val selectedRecipient = remember(recipientOptions, selectedRecipientKey) {
-        recipientOptions.firstOrNull { it.code == selectedRecipientKey }
+    val selectedRecipient = remember(recipientOptions, state.selectedRecipientKey) {
+        recipientOptions.firstOrNull { it.code == state.selectedRecipientKey }
             ?: recipientOptions.firstOrNull { it.isDefault }
             ?: recipientOptions.firstOrNull()
     }
@@ -1827,7 +1825,7 @@ fun OmluvenkyScreen(
             .sortedByDescending { it.date.orEmpty() }
     }
 
-    val singleDateIso = singleDate.toString()
+    val singleDateIso = state.singleDate.toString()
     val selectedDayLessons = remember(uiState.timetableDays, singleDateIso) {
         uiState.timetableDays
             .firstOrNull { it.date?.take(10) == singleDateIso }
@@ -1837,8 +1835,8 @@ fun OmluvenkyScreen(
     }
 
     val hourOptions = remember { (0..10).toList() }
-    val safeHourFrom = hourFrom.coerceIn(0, 10)
-    val safeHourTo = hourTo.coerceIn(safeHourFrom, 10)
+    val safeHourFrom = state.hourFrom.coerceIn(0, 10)
+    val safeHourTo = state.hourTo.coerceIn(safeHourFrom, 10)
     val lessonTimeFrom = remember(uiState.timetableDays, singleDateIso, safeHourFrom) {
         padHhMm(resolveExcuseLessonTimes(uiState.timetableDays, singleDateIso, safeHourFrom).first)
     }
@@ -1872,12 +1870,6 @@ fun OmluvenkyScreen(
         dlg.show()
     }
 
-    val subItems = remember(sentExcuses.size) {
-        listOf(
-            SubNavItem("new", "Nová", Icons.Rounded.AddBox),
-            SubNavItem("archive", if (sentExcuses.isNotEmpty()) "Historie (${sentExcuses.size})" else "Historie", Icons.Rounded.History)
-        )
-    }
 
     val cardBg = MiuixTheme.colorScheme.surfaceContainer
     val subtleBorder = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
@@ -1886,31 +1878,14 @@ fun OmluvenkyScreen(
     val selectedFg = if (sem.isDark) Color.Black else Color.White
     val innerPadding = bottomPadding
     val windowLayout = LocalWindowLayout.current
-
-    val canSubmit = uiState.canExcuse && !uiState.excuseSubmitting && reason.isNotBlank() &&
-        (wholeDayMode && dateTo >= dateFrom || !wholeDayMode)
-
-    if (mainPageIndex >= 0) {
-        SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
-    }
     val topBarInset = LocalTopBarInset.current
-    val subPagerIsolation = rememberSubPagerIsolationModifier(pagerState)
-    val defaultViewConfig = LocalViewConfiguration.current
-    val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.10f)
-    Box(modifier = Modifier.fillMaxSize().imePadding()) {
-        CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
-        HorizontalPager(
-            state = pagerState,
-            userScrollEnabled = true,
-            flingBehavior = PagerDefaults.flingBehavior(state = pagerState, snapPositionalThreshold = 0.30f),
-            beyondViewportPageCount = 1,
-            modifier = Modifier.fillMaxSize().then(subPagerIsolation)
-        ) { activeTab ->
-            CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
-            Box(
-                modifier = Modifier.fillMaxSize().enforceHorizontalSwipeAngle(),
-                contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
-            ) {
+    val canSubmit = uiState.canExcuse && !uiState.excuseSubmitting && state.reason.isNotBlank() &&
+        (state.wholeDayMode && state.dateTo >= state.dateFrom || !state.wholeDayMode)
+
+    Box(
+        modifier = Modifier.fillMaxSize().imePadding(),
+        contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
+    ) {
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
@@ -2009,10 +1984,10 @@ fun OmluvenkyScreen(
                                             val iso = day.date?.take(10).orEmpty()
                                             val parsed = runCatching { LocalDate.parse(iso) }.getOrNull()
                                             if (parsed != null) {
-                                                val isActive = if (wholeDayMode) {
-                                                    dateFrom == parsed && dateTo == parsed
+                                                val isActive = if (state.wholeDayMode) {
+                                                    state.dateFrom == parsed && state.dateTo == parsed
                                                 } else {
-                                                    singleDate == parsed
+                                                    state.singleDate == parsed
                                                 }
                                                 Box(
                                                     modifier = Modifier
@@ -2029,9 +2004,9 @@ fun OmluvenkyScreen(
                                                         )
                                                         .clickable {
                                                             haptic("light")
-                                                            dateFrom = parsed
-                                                            dateTo = parsed
-                                                            singleDate = parsed
+                                                            state.dateFrom = parsed
+                                                            state.dateTo = parsed
+                                                            state.singleDate = parsed
                                                         }
                                                         .padding(horizontal = 10.dp, vertical = 6.dp)
                                                 ) {
@@ -2059,7 +2034,7 @@ fun OmluvenkyScreen(
                                         .background(cardBg)
                                         .border(1.dp, subtleBorder, RoundedCornerShape(16.dp))
                                         .clickable(enabled = recipientOptions.size > 1) {
-                                            recipientDropdownOpen = true
+                                            state.recipientDropdownOpen = true
                                         }
                                         .padding(horizontal = 14.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -2111,9 +2086,9 @@ fun OmluvenkyScreen(
 
                                 if (recipientOptions.size > 1) {
                                     WindowListPopup(
-                                        show = recipientDropdownOpen,
+                                        show = state.recipientDropdownOpen,
                                         alignment = PopupPositionProvider.Align.End,
-                                        onDismissRequest = { recipientDropdownOpen = false }
+                                        onDismissRequest = { state.recipientDropdownOpen = false }
                                     ) {
                                         ListPopupColumn {
                                             recipientOptions.forEachIndexed { idx, opt ->
@@ -2125,8 +2100,8 @@ fun OmluvenkyScreen(
                                                     index = idx,
                                                     onSelectedIndexChange = {
                                                         haptic("light")
-                                                        selectedRecipientKey = opt.code
-                                                        recipientDropdownOpen = false
+                                                        state.selectedRecipientKey = opt.code
+                                                        state.recipientDropdownOpen = false
                                                     }
                                                 )
                                             }
@@ -2157,16 +2132,16 @@ fun OmluvenkyScreen(
                                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
                                     listOf(true to "Celý den", false to "Vyučovací hodiny").forEach { (isWhole, label) ->
-                                        val active = wholeDayMode == isWhole
+                                        val active = state.wholeDayMode == isWhole
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .clip(RoundedCornerShape(9.dp))
                                                 .background(if (active) selectedBg else Color.Transparent)
                                                 .clickable {
-                                                    if (wholeDayMode != isWhole) {
+                                                    if (state.wholeDayMode != isWhole) {
                                                         haptic("light")
-                                                        wholeDayMode = isWhole
+                                                        state.wholeDayMode = isWhole
                                                     }
                                                 }
                                                 .padding(vertical = 9.dp),
@@ -2192,10 +2167,10 @@ fun OmluvenkyScreen(
                                         "Dnes" to today,
                                         "Zítra" to today.plusDays(1)
                                     ).forEach { (label, targetDate) ->
-                                        val isPicked = if (wholeDayMode) {
-                                            dateFrom == targetDate && dateTo == targetDate
+                                        val isPicked = if (state.wholeDayMode) {
+                                            state.dateFrom == targetDate && state.dateTo == targetDate
                                         } else {
-                                            singleDate == targetDate
+                                            state.singleDate == targetDate
                                         }
                                         Box(
                                             modifier = Modifier
@@ -2203,9 +2178,9 @@ fun OmluvenkyScreen(
                                                 .background(if (isPicked) selectedBg else chipNeutralBg)
                                                 .clickable {
                                                     haptic("light")
-                                                    dateFrom = targetDate
-                                                    dateTo = targetDate
-                                                    singleDate = targetDate
+                                                    state.dateFrom = targetDate
+                                                    state.dateTo = targetDate
+                                                    state.singleDate = targetDate
                                                 }
                                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                                         ) {
@@ -2219,33 +2194,33 @@ fun OmluvenkyScreen(
                                     }
                                 }
 
-                                if (wholeDayMode) {
+                                if (state.wholeDayMode) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         ExcuseDatePickerBox(
                                             label = "Od",
-                                            dateText = formatCzechExcuseDate(dateFrom.toString(), withWeekday = true, withYear = true),
+                                            dateText = formatCzechExcuseDate(state.dateFrom.toString(), withWeekday = true, withYear = true),
                                             bg = chipNeutralBg,
                                             border = subtleBorder,
                                             modifier = Modifier.weight(1f),
                                             onClick = {
-                                                openDatePicker(dateFrom, null) { picked ->
-                                                    dateFrom = picked
-                                                    if (dateTo < picked) dateTo = picked
+                                                openDatePicker(state.dateFrom, null) { picked ->
+                                                    state.dateFrom = picked
+                                                    if (state.dateTo < picked) state.dateTo = picked
                                                 }
                                             }
                                         )
                                         ExcuseDatePickerBox(
                                             label = "Do",
-                                            dateText = formatCzechExcuseDate(dateTo.toString(), withWeekday = true, withYear = true),
+                                            dateText = formatCzechExcuseDate(state.dateTo.toString(), withWeekday = true, withYear = true),
                                             bg = chipNeutralBg,
                                             border = subtleBorder,
                                             modifier = Modifier.weight(1f),
                                             onClick = {
-                                                openDatePicker(dateTo, dateFrom) { picked ->
-                                                    dateTo = picked
+                                                openDatePicker(state.dateTo, state.dateFrom) { picked ->
+                                                    state.dateTo = picked
                                                 }
                                             }
                                         )
@@ -2266,7 +2241,7 @@ fun OmluvenkyScreen(
                                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                                         )
                                         Text(
-                                            text = excuseDurationLabel(dateFrom, dateTo),
+                                            text = excuseDurationLabel(state.dateFrom, state.dateTo),
                                             fontSize = 12.5.sp,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -2279,8 +2254,8 @@ fun OmluvenkyScreen(
                                         border = subtleBorder,
                                         modifier = Modifier.fillMaxWidth(),
                                         onClick = {
-                                            openDatePicker(singleDate, null) { picked ->
-                                                singleDate = picked
+                                            openDatePicker(state.singleDate, null) { picked ->
+                                                state.singleDate = picked
                                             }
                                         }
                                     )
@@ -2296,12 +2271,12 @@ fun OmluvenkyScreen(
                                                 value = "$safeHourFrom. hod (${fromTimes.first.take(5)})",
                                                 bg = chipNeutralBg,
                                                 border = subtleBorder,
-                                                onClick = { hourFromDropdownOpen = true }
+                                                onClick = { state.hourFromDropdownOpen = true }
                                             )
                                             WindowListPopup(
-                                                show = hourFromDropdownOpen,
+                                                show = state.hourFromDropdownOpen,
                                                 alignment = PopupPositionProvider.Align.Start,
-                                                onDismissRequest = { hourFromDropdownOpen = false }
+                                                onDismissRequest = { state.hourFromDropdownOpen = false }
                                             ) {
                                                 ListPopupColumn {
                                                     hourOptions.forEachIndexed { idx, h ->
@@ -2313,9 +2288,9 @@ fun OmluvenkyScreen(
                                                             index = idx,
                                                             onSelectedIndexChange = {
                                                                 haptic("light")
-                                                                hourFrom = h
-                                                                if (hourTo < h) hourTo = h
-                                                                hourFromDropdownOpen = false
+                                                                state.hourFrom = h
+                                                                if (state.hourTo < h) state.hourTo = h
+                                                                state.hourFromDropdownOpen = false
                                                             }
                                                         )
                                                     }
@@ -2331,12 +2306,12 @@ fun OmluvenkyScreen(
                                                 value = "$safeHourTo. hod (${toTimes.second.take(5)})",
                                                 bg = chipNeutralBg,
                                                 border = subtleBorder,
-                                                onClick = { hourToDropdownOpen = true }
+                                                onClick = { state.hourToDropdownOpen = true }
                                             )
                                             WindowListPopup(
-                                                show = hourToDropdownOpen,
+                                                show = state.hourToDropdownOpen,
                                                 alignment = PopupPositionProvider.Align.End,
-                                                onDismissRequest = { hourToDropdownOpen = false }
+                                                onDismissRequest = { state.hourToDropdownOpen = false }
                                             ) {
                                                 ListPopupColumn {
                                                     toOptions.forEachIndexed { idx, h ->
@@ -2348,8 +2323,8 @@ fun OmluvenkyScreen(
                                                             index = idx,
                                                             onSelectedIndexChange = {
                                                                 haptic("light")
-                                                                hourTo = h
-                                                                hourToDropdownOpen = false
+                                                                state.hourTo = h
+                                                                state.hourToDropdownOpen = false
                                                             }
                                                         )
                                                     }
@@ -2412,8 +2387,8 @@ fun OmluvenkyScreen(
                                                             .background(if (selected) selectedBg else chipNeutralBg)
                                                             .clickable {
                                                                 haptic("light")
-                                                                hourFrom = h
-                                                                hourTo = h
+                                                                state.hourFrom = h
+                                                                state.hourTo = h
                                                             }
                                                             .padding(horizontal = 9.dp, vertical = 6.dp)
                                                     ) {
@@ -2430,7 +2405,7 @@ fun OmluvenkyScreen(
                                     }
                                 }
 
-                                // Excuse reason
+                                // Excuse state.reason
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(
                                         text = "Rychlý důvod",
@@ -2443,14 +2418,14 @@ fun OmluvenkyScreen(
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         quickReasons.forEach { chipText ->
-                                            val isSelected = reason.trim().equals(chipText, ignoreCase = true)
+                                            val isSelected = state.reason.trim().equals(chipText, ignoreCase = true)
                                             Box(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(10.dp))
                                                     .background(if (isSelected) selectedBg else chipNeutralBg)
                                                     .clickable {
                                                         haptic("light")
-                                                        reason = chipText
+                                                        state.reason = chipText
                                                     }
                                                     .padding(horizontal = 10.dp, vertical = 6.dp)
                                             ) {
@@ -2477,7 +2452,7 @@ fun OmluvenkyScreen(
                                             fontWeight = FontWeight.Medium,
                                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                                         )
-                                        if (reason.isNotEmpty()) {
+                                        if (state.reason.isNotEmpty()) {
                                             Text(
                                                 text = "Vymazat",
                                                 fontSize = 11.5.sp,
@@ -2485,7 +2460,7 @@ fun OmluvenkyScreen(
                                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(6.dp))
-                                                    .clickable { reason = "" }
+                                                    .clickable { state.reason = "" }
                                                     .padding(horizontal = 4.dp, vertical = 2.dp)
                                             )
                                         }
@@ -2498,7 +2473,7 @@ fun OmluvenkyScreen(
                                             .border(1.dp, subtleBorder, RoundedCornerShape(13.dp))
                                             .padding(horizontal = 13.dp, vertical = 12.dp)
                                     ) {
-                                        if (reason.isEmpty()) {
+                                        if (state.reason.isEmpty()) {
                                             Text(
                                                 text = "Např. Nemoc, lékařská kontrola, rodinné důvody…",
                                                 fontSize = 14.sp,
@@ -2506,8 +2481,8 @@ fun OmluvenkyScreen(
                                             )
                                         }
                                         BasicTextField(
-                                            value = reason,
-                                            onValueChange = { reason = it },
+                                            value = state.reason,
+                                            onValueChange = { state.reason = it },
                                             minLines = 3,
                                             maxLines = 6,
                                             textStyle = TextStyle(
@@ -2529,10 +2504,10 @@ fun OmluvenkyScreen(
                                         val finalReason: String
                                         val pFrom: Int?
                                         val pTo: Int?
-                                        if (wholeDayMode) {
-                                            finalFrom = "${dateFrom}T00:00:00.000"
-                                            finalTo = "${dateTo}T23:59:59.000"
-                                            finalReason = reason.trim()
+                                        if (state.wholeDayMode) {
+                                            finalFrom = "${state.dateFrom}T00:00:00.000"
+                                            finalTo = "${state.dateTo}T23:59:59.000"
+                                            finalReason = state.reason.trim()
                                             pFrom = null
                                             pTo = null
                                         } else {
@@ -2543,7 +2518,7 @@ fun OmluvenkyScreen(
                                             } else {
                                                 "$safeHourFrom.–$safeHourTo. hodina"
                                             }
-                                            val trimmed = reason.trim()
+                                            val trimmed = state.reason.trim()
                                             finalReason = if (trimmed.lowercase().contains("hodin")) {
                                                 trimmed
                                             } else {
@@ -2566,8 +2541,8 @@ fun OmluvenkyScreen(
                                             periodFrom = pFrom,
                                             periodTo = pTo
                                         ) {
-                                            reason = ""
-                                            scope.launch { subPagerCtrl.animateToPage(1) }
+                                            state.reason = ""
+                                            onSelectSubTab(1)
                                         }
                                     },
                                     enabled = canSubmit,
@@ -2792,11 +2767,11 @@ fun OmluvenkyScreen(
                                         .clickable(enabled = canQuickExcuse) {
                                             if (parsed != null) {
                                                 haptic("light")
-                                                wholeDayMode = true
-                                                dateFrom = parsed
-                                                dateTo = parsed
-                                                singleDate = parsed
-                                                scope.launch { subPagerCtrl.animateToPage(0) }
+                                                state.wholeDayMode = true
+                                                state.dateFrom = parsed
+                                                state.dateTo = parsed
+                                                state.singleDate = parsed
+                                                onSelectSubTab(0)
                                             }
                                         }
                                         .padding(horizontal = 14.dp, vertical = 12.dp),
@@ -2835,18 +2810,82 @@ fun OmluvenkyScreen(
                         }
                     }
                 }
-            }
-            }
-        }
-        }
+    }
+}
 
+@Composable
+fun OmluvenkyTabChrome(
+    activeSubTab: Int,
+    onSelectSubTab: (Int) -> Unit,
+    uiState: AppUiState,
+    viewModel: AppViewModel,
+    bottomPadding: PaddingValues
+) {
+    LaunchedEffect(Unit) {
+        if (uiState.komensMessageTypes.isEmpty()) {
+            viewModel.loadKomensMessageTypes()
+        }
+    }
+    val sentExcusesCount = remember(uiState.sentMessages) {
+        uiState.sentMessages.count { msg ->
+            msg.raw.type.uppercase().contains("OMLUV") ||
+                msg.raw.subject.uppercase().contains("OMLUV")
+        }
+    }
+    val subItems = remember(sentExcusesCount) {
+        listOf(
+            SubNavItem("new", "Nová", Icons.Rounded.AddBox),
+            SubNavItem("archive", if (sentExcusesCount > 0) "Historie ($sentExcusesCount)" else "Historie", Icons.Rounded.History)
+        )
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
         SubNavPillBar(
             items = subItems,
-            selectedIndex = subPagerCtrl.selectedPage,
-            onSelect = { target -> subPagerCtrl.animateToPage(target) },
+            selectedIndex = activeSubTab.coerceIn(0, subItems.lastIndex),
+            onSelect = onSelectSubTab,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = innerPadding.calculateBottomPadding() + 10.dp)
+                .padding(bottom = bottomPadding.calculateBottomPadding() + 10.dp)
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun OmluvenkyScreen(
+    uiState: AppUiState,
+    viewModel: AppViewModel,
+    bottomPadding: PaddingValues,
+    mainPageIndex: Int = -1
+) {
+    val state = rememberOmluvenkyTabState()
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+    val subPagerCtrl = rememberSyncedPagerController(pagerState)
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        HorizontalPager(
+            state = pagerState,
+            userScrollEnabled = true,
+            flingBehavior = PagerDefaults.flingBehavior(state = pagerState, snapPositionalThreshold = 0.30f),
+            beyondViewportPageCount = 1,
+            modifier = Modifier.fillMaxSize()
+        ) { activeTab ->
+            OmluvenkySubTabPage(
+                activeTab = activeTab,
+                state = state,
+                uiState = uiState,
+                viewModel = viewModel,
+                bottomPadding = bottomPadding,
+                onSelectSubTab = { target -> subPagerCtrl.animateToPage(target) }
+            )
+        }
+        OmluvenkyTabChrome(
+            activeSubTab = subPagerCtrl.selectedPage,
+            onSelectSubTab = { target -> subPagerCtrl.animateToPage(target) },
+            uiState = uiState,
+            viewModel = viewModel,
+            bottomPadding = bottomPadding
         )
     }
 }

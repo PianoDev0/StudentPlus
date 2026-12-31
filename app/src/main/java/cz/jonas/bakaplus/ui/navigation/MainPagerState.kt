@@ -37,6 +37,13 @@ import top.yukonga.miuix.kmp.nav.core.LocalNavTransitionScope
 import top.yukonga.miuix.kmp.utils.springAnimateToPage
 import kotlin.math.abs
 
+data class NavPageEntry(
+    val slotId: String,
+    val subTab: Int = 0
+) {
+    val key: String get() = "$slotId:$subTab"
+}
+
 class MainPagerState(
     val pagerState: PagerState,
     private val coroutineScope: CoroutineScope,
@@ -75,7 +82,7 @@ class MainPagerState(
             val myJob = coroutineContext.job
             try {
                 val distance = abs(targetIndex - pagerState.currentPage)
-                val coversTarget = distance <= 1 || distance <= precomposedBeyondCount
+                val coversTarget = distance <= 2 && (distance <= 1 || distance <= precomposedBeyondCount)
                 if (animatePageChanges() && coversTarget) {
                     pagerState.springAnimateToPage(targetIndex)
                 } else {
@@ -330,60 +337,6 @@ fun EnforcePagerSnap(
 }
 
 /**
- * When the user swipes horizontally into a main tab from the left or right, align its inner
- * sub-tab pager to the entry edge (index 0 when entering from left, last index when entering
- * from right) so sub-tabs flow in sequence across tabs. Programmatic bottom-bar/rail switches
- * keep the sub-tab pager on its existing page.
- */
-@Composable
-fun SyncSubPagerDirectionalEntry(
-    mainPageIndex: Int,
-    subPagerState: PagerState
-) {
-    val mainPagerState = LocalMainPagerState.current
-    val outer = mainPagerState.pagerState
-    LaunchedEffect(outer, mainPageIndex, subPagerState) {
-        var lastSettled = outer.settledPage
-        var lastCur = outer.currentPage
-        var alignedForCurrentVisit = outer.currentPage == mainPageIndex || outer.settledPage == mainPageIndex
-        snapshotFlow {
-            Triple(outer.currentPage, outer.currentPageOffsetFraction, outer.settledPage)
-        }.collect { (cur, offset, settled) ->
-            if (mainPagerState.isNavigating || mainPagerState.lastChangeWasProgrammatic) {
-                lastCur = cur
-                lastSettled = settled
-                alignedForCurrentVisit = cur == mainPageIndex || settled == mainPageIndex
-                return@collect
-            }
-            val enteringFromLeft = (cur == mainPageIndex - 1 && offset > 0.002f) ||
-                (cur == mainPageIndex && lastCur < mainPageIndex) ||
-                (settled == mainPageIndex && lastSettled < mainPageIndex)
-            val enteringFromRight = (cur == mainPageIndex + 1 && offset < -0.002f) ||
-                (cur == mainPageIndex && lastCur > mainPageIndex) ||
-                (settled == mainPageIndex && lastSettled > mainPageIndex)
-            if (!enteringFromLeft && !enteringFromRight && cur != mainPageIndex && settled != mainPageIndex) {
-                alignedForCurrentVisit = false
-            } else if (!alignedForCurrentVisit) {
-                if (enteringFromLeft) {
-                    if (subPagerState.currentPage != 0 && !subPagerState.isScrollInProgress) {
-                        subPagerState.scrollToPage(0)
-                    }
-                    alignedForCurrentVisit = true
-                } else if (enteringFromRight) {
-                    val lastSub = (subPagerState.pageCount - 1).coerceAtLeast(0)
-                    if (subPagerState.currentPage != lastSub && !subPagerState.isScrollInProgress) {
-                        subPagerState.scrollToPage(lastSub)
-                    }
-                    alignedForCurrentVisit = true
-                }
-            }
-            lastCur = cur
-            lastSettled = settled
-        }
-    }
-}
-
-/**
  * True while the cold-start splash spinner or initial loading shimmer is visible
  * so offscreen tabs wait before composing on the UI thread and never drop frames.
  */
@@ -411,150 +364,4 @@ fun rememberStagedBeyondPageCount(
         }
     }
     return count.intValue
-}
-
-private const val SUB_PAGER_EDGE_COOLDOWN_MS = 220L
-
-/**
- * Synchronously isolates a nested sub-tab HorizontalPager from an ancestor main HorizontalPager
- * without toggling userScrollEnabled (which races recomposition and can cancel snap animations).
- *
- * - PointerEventPass.Initial (top-down): snapshots whether the sub-pager has been cleanly
- *   settled at the first/last sub-tab past [SUB_PAGER_EDGE_COOLDOWN_MS].
- * - PointerEventPass.Main (bottom-up, after the inner pager and before the outer pager):
- *   synchronously consumes horizontal drags that should not cross to another main tab.
- * - NestedScrollConnection (onPostScroll / onPostFling): absorbs all leftover horizontal
- *   scroll/velocity unless the gesture started settled on an outer edge and pulls outward
- *   with zero prior inner sub-tab scroll.
- */
-@Composable
-fun rememberSubPagerIsolationModifier(subPagerState: PagerState): Modifier {
-    val edgeState = remember(subPagerState) {
-        object {
-            var lastSettledAtMs = 0L
-            var allowStartOutward = false
-            var allowEndOutward = false
-            var hadInnerScroll = false
-            var blockOuter = true
-        }
-    }
-
-    LaunchedEffect(subPagerState, edgeState) {
-        var wasBusy = subPagerState.isScrollInProgress ||
-            subPagerState.currentPage != subPagerState.settledPage ||
-            abs(subPagerState.currentPageOffsetFraction) > 0.005f
-        if (!wasBusy) {
-            edgeState.lastSettledAtMs = 0L
-        }
-        snapshotFlow {
-            subPagerState.isScrollInProgress ||
-                subPagerState.currentPage != subPagerState.settledPage ||
-                abs(subPagerState.currentPageOffsetFraction) > 0.005f
-        }.distinctUntilChanged().collect { busy ->
-            if (wasBusy && !busy) {
-                edgeState.lastSettledAtMs = System.currentTimeMillis()
-            }
-            wasBusy = busy
-        }
-    }
-
-    val connection = remember(subPagerState, edgeState) {
-        object : NestedScrollConnection {
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource
-            ): Offset {
-                if (abs(consumed.x) > 0.5f) {
-                    edgeState.hadInnerScroll = true
-                    edgeState.blockOuter = true
-                }
-                if (available.x == 0f) return Offset.Zero
-                val outwardAllowed = !edgeState.blockOuter && !edgeState.hadInnerScroll && (
-                    (edgeState.allowStartOutward && available.x > 0f) ||
-                        (edgeState.allowEndOutward && available.x < 0f)
-                    )
-                if (outwardAllowed) return Offset.Zero
-                edgeState.blockOuter = true
-                return Offset(x = available.x, y = 0f)
-            }
-
-            override suspend fun onPostFling(
-                consumed: Velocity,
-                available: Velocity
-            ): Velocity {
-                if (abs(consumed.x) > 1f) {
-                    edgeState.hadInnerScroll = true
-                    edgeState.blockOuter = true
-                }
-                if (available.x == 0f) return Velocity.Zero
-                val outwardAllowed = !edgeState.blockOuter && !edgeState.hadInnerScroll && (
-                    (edgeState.allowStartOutward && available.x > 0f) ||
-                        (edgeState.allowEndOutward && available.x < 0f)
-                    )
-                if (outwardAllowed) return Velocity.Zero
-                return Velocity(x = available.x, y = 0f)
-            }
-        }
-    }
-
-    return remember(subPagerState, edgeState, connection) {
-        Modifier
-            .nestedScroll(connection)
-            .pointerInput(subPagerState) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    val page = subPagerState.currentPage
-                    val settled = subPagerState.settledPage
-                    val offset = abs(subPagerState.currentPageOffsetFraction)
-                    val now = System.currentTimeMillis()
-                    val cooledDown = (now - edgeState.lastSettledAtMs) >= SUB_PAGER_EDGE_COOLDOWN_MS
-                    val atRest = offset < 0.005f &&
-                        page == settled &&
-                        !subPagerState.isScrollInProgress &&
-                        cooledDown
-                    val startEdge = atRest && page == 0
-                    val endEdge = atRest && page >= subPagerState.pageCount - 1
-                    edgeState.allowStartOutward = startEdge
-                    edgeState.allowEndOutward = endEdge
-                    edgeState.hadInnerScroll = false
-                    edgeState.blockOuter = !startEdge && !endEdge
-                    do {
-                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
-                    } while (event.changes.any { it.pressed })
-                }
-            }
-            .pointerInput(subPagerState) {
-                val lockSlop = viewConfiguration.touchSlop * 0.85f
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
-                    val startX = down.position.x
-                    val startY = down.position.y
-                    do {
-                        val event = awaitPointerEvent(pass = PointerEventPass.Main)
-                        val change = event.changes.firstOrNull { it.id == down.id }
-                        if (change != null && change.pressed) {
-                            val dx = change.position.x - startX
-                            val dy = change.position.y - startY
-                            val absX = abs(dx)
-                            val absY = abs(dy)
-                            if (absY > lockSlop && absY >= absX * 1.15f) {
-                                edgeState.blockOuter = true
-                            } else if (absX > lockSlop && absX > absY) {
-                                val outwardDir = !edgeState.hadInnerScroll && (
-                                    (edgeState.allowStartOutward && dx > 0f) ||
-                                        (edgeState.allowEndOutward && dx < 0f)
-                                    )
-                                if (!outwardDir) {
-                                    edgeState.blockOuter = true
-                                    if (!change.isConsumed) {
-                                        change.consume()
-                                    }
-                                }
-                            }
-                        }
-                    } while (event.changes.any { it.pressed })
-                }
-            }
-    }
 }

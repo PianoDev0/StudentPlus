@@ -104,13 +104,7 @@ import cz.jonas.bakaplus.ui.components.MarksSubjectsSkeleton
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.matchesSearch
-import cz.jonas.bakaplus.ui.navigation.LocalMainPagerState
-import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
 import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
-import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
-import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
-import cz.jonas.bakaplus.ui.navigation.rememberStagedBeyondPageCount
-import cz.jonas.bakaplus.ui.navigation.rememberSubPagerIsolationModifier
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.theme.LocalTopBarInset
@@ -189,8 +183,32 @@ private fun gradeRank(raw: String): Int {
     return clean.replace(nonDigitRegex, "").toIntOrNull() ?: 0
 }
 
+class MarksTabState(
+    val subjectsListState: androidx.compose.foundation.lazy.LazyListState
+) {
+    var expandedSubject by mutableStateOf<String?>(null)
+    var selectedMark by mutableStateOf<Pair<String, UiMarkEntry>?>(null)
+    var selectedCertificate by mutableStateOf<CertificateTerm?>(null)
+    var exportingCertGrade by mutableStateOf<String?>(null)
+    var contextMenuState by mutableStateOf<ContextMenuState?>(null)
+}
+
 @Composable
-fun MarksPage(
+fun rememberMarksTabState(): MarksTabState {
+    val subjectsListState = rememberLazyListState()
+    return remember(subjectsListState) { MarksTabState(subjectsListState) }
+}
+
+private val MarksSubItems = listOf(
+    SubNavItem("subjects", "Předměty", Icons.Rounded.GridView),
+    SubNavItem("recent", "Nové", Icons.Rounded.Schedule),
+    SubNavItem("certs", "Výpis", Icons.Rounded.Description)
+)
+
+@Composable
+fun MarksSubTabPage(
+    mode: Int,
+    state: MarksTabState,
     uiState: AppUiState,
     bottomPadding: PaddingValues,
     onToggleExcludeMark: (subjectName: String, index: Int) -> Unit,
@@ -199,9 +217,7 @@ fun MarksPage(
     onResetSimulation: (subjectName: String) -> Unit,
     onSetCustomWeight: (subjectName: String, mark: MarkItem, weight: Double?) -> Unit = { _, _, _ -> },
     onTogglePrivacyBlur: () -> Unit = {},
-    onConsumeDeepLink: () -> Unit = {},
-    onToast: (String, Boolean) -> Unit = { _, _ -> },
-    mainPageIndex: Int = 1
+    onToast: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     val sem = LocalStudentColors.current
     val haptic = LocalHaptic.current
@@ -210,32 +226,15 @@ fun MarksPage(
     val clipboard = LocalClipboardManager.current
     val windowLayout = LocalWindowLayout.current
     val effectiveBlur = uiState.isPrivacyBlurred
-    var contextMenuState by remember { mutableStateOf<ContextMenuState?>(null) }
-    val initialSubTab = remember(uiState.defaultMarksView) {
-        if (uiState.defaultMarksView == "recent") 1 else 0
-    }
-    val pagerState = rememberPagerState(initialPage = initialSubTab, pageCount = { 3 })
-    val subPagerCtrl = rememberSyncedPagerController(pagerState)
-    val subjectsListState = rememberLazyListState()
-    val outerPager = LocalMainPagerState.current
-    val beyondCount = rememberStagedBeyondPageCount(
-        maxBeyond = 2,
-        paused = outerPager.isNavigating ||
-            outerPager.pagerState.isScrollInProgress ||
-            outerPager.pagerState.settledPage != mainPageIndex
-    )
-    var expandedSubject by remember { mutableStateOf<String?>(null) }
-    var selectedMark by remember { mutableStateOf<Pair<String, UiMarkEntry>?>(null) }
-    var selectedCertificate by remember { mutableStateOf<CertificateTerm?>(null) }
-    var exportingCertGrade by remember { mutableStateOf<String?>(null) }
+    val subjectsListState = state.subjectsListState
 
     val exportCertificateYear: (String, List<CertificateTerm>) -> Unit = { grade, terms ->
-        if (exportingCertGrade == null) {
+        if (state.exportingCertGrade == null) {
             haptic("tick")
-            exportingCertGrade = grade
+            state.exportingCertGrade = grade
             scope.launch {
                 val res = CertificateExporter.saveYearCertificatePng(context, grade, terms)
-                exportingCertGrade = null
+                state.exportingCertGrade = null
                 res.onSuccess { fileName ->
                     onToast("Výpis uložen do Galerie (Pictures/StudentPlus/$fileName)", false)
                 }.onFailure { err ->
@@ -245,74 +244,18 @@ fun MarksPage(
         }
     }
 
-    LaunchedEffect(uiState.pendingDeepLink, uiState.subjects) {
-        val link = uiState.pendingDeepLink ?: return@LaunchedEffect
-        if (link.targetTab == "marks") {
-            val targetSubj = link.targetSubject?.trim()?.lowercase()
-            if (!targetSubj.isNullOrBlank()) {
-                subPagerCtrl.animateToPage(0)
-                val matchIdx = uiState.subjects.indexOfFirst {
-                    it.subjectName.equals(targetSubj, ignoreCase = true) ||
-                        it.subjectAbbrev.equals(targetSubj, ignoreCase = true)
-                }.takeIf { it >= 0 } ?: uiState.subjects.indexOfFirst {
-                    it.subjectName.lowercase().contains(targetSubj) ||
-                        matchesSearch(targetSubj, it.subjectName, it.subjectAbbrev)
-                }
-                if (matchIdx >= 0) {
-                    val match = uiState.subjects[matchIdx]
-                    expandedSubject = match.subjectName
-                    subjectsListState.animateScrollToItem(matchIdx)
-                    onConsumeDeepLink()
-                } else if (uiState.subjects.isNotEmpty()) {
-                    onConsumeDeepLink()
-                }
-            } else {
-                subPagerCtrl.animateToPage(1)
-                onConsumeDeepLink()
-            }
-        }
-    }
-
-    val subItems = remember {
-        listOf(
-            SubNavItem("subjects", "Předměty", Icons.Rounded.GridView),
-            SubNavItem("recent", "Nové", Icons.Rounded.Schedule),
-            SubNavItem("certs", "Výpis", Icons.Rounded.Description)
-        )
-    }
-
     val recentMarks = remember(uiState.subjects) {
         uiState.subjects.flatMap { sub ->
             sub.entries.filter { !it.isSimulated }.map { sub.subjectName to it }
         }.sortedByDescending { parseMarkDateMillis(it.second.raw.date) }
     }
 
-    val defaultViewConfig = LocalViewConfiguration.current
-    val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.10f)
-
     val topBarInset = LocalTopBarInset.current
-    val subPagerIsolation = rememberSubPagerIsolationModifier(pagerState)
-    Box(modifier = Modifier.fillMaxSize()) {
-        if (mainPageIndex >= 0) {
-            SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
-        }
-        CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
-        HorizontalPager(
-            state = pagerState,
-            userScrollEnabled = true,
-            flingBehavior = PagerDefaults.flingBehavior(state = pagerState, snapPositionalThreshold = 0.30f),
-            beyondViewportPageCount = beyondCount,
-            key = { it },
-            modifier = Modifier.fillMaxSize().then(subPagerIsolation)
-        ) { mode ->
-            CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .enforceHorizontalSwipeAngle(),
-                contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
-            ) {
-            val modeListState = if (mode == 0) subjectsListState else rememberLazyListState()
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
+    ) {
+        val modeListState = if (mode == 0) subjectsListState else rememberLazyListState()
             LazyColumn(
                 state = modeListState,
                 modifier = Modifier
@@ -340,7 +283,7 @@ fun MarksPage(
                             }
                         } else {
                             items(uiState.subjects, key = { it.subjectName }, contentType = { "subject_card" }) { subject ->
-                                val isExp = expandedSubject == subject.subjectName
+                                val isExp = state.expandedSubject == subject.subjectName
                                 val hasEdits = subject.entries.any { it.isExcluded || it.isSimulated }
                                 SubjectMarksCard(
                                     subject = subject,
@@ -352,7 +295,7 @@ fun MarksPage(
                                     onTogglePrivacyBlur = onTogglePrivacyBlur,
                                     onToggleExpand = {
                                         haptic("tick")
-                                        expandedSubject = if (isExp) null else subject.subjectName
+                                        state.expandedSubject = if (isExp) null else subject.subjectName
                                     },
                                     onLongClickSubject = {
                                         haptic("medium")
@@ -364,7 +307,7 @@ fun MarksPage(
                                                     label = if (isExp) "Sbalit předmět" else "Rozbalit předmět",
                                                     icon = if (isExp) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                                                     primary = true,
-                                                    onSelect = { expandedSubject = if (isExp) null else subject.subjectName }
+                                                    onSelect = { state.expandedSubject = if (isExp) null else subject.subjectName }
                                                 )
                                             )
                                             if (hasEdits) {
@@ -389,7 +332,7 @@ fun MarksPage(
                                                 )
                                             )
                                         }
-                                        contextMenuState = ContextMenuState(
+                                        state.contextMenuState = ContextMenuState(
                                             title = subject.subjectName,
                                             subtitle = "Průměr $avg · $realCount hodnocení",
                                             actions = actions
@@ -401,7 +344,7 @@ fun MarksPage(
                                     },
                                     onOpenMarkDetail = { entry ->
                                         haptic("tick")
-                                        selectedMark = subject.subjectName to entry
+                                        state.selectedMark = subject.subjectName to entry
                                     },
                                     onLongClickMark = { idx, entry ->
                                         haptic("medium")
@@ -413,7 +356,7 @@ fun MarksPage(
                                                     label = "Otevřít detail známky",
                                                     icon = Icons.Rounded.Info,
                                                     primary = true,
-                                                    onSelect = { selectedMark = subject.subjectName to entry }
+                                                    onSelect = { state.selectedMark = subject.subjectName to entry }
                                                 )
                                             )
                                             if (!subject.isPointsOnly) {
@@ -437,7 +380,7 @@ fun MarksPage(
                                                 )
                                             )
                                         }
-                                        contextMenuState = ContextMenuState(
+                                        state.contextMenuState = ContextMenuState(
                                             title = "$gradeLabel · ${subject.subjectName}",
                                             subtitle = "$caption • ${formatMarkDate(entry.raw.date)}",
                                             actions = actions
@@ -489,13 +432,13 @@ fun MarksPage(
                                     modifier = Modifier.fillMaxWidth(),
                                     onClick = {
                                         haptic("tick")
-                                        selectedMark = subName to entry
+                                        state.selectedMark = subName to entry
                                     },
                                     onLongClick = {
                                         haptic("medium")
                                         val gradeLabel = if (entry.raw.isPoints) "${entry.displayGrade}%" else entry.displayGrade
                                         val caption = entry.raw.caption.ifBlank { entry.raw.theme.ifBlank { entry.raw.desc.ifBlank { "Hodnocení" } } }
-                                        contextMenuState = ContextMenuState(
+                                        state.contextMenuState = ContextMenuState(
                                             title = "$gradeLabel · $subName",
                                             subtitle = "$caption • ${formatMarkDate(entry.raw.date)}",
                                             actions = listOf(
@@ -503,7 +446,7 @@ fun MarksPage(
                                                     label = "Otevřít detail známky",
                                                     icon = Icons.Rounded.Info,
                                                     primary = true,
-                                                    onSelect = { selectedMark = subName to entry }
+                                                    onSelect = { state.selectedMark = subName to entry }
                                                 ),
                                                 ContextMenuAction(
                                                     label = "Zkopírovat známku",
@@ -601,24 +544,85 @@ fun MarksPage(
                                 certificates = uiState.certificates,
                                 privacyBlur = effectiveBlur,
                                 privacyPeekAllowed = uiState.privacyBlur,
-                                exportingGrade = exportingCertGrade,
+                                exportingGrade = state.exportingCertGrade,
                                 onTogglePrivacyBlur = onTogglePrivacyBlur,
                                 onDownloadYear = exportCertificateYear,
-                                onSelect = { selectedCertificate = it }
+                                onSelect = { state.selectedCertificate = it }
                             )
                         }
                     }
                 }
-            }
-            }
-            }
-        }
-        }
 
+        }
+    }
+}
+
+@Composable
+fun MarksTabChrome(
+    state: MarksTabState,
+    activeSubTab: Int,
+    onSelectSubTab: (Int) -> Unit,
+    uiState: AppUiState,
+    bottomPadding: PaddingValues,
+    onSetCustomWeight: (subjectName: String, mark: MarkItem, weight: Double?) -> Unit = { _, _, _ -> },
+    onTogglePrivacyBlur: () -> Unit = {},
+    onConsumeDeepLink: () -> Unit = {},
+    onToast: (String, Boolean) -> Unit = { _, _ -> }
+) {
+    val haptic = LocalHaptic.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val effectiveBlur = uiState.isPrivacyBlurred
+
+    val exportCertificateYear: (String, List<CertificateTerm>) -> Unit = { grade, terms ->
+        if (state.exportingCertGrade == null) {
+            haptic("tick")
+            state.exportingCertGrade = grade
+            scope.launch {
+                val res = CertificateExporter.saveYearCertificatePng(context, grade, terms)
+                state.exportingCertGrade = null
+                res.onSuccess { fileName ->
+                    onToast("Výpis uložen do Galerie (Pictures/StudentPlus/$fileName)", false)
+                }.onFailure { err ->
+                    onToast(err.message ?: "Export vysvědčení selhal", true)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(uiState.pendingDeepLink, uiState.subjects) {
+        val link = uiState.pendingDeepLink ?: return@LaunchedEffect
+        if (link.targetTab == "marks") {
+            val targetSubj = link.targetSubject?.trim()?.lowercase()
+            if (!targetSubj.isNullOrBlank()) {
+                onSelectSubTab(0)
+                val matchIdx = uiState.subjects.indexOfFirst {
+                    it.subjectName.equals(targetSubj, ignoreCase = true) ||
+                        it.subjectAbbrev.equals(targetSubj, ignoreCase = true)
+                }.takeIf { it >= 0 } ?: uiState.subjects.indexOfFirst {
+                    it.subjectName.lowercase().contains(targetSubj) ||
+                        matchesSearch(targetSubj, it.subjectName, it.subjectAbbrev)
+                }
+                if (matchIdx >= 0) {
+                    val match = uiState.subjects[matchIdx]
+                    state.expandedSubject = match.subjectName
+                    state.subjectsListState.animateScrollToItem(matchIdx)
+                    onConsumeDeepLink()
+                } else if (uiState.subjects.isNotEmpty()) {
+                    onConsumeDeepLink()
+                }
+            } else {
+                onSelectSubTab(1)
+                onConsumeDeepLink()
+            }
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
         SubNavPillBar(
-            items = subItems,
-            selectedIndex = subPagerCtrl.selectedPage,
-            onSelect = { target -> subPagerCtrl.animateToPage(target) },
+            items = MarksSubItems,
+            selectedIndex = activeSubTab.coerceIn(0, MarksSubItems.lastIndex),
+            onSelect = onSelectSubTab,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = bottomPadding.calculateBottomPadding() + 10.dp)
@@ -626,35 +630,92 @@ fun MarksPage(
     }
 
     MarkDetailBottomSheet(
-        data = selectedMark,
+        data = state.selectedMark,
         privacyBlur = effectiveBlur,
         privacyPeekAllowed = uiState.privacyBlur,
         onTogglePrivacyBlur = onTogglePrivacyBlur,
         colorMarks = uiState.colorMarks,
         customWeights = uiState.customWeights,
         onSetCustomWeight = onSetCustomWeight,
-        onDismiss = { selectedMark = null }
+        onDismiss = { state.selectedMark = null }
     )
 
     CertificateDetailBottomSheet(
-        cert = selectedCertificate,
+        cert = state.selectedCertificate,
         allCertificates = uiState.certificates,
         privacyBlur = effectiveBlur,
         privacyPeekAllowed = uiState.privacyBlur,
-        exportingGrade = exportingCertGrade,
+        exportingGrade = state.exportingCertGrade,
         onTogglePrivacyBlur = onTogglePrivacyBlur,
         onDownloadYear = exportCertificateYear,
         colorMarks = uiState.colorMarks,
-        onDismiss = { selectedCertificate = null }
+        onDismiss = { state.selectedCertificate = null }
     )
 
     StudentContextMenuSheet(
-        state = contextMenuState,
-        onDismiss = { contextMenuState = null }
+        state = state.contextMenuState,
+        onDismiss = { state.contextMenuState = null }
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+@Composable
+fun MarksPage(
+    uiState: AppUiState,
+    bottomPadding: PaddingValues,
+    onToggleExcludeMark: (subjectName: String, index: Int) -> Unit,
+    onAddSimulatedMark: (subjectName: String, grade: Double, weight: Double) -> Unit,
+    onRemoveSimulatedMark: (subjectName: String, simIndex: Int) -> Unit,
+    onResetSimulation: (subjectName: String) -> Unit,
+    onSetCustomWeight: (subjectName: String, mark: MarkItem, weight: Double?) -> Unit = { _, _, _ -> },
+    onTogglePrivacyBlur: () -> Unit = {},
+    onConsumeDeepLink: () -> Unit = {},
+    onToast: (String, Boolean) -> Unit = { _, _ -> },
+    mainPageIndex: Int = 1
+) {
+    val state = rememberMarksTabState()
+    val initialSubTab = remember(uiState.defaultMarksView) {
+        if (uiState.defaultMarksView == "recent") 1 else 0
+    }
+    val pagerState = rememberPagerState(initialPage = initialSubTab, pageCount = { 3 })
+    val subPagerCtrl = rememberSyncedPagerController(pagerState)
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        HorizontalPager(
+            state = pagerState,
+            userScrollEnabled = true,
+            flingBehavior = PagerDefaults.flingBehavior(state = pagerState, snapPositionalThreshold = 0.30f),
+            beyondViewportPageCount = 1,
+            key = { it },
+            modifier = Modifier.fillMaxSize()
+        ) { mode ->
+            MarksSubTabPage(
+                mode = mode,
+                state = state,
+                uiState = uiState,
+                bottomPadding = bottomPadding,
+                onToggleExcludeMark = onToggleExcludeMark,
+                onAddSimulatedMark = onAddSimulatedMark,
+                onRemoveSimulatedMark = onRemoveSimulatedMark,
+                onResetSimulation = onResetSimulation,
+                onSetCustomWeight = onSetCustomWeight,
+                onTogglePrivacyBlur = onTogglePrivacyBlur,
+                onToast = onToast
+            )
+        }
+        MarksTabChrome(
+            state = state,
+            activeSubTab = subPagerCtrl.selectedPage,
+            onSelectSubTab = { target -> subPagerCtrl.animateToPage(target) },
+            uiState = uiState,
+            bottomPadding = bottomPadding,
+            onSetCustomWeight = onSetCustomWeight,
+            onTogglePrivacyBlur = onTogglePrivacyBlur,
+            onConsumeDeepLink = onConsumeDeepLink,
+            onToast = onToast
+        )
+    }
+}
+
 @Composable
 private fun SubjectMarksCard(
     subject: UiMarkSubject,

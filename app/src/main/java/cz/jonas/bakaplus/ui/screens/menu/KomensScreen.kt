@@ -116,11 +116,7 @@ import cz.jonas.bakaplus.ui.components.clearFocusOnTap
 import cz.jonas.bakaplus.ui.components.SubNavItem
 import cz.jonas.bakaplus.ui.components.SubNavPillBar
 import cz.jonas.bakaplus.ui.components.matchesSearch
-import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
 import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
-import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
-import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
-import cz.jonas.bakaplus.ui.navigation.rememberSubPagerIsolationModifier
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import cz.jonas.bakaplus.ui.theme.LocalEnableBlur
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
@@ -328,101 +324,51 @@ private fun AnnotatedString.Builder.addAutoLinks(
     }
 }
 
+class KomensTabState {
+    var searchQuery by mutableStateOf("")
+    var selectedMessage by mutableStateOf<UiKomensMessage?>(null)
+    var showComposeSheet by mutableStateOf(false)
+    var contextMenuState by mutableStateOf<ContextMenuState?>(null)
+    var headerHeightPx by mutableIntStateOf(0)
+}
+
 @Composable
-fun KomensScreen(
+fun rememberKomensTabState(): KomensTabState = remember { KomensTabState() }
+
+private val KomensSubItems = listOf(
+    SubNavItem("received", "Přijaté", Icons.Rounded.MoveToInbox),
+    SubNavItem("sent", "Odeslané", Icons.AutoMirrored.Rounded.Send),
+    SubNavItem("noticeboard", "Nástěnka", Icons.Rounded.Notifications)
+)
+
+@Composable
+fun KomensSubTabPage(
+    activeTab: Int,
+    state: KomensTabState,
     uiState: AppUiState,
     viewModel: AppViewModel,
-    bottomPadding: PaddingValues,
-    mainPageIndex: Int = -1
+    bottomPadding: PaddingValues
 ) {
     val sem = LocalStudentColors.current
     val haptic = LocalHaptic.current
     val windowLayout = LocalWindowLayout.current
     val clipboard = LocalClipboardManager.current
-    val context = LocalContext.current
-    val uriHandler = LocalUriHandler.current
-    var contextMenuState by remember { mutableStateOf<ContextMenuState?>(null) }
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
-    val subPagerCtrl = rememberSyncedPagerController(pagerState)
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedMessage by remember { mutableStateOf<UiKomensMessage?>(null) }
-    var showComposeSheet by remember { mutableStateOf(false) }
-
-    val subItems = remember {
-        listOf(
-            SubNavItem("received", "Přijaté", Icons.Rounded.MoveToInbox),
-            SubNavItem("sent", "Odeslané", Icons.AutoMirrored.Rounded.Send),
-            SubNavItem("noticeboard", "Nástěnka", Icons.Rounded.Notifications)
-        )
-    }
-
-    LaunchedEffect(Unit) {
-        if (uiState.receivedMessages.isEmpty() && !uiState.isLoading && !uiState.isRefreshing) {
-            viewModel.refreshAll(silent = true)
-        }
-        if (uiState.komensMessageTypes.isEmpty()) {
-            viewModel.loadKomensMessageTypes()
-        }
-    }
-
-    LaunchedEffect(subPagerCtrl.selectedPage) {
-        if (subPagerCtrl.selectedPage == 2 && uiState.noticeboardMessages.isEmpty()) {
-            viewModel.loadNoticeboard(force = true)
-        }
-    }
-
-    LaunchedEffect(uiState.pendingDeepLink, uiState.receivedMessages, uiState.noticeboardMessages, uiState.sentMessages) {
-        val link = uiState.pendingDeepLink ?: return@LaunchedEffect
-        if (link.targetTab == "komens") {
-            val msgId = link.messageId
-            if (!msgId.isNullOrBlank()) {
-                val foundReceived = uiState.receivedMessages.firstOrNull { it.raw.id == msgId }
-                val foundNotice = uiState.noticeboardMessages.firstOrNull { it.raw.id == msgId }
-                val foundSent = uiState.sentMessages.firstOrNull { it.raw.id == msgId }
-                when {
-                    foundReceived != null -> {
-                        subPagerCtrl.animateToPage(0)
-                        selectedMessage = foundReceived
-                        viewModel.markMessageRead(foundReceived)
-                        viewModel.consumeDeepLink()
-                    }
-                    foundNotice != null -> {
-                        subPagerCtrl.animateToPage(2)
-                        selectedMessage = foundNotice
-                        viewModel.consumeDeepLink()
-                    }
-                    foundSent != null -> {
-                        subPagerCtrl.animateToPage(1)
-                        selectedMessage = foundSent
-                        viewModel.consumeDeepLink()
-                    }
-                    else -> {
-                        subPagerCtrl.animateToPage(0)
-                    }
-                }
-            } else {
-                subPagerCtrl.animateToPage(0)
-                viewModel.consumeDeepLink()
-            }
-        }
-    }
-
-    val topBarInset = LocalTopBarInset.current
-    val enableBlur = LocalEnableBlur.current
-    val headerBackdrop = rememberBlurBackdrop(enableBlur)
     val density = LocalDensity.current
-    var headerHeightPx by remember { mutableIntStateOf(0) }
-    val headerHeightDp = with(density) { headerHeightPx.toDp() }.let { if (it > 0.dp) it else topBarInset + 84.dp }
-    val headerBlurModifier = if (headerBackdrop != null) {
-        Modifier.textureBlur(
-            backdrop = headerBackdrop,
-            shape = RectangleShape,
-            colors = BlurColors(
-                listOf(BlendColorEntry(MiuixTheme.colorScheme.surface.copy(alpha = 0.72f)))
-            )
-        )
-    } else Modifier
-    val headerBgColor = if (headerBackdrop != null) Color.Transparent else MiuixTheme.colorScheme.surface
+    val topBarInset = LocalTopBarInset.current
+    val headerHeightDp = with(density) { state.headerHeightPx.toDp() }.let { if (it > 0.dp) it else topBarInset + 84.dp }
+    val rawList = when (activeTab) {
+        0 -> uiState.receivedMessages
+        1 -> uiState.sentMessages
+        else -> uiState.noticeboardMessages
+    }
+    val list = remember(rawList, state.searchQuery) {
+        if (state.searchQuery.isBlank()) rawList
+        else rawList.filter {
+            matchesSearch(state.searchQuery, it.raw.subject, it.raw.sender, it.raw.receiver, it.plainPreview)
+        }
+    }
+    val isLoadingThisTab = (activeTab == 2 && uiState.isNoticeboardLoading) ||
+        (activeTab != 2 && (uiState.isLoading || (uiState.isRefreshing && list.isEmpty())))
 
     Box(
         modifier = Modifier
@@ -435,41 +381,6 @@ fun KomensScreen(
                 .fillMaxSize()
                 .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
         ) {
-            val unreadCount = uiState.receivedMessages.count { it.raw.unread }
-
-            if (mainPageIndex >= 0) {
-                SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
-            }
-            val defaultViewConfig = LocalViewConfiguration.current
-            val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.10f)
-            val subPagerIsolation = rememberSubPagerIsolationModifier(pagerState)
-            CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
-            HorizontalPager(
-                state = pagerState,
-                userScrollEnabled = true,
-                flingBehavior = PagerDefaults.flingBehavior(state = pagerState, snapPositionalThreshold = 0.30f),
-                beyondViewportPageCount = 1,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(subPagerIsolation)
-                    .then(if (headerBackdrop != null) Modifier.layerBackdrop(headerBackdrop) else Modifier)
-            ) { activeTab ->
-                CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
-                Box(modifier = Modifier.fillMaxSize().enforceHorizontalSwipeAngle()) {
-                val rawList = when (activeTab) {
-                    0 -> uiState.receivedMessages
-                    1 -> uiState.sentMessages
-                    else -> uiState.noticeboardMessages
-                }
-                val list = remember(rawList, searchQuery) {
-                    if (searchQuery.isBlank()) rawList
-                    else rawList.filter {
-                        matchesSearch(searchQuery, it.raw.subject, it.raw.sender, it.raw.receiver, it.plainPreview)
-                    }
-                }
-                val isLoadingThisTab = (activeTab == 2 && uiState.isNoticeboardLoading) ||
-                    (activeTab != 2 && (uiState.isLoading || (uiState.isRefreshing && list.isEmpty())))
-
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
@@ -525,7 +436,7 @@ fun KomensScreen(
                                             modifier = Modifier.size(36.dp)
                                         )
                                         Text(
-                                            text = if (searchQuery.isNotBlank()) "Nic neodpovídá hledání" else when (activeTab) {
+                                            text = if (state.searchQuery.isNotBlank()) "Nic neodpovídá hledání" else when (activeTab) {
                                                 0 -> "Žádné přijaté zprávy"
                                                 1 -> "Žádné odeslané zprávy"
                                                 else -> "Žádné příspěvky na nástěnce"
@@ -549,7 +460,7 @@ fun KomensScreen(
                                 activeTab = activeTab,
                                 onClick = {
                                     haptic("tick")
-                                    selectedMessage = msg
+                                    state.selectedMessage = msg
                                     if (activeTab == 0) viewModel.markMessageRead(msg)
                                 },
                                 onLongClick = {
@@ -561,7 +472,7 @@ fun KomensScreen(
                                                 icon = Icons.Rounded.OpenInNew,
                                                 primary = true,
                                                 onSelect = {
-                                                    selectedMessage = msg
+                                                    state.selectedMessage = msg
                                                     if (activeTab == 0) viewModel.markMessageRead(msg)
                                                 }
                                             )
@@ -583,12 +494,12 @@ fun KomensScreen(
                                                     label = "Filtrovat podle osoby",
                                                     sublabel = person,
                                                     icon = Icons.Rounded.FilterList,
-                                                    onSelect = { searchQuery = person }
+                                                    onSelect = { state.searchQuery = person }
                                                 )
                                             )
                                         }
                                     }
-                                    contextMenuState = ContextMenuState(
+                                    state.contextMenuState = ContextMenuState(
                                         title = msg.raw.subject.ifBlank { "Zpráva Komens" },
                                         subtitle = person,
                                         actions = actions
@@ -598,66 +509,156 @@ fun KomensScreen(
                         }
                     }
                 }
-                }
-                }
-                }
-            }
+        }
+    }
+}
 
-            val msgWord: (Int) -> String = { n ->
+@Composable
+fun KomensTabChrome(
+    state: KomensTabState,
+    activeSubTab: Int,
+    onSelectSubTab: (Int) -> Unit,
+    uiState: AppUiState,
+    viewModel: AppViewModel,
+    bottomPadding: PaddingValues,
+    blurBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop?
+) {
+    val sem = LocalStudentColors.current
+    val haptic = LocalHaptic.current
+    val windowLayout = LocalWindowLayout.current
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
+    val topBarInset = LocalTopBarInset.current
+    val searchQuery = state.searchQuery
+    val currentKomensPage = activeSubTab.coerceIn(0, 2)
+
+    LaunchedEffect(Unit) {
+        if (uiState.receivedMessages.isEmpty() && !uiState.isLoading && !uiState.isRefreshing) {
+            viewModel.refreshAll(silent = true)
+        }
+        if (uiState.komensMessageTypes.isEmpty()) {
+            viewModel.loadKomensMessageTypes()
+        }
+    }
+
+    LaunchedEffect(currentKomensPage) {
+        if (currentKomensPage == 2 && uiState.noticeboardMessages.isEmpty()) {
+            viewModel.loadNoticeboard(force = true)
+        }
+    }
+
+    LaunchedEffect(uiState.pendingDeepLink, uiState.receivedMessages, uiState.noticeboardMessages, uiState.sentMessages) {
+        val link = uiState.pendingDeepLink ?: return@LaunchedEffect
+        if (link.targetTab == "komens") {
+            val msgId = link.messageId
+            if (!msgId.isNullOrBlank()) {
+                val foundReceived = uiState.receivedMessages.firstOrNull { it.raw.id == msgId }
+                val foundNotice = uiState.noticeboardMessages.firstOrNull { it.raw.id == msgId }
+                val foundSent = uiState.sentMessages.firstOrNull { it.raw.id == msgId }
                 when {
-                    n == 1 -> "zpráva"
-                    n in 2..4 -> "zprávy"
-                    else -> "zpráv"
-                }
-            }
-            val postWord: (Int) -> String = { n ->
-                when {
-                    n == 1 -> "příspěvek"
-                    n in 2..4 -> "příspěvky"
-                    else -> "příspěvků"
-                }
-            }
-            val currentKomensPage = subPagerCtrl.selectedPage
-            val komensSummaryText = when (currentKomensPage) {
-                0 -> {
-                    val total = uiState.receivedMessages.size
-                    if (searchQuery.isNotBlank()) {
-                        val shown = uiState.receivedMessages.count {
-                            matchesSearch(searchQuery, it.raw.subject, it.raw.sender, it.raw.receiver, it.plainPreview)
-                        }
-                        "Nalezeno $shown ${msgWord(shown)}"
-                    } else {
-                        "Celkem $total ${msgWord(total)}"
+                    foundReceived != null -> {
+                        onSelectSubTab(0)
+                        state.selectedMessage = foundReceived
+                        viewModel.markMessageRead(foundReceived)
+                        viewModel.consumeDeepLink()
+                    }
+                    foundNotice != null -> {
+                        onSelectSubTab(2)
+                        state.selectedMessage = foundNotice
+                        viewModel.consumeDeepLink()
+                    }
+                    foundSent != null -> {
+                        onSelectSubTab(1)
+                        state.selectedMessage = foundSent
+                        viewModel.consumeDeepLink()
+                    }
+                    else -> {
+                        onSelectSubTab(0)
                     }
                 }
-                1 -> {
-                    val total = uiState.sentMessages.size
-                    if (searchQuery.isNotBlank()) {
-                        val shown = uiState.sentMessages.count {
-                            matchesSearch(searchQuery, it.raw.subject, it.raw.sender, it.raw.receiver, it.plainPreview)
-                        }
-                        "Nalezeno $shown ${msgWord(shown)}"
-                    } else {
-                        "Odesláno $total ${msgWord(total)}"
-                    }
-                }
-                else -> {
-                    val total = uiState.noticeboardMessages.size
-                    if (searchQuery.isNotBlank()) {
-                        val shown = uiState.noticeboardMessages.count {
-                            matchesSearch(searchQuery, it.raw.subject, it.raw.sender, it.raw.receiver, it.plainPreview)
-                        }
-                        "Nalezeno $shown ${postWord(shown)}"
-                    } else {
-                        "Na nástěnce $total ${postWord(total)}"
-                    }
-                }
+            } else {
+                onSelectSubTab(0)
+                viewModel.consumeDeepLink()
             }
+        }
+    }
+
+    val unreadCount = uiState.receivedMessages.count { it.raw.unread }
+    val msgWord: (Int) -> String = { n ->
+        when {
+            n == 1 -> "zpráva"
+            n in 2..4 -> "zprávy"
+            else -> "zpráv"
+        }
+    }
+    val postWord: (Int) -> String = { n ->
+        when {
+            n == 1 -> "příspěvek"
+            n in 2..4 -> "příspěvky"
+            else -> "příspěvků"
+        }
+    }
+    val komensSummaryText = when (currentKomensPage) {
+        0 -> {
+            val total = uiState.receivedMessages.size
+            if (searchQuery.isNotBlank()) {
+                val shown = uiState.receivedMessages.count {
+                    matchesSearch(searchQuery, it.raw.subject, it.raw.sender, it.raw.receiver, it.plainPreview)
+                }
+                "Nalezeno $shown ${msgWord(shown)}"
+            } else {
+                "Celkem $total ${msgWord(total)}"
+            }
+        }
+        1 -> {
+            val total = uiState.sentMessages.size
+            if (searchQuery.isNotBlank()) {
+                val shown = uiState.sentMessages.count {
+                    matchesSearch(searchQuery, it.raw.subject, it.raw.sender, it.raw.receiver, it.plainPreview)
+                }
+                "Nalezeno $shown ${msgWord(shown)}"
+            } else {
+                "Odesláno $total ${msgWord(total)}"
+            }
+        }
+        else -> {
+            val total = uiState.noticeboardMessages.size
+            if (searchQuery.isNotBlank()) {
+                val shown = uiState.noticeboardMessages.count {
+                    matchesSearch(searchQuery, it.raw.subject, it.raw.sender, it.raw.receiver, it.plainPreview)
+                }
+                "Nalezeno $shown ${postWord(shown)}"
+            } else {
+                "Na nástěnce $total ${postWord(total)}"
+            }
+        }
+    }
+    val headerBlurModifier = if (blurBackdrop != null) {
+        Modifier.textureBlur(
+            backdrop = blurBackdrop,
+            shape = RectangleShape,
+            colors = BlurColors(
+                listOf(BlendColorEntry(MiuixTheme.colorScheme.surface.copy(alpha = 0.72f)))
+            )
+        )
+    } else Modifier
+    val headerBgColor = if (blurBackdrop != null) Color.Transparent else MiuixTheme.colorScheme.surface
+
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
+        ) {
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .onSizeChanged { headerHeightPx = it.height }
+                    .onSizeChanged { state.headerHeightPx = it.height }
                     .then(headerBlurModifier)
                     .background(headerBgColor)
                     .blockPagerHorizontalDrag()
@@ -665,7 +666,7 @@ fun KomensScreen(
             ) {
                 StudentSearchBar(
                     query = searchQuery,
-                    onQueryChange = { searchQuery = it },
+                    onQueryChange = { state.searchQuery = it },
                     placeholder = "Hledat ve zprávách…",
                     modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
                     trailingAction = {
@@ -675,7 +676,7 @@ fun KomensScreen(
                                 .background(sem.accentBlue, RoundedCornerShape(12.dp))
                                 .clickable {
                                     if (uiState.komensMessageTypes.isEmpty()) viewModel.loadKomensMessageTypes()
-                                    showComposeSheet = true
+                                    state.showComposeSheet = true
                                 },
                             contentAlignment = Alignment.Center
                         ) {
@@ -722,9 +723,9 @@ fun KomensScreen(
         }
 
         SubNavPillBar(
-            items = subItems,
-            selectedIndex = subPagerCtrl.selectedPage,
-            onSelect = { target -> subPagerCtrl.animateToPage(target) },
+            items = KomensSubItems,
+            selectedIndex = currentKomensPage,
+            onSelect = onSelectSubTab,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = bottomPadding.calculateBottomPadding() + 10.dp)
@@ -732,14 +733,14 @@ fun KomensScreen(
     }
 
     // Fullscreen message detail — readable view with text selection and attachments
-    val openMsg = selectedMessage
+    val openMsg = state.selectedMessage
     if (openMsg != null) {
         val m = openMsg
         val cardBg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color(0xFFF4F6FA)
         val borderCol = if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
 
         Dialog(
-            onDismissRequest = { selectedMessage = null },
+            onDismissRequest = { state.selectedMessage = null },
             properties = DialogProperties(
                 usePlatformDefaultWidth = false,
                 decorFitsSystemWindows = false
@@ -772,7 +773,7 @@ fun KomensScreen(
                                 .clip(CircleShape)
                                 .clickable {
                                     haptic("tick")
-                                    selectedMessage = null
+                                    state.selectedMessage = null
                                 },
                             contentAlignment = Alignment.Center
                         ) {
@@ -860,7 +861,7 @@ fun KomensScreen(
                             onClick = {
                                 haptic("confirm")
                                 viewModel.confirmMessage(m)
-                                selectedMessage = null
+                                state.selectedMessage = null
                             },
                             colors = ButtonDefaults.buttonColorsPrimary(),
                             modifier = Modifier.fillMaxWidth()
@@ -967,16 +968,59 @@ fun KomensScreen(
 
     // New message sheet
     KomensComposeSheet(
-        show = showComposeSheet,
+        show = state.showComposeSheet,
         uiState = uiState,
         viewModel = viewModel,
-        onDismiss = { showComposeSheet = false }
+        onDismiss = { state.showComposeSheet = false }
     )
 
     StudentContextMenuSheet(
-        state = contextMenuState,
-        onDismiss = { contextMenuState = null }
+        state = state.contextMenuState,
+        onDismiss = { state.contextMenuState = null }
     )
+}
+
+@Composable
+fun KomensScreen(
+    uiState: AppUiState,
+    viewModel: AppViewModel,
+    bottomPadding: PaddingValues,
+    mainPageIndex: Int = -1
+) {
+    val state = rememberKomensTabState()
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
+    val subPagerCtrl = rememberSyncedPagerController(pagerState)
+    val enableBlur = LocalEnableBlur.current
+    val headerBackdrop = rememberBlurBackdrop(enableBlur)
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        HorizontalPager(
+            state = pagerState,
+            userScrollEnabled = true,
+            flingBehavior = PagerDefaults.flingBehavior(state = pagerState, snapPositionalThreshold = 0.30f),
+            beyondViewportPageCount = 1,
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (headerBackdrop != null) Modifier.layerBackdrop(headerBackdrop) else Modifier)
+        ) { activeTab ->
+            KomensSubTabPage(
+                activeTab = activeTab,
+                state = state,
+                uiState = uiState,
+                viewModel = viewModel,
+                bottomPadding = bottomPadding
+            )
+        }
+        KomensTabChrome(
+            state = state,
+            activeSubTab = subPagerCtrl.selectedPage,
+            onSelectSubTab = { target -> subPagerCtrl.animateToPage(target) },
+            uiState = uiState,
+            viewModel = viewModel,
+            bottomPadding = bottomPadding,
+            blurBackdrop = headerBackdrop
+        )
+    }
 }
 
 @Composable
