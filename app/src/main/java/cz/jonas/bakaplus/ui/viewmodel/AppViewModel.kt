@@ -72,6 +72,8 @@ import cz.jonas.bakaplus.data.repository.MainTab
 import cz.jonas.bakaplus.data.repository.SettingsRepository
 import cz.jonas.bakaplus.data.repository.SettingsRepositoryImpl
 import cz.jonas.bakaplus.data.repository.StudentRepository
+import cz.jonas.bakaplus.data.edupage.EdupageDirectClient
+import cz.jonas.bakaplus.data.edupage.EdupageSessionStore
 import cz.jonas.bakaplus.data.repository.StudentRepositoryImpl
 import cz.jonas.bakaplus.notifications.AccountNotifConfig
 import cz.jonas.bakaplus.notifications.LessonAlarmScheduler
@@ -369,10 +371,15 @@ class AppViewModel(
 
     private val settings: SettingsRepository = SettingsRepositoryImpl(studentApp)
     private val bffApi = BffApiClient(studentApp.httpClient, networkMonitor = studentApp.networkMonitor)
+    private val edupageDirectClient = EdupageDirectClient(
+        baseHttpClient = studentApp.httpClient,
+        sessionStore = EdupageSessionStore(studentApp)
+    )
     private val repo: StudentRepository = StudentRepositoryImpl(
         context = studentApp,
         api = bffApi,
-        cache = studentApp.registryCache
+        cache = studentApp.registryCache,
+        edupageDirect = edupageDirectClient
     )
     private val jsonCodec = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }
 
@@ -4781,6 +4788,17 @@ class AppViewModel(
             )
         }
         syncSettingsIntoState()
+
+        // Silently migrate existing EduPage accounts from Variant B (backend-only) to Variant A
+        // (phone-direct ESID) in the background so interactive timetable requests bypass the VPS IP.
+        if (!payload.isGuest && activeAcc != null && activeAcc.provider.equals("edupage", ignoreCase = true)) {
+            val tok = settings.sessionToken
+            if (tok.isNotBlank() && activeAcc.id.isNotBlank()) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    repo.ensureEdupageDirectMigrated(tok, activeAcc.id)
+                }
+            }
+        }
     }
 
     private fun resolveAccountId(payload: SessionPayload?, savedId: String): String {

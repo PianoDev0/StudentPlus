@@ -84,6 +84,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.navigationevent.compose)
     implementation(libs.androidx.exifinterface)
+    implementation(libs.mlkit.language.id)
+    implementation(libs.mlkit.translate)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

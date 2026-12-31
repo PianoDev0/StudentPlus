@@ -60,3 +60,4 @@
 -dontwarn org.openjsse.**
 -dontwarn top.yukonga.miuix.**
 -dontwarn java.lang.instrument.**
+-dontwarn com.google.mlkit.**

@@ -98,6 +98,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
@@ -133,6 +134,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -3255,6 +3257,26 @@ private fun QeroThreadView(
     var pendingConfirm by remember(chatId) { mutableStateOf<QeroConfirmState?>(null) }
     var isJumpingToMessage by remember(chatId) { mutableStateOf(false) }
     var highlightedMessageId by remember(chatId) { mutableStateOf<String?>(null) }
+    val messageTranslations = remember(chatId) { mutableStateMapOf<String, QeroTranslationState>() }
+    val translateMessage: (QeroMessage, String?) -> Unit = { targetMsg, forcedTarget ->
+        val raw = targetMsg.text
+        if (raw.isNotBlank()) {
+            messageTranslations[targetMsg.id] = QeroTranslationState.Loading(
+                label = "Rozpoznávám jazyk…",
+                targetCode = forcedTarget ?: "cs"
+            )
+            scope.launch {
+                val res = QeroMessageTranslator.translate(
+                    rawText = raw,
+                    forcedTargetCode = forcedTarget,
+                    onProgress = { statusLabel, targetCode ->
+                        messageTranslations[targetMsg.id] = QeroTranslationState.Loading(statusLabel, targetCode)
+                    }
+                )
+                messageTranslations[targetMsg.id] = res
+            }
+        }
+    }
     val anyThreadModalOpen = actionMessage != null || showAttachMenu || showGifPicker || previewPendingId != null || contextMenuState != null || showChannelBar || showOverflowMenu || playingAttachment != null || riskyConfirmAttachment != null || inspectingReactions != null || showReaddFriendSheet || pendingConfirm != null
     LaunchedEffect(searchOpen) {
         if (searchOpen) {
@@ -4450,6 +4472,21 @@ private fun QeroThreadView(
                                 }
                             }
                             }
+                            }
+                            val translationState = messageTranslations[msg.id]
+                            if (translationState != null) {
+                                QeroInlineTranslationCard(
+                                    state = translationState,
+                                    isDark = sem.isDark,
+                                    isMine = isMine,
+                                    onSelectTarget = { targetCode -> translateMessage(msg, targetCode) },
+                                    onCopy = { copied ->
+                                        clipboard.setText(AnnotatedString(copied))
+                                        onNotify("Překlad zkopírován", false)
+                                    },
+                                    onDismiss = { messageTranslations.remove(msg.id) },
+                                    modifier = Modifier.padding(top = 3.dp, bottom = if (msg.reactions.isNotEmpty()) 2.dp else 0.dp)
+                                )
                             }
                             if (msg.reactions.isNotEmpty()) {
                                 @OptIn(ExperimentalLayoutApi::class)
@@ -5669,6 +5706,13 @@ private fun QeroThreadView(
                 clipboard.setText(AnnotatedString(m.text))
                 onNotify("Text zkopírován", false)
                 actionMessage = null
+            }
+            if (m.text.isNotBlank() && !isEmojiOnlyQeroMessage(m.text)) {
+                SheetActionRow(Icons.Rounded.Translate, "Přeložit zprávu") {
+                    val targetMsg = m
+                    actionMessage = null
+                    translateMessage(targetMsg, null)
+                }
             }
             if (isMine) {
                 SheetActionRow(Icons.Rounded.Edit, "Upravit") {

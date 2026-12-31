@@ -162,6 +162,7 @@ interface StudentRepository {
 
     suspend fun registerPushDevice(token: String, accountId: String, fcmToken: String, deviceId: String)
     suspend fun checkLatestRelease(): Result<LatestReleaseInfo>
+    suspend fun ensureEdupageDirectMigrated(token: String, accountId: String)
 
     fun syncTimetableWidget(days: List<TimetableDay>)
     fun clearAllCache()

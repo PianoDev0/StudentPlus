@@ -7,6 +7,8 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import cz.jonas.bakaplus.data.cache.FileRegistryCache
+import cz.jonas.bakaplus.data.edupage.EdupageDirectClient
+import cz.jonas.bakaplus.data.edupage.EdupageDirectLoginResult
 import cz.jonas.bakaplus.data.model.AbsenceDetailsResponse
 import cz.jonas.bakaplus.data.model.CentralProfileResponse
 import cz.jonas.bakaplus.data.model.DashboardDataResponse
@@ -47,7 +49,8 @@ import java.time.LocalDate
 class StudentRepositoryImpl(
     private val context: Context,
     private val api: BffApiClient,
-    private val cache: FileRegistryCache
+    private val cache: FileRegistryCache,
+    private val edupageDirect: EdupageDirectClient? = null
 ) : StudentRepository {
 
     private val json: Json get() = api.json
@@ -185,6 +188,55 @@ class StudentRepositoryImpl(
         selectedSubdomain: String?,
         selectedUserId: String?
     ): Result<LinkAccountResponse> = runCatching {
+        if (provider.equals("edupage", ignoreCase = true) && edupageDirect != null) {
+            val directLogin = edupageDirect.loginDirect(
+                baseUrl = baseUrl,
+                username = username,
+                password = password,
+                selectedSubdomain = selectedSubdomain,
+                selectedUserId = selectedUserId
+            ).getOrThrow()
+
+            return@runCatching when (directLogin) {
+                is EdupageDirectLoginResult.NeedAccountPick -> LinkAccountResponse(
+                    needAccountPick = true,
+                    choices = directLogin.choices
+                )
+                is EdupageDirectLoginResult.Success -> {
+                    val sess = directLogin.session
+                    // Send ONLY derived eduheslo + identity metadata to the backend so plaintext
+                    // password and phone ESID/edid/deviceId never leave the device.
+                    val pollBody = JSONObject()
+                        .put("edumeno", sess.edumeno)
+                        .put("eduheslo", sess.eduheslo)
+                        .put("edupage", sess.edupage)
+                        .put("userid", sess.userid)
+                        .put("typ", sess.typ)
+                        .put("displayName", sess.displayName)
+                        .put("className", sess.className)
+                        .apply {
+                            if (!sess.loggedChild.isNullOrBlank()) put("loggedChild", sess.loggedChild)
+                        }
+                        .toString()
+                    val resp = api.postJson(
+                        "/api/links/edupage/register-polling",
+                        pollBody,
+                        LinkAccountResponse.serializer(),
+                        token = token
+                    )
+                    val resolvedAccountId = resp.linkedAccounts
+                        .firstOrNull { it.provider.equals("edupage", ignoreCase = true) && it.baseUrl.equals(sess.baseUrl, ignoreCase = true) }
+                        ?.id
+                        ?: resp.user?.primaryAccountId?.takeIf { it.isNotBlank() }
+                        ?: resp.linkedAccounts.lastOrNull()?.id.orEmpty()
+                    if (resolvedAccountId.isNotBlank()) {
+                        edupageDirect.sessionStore.put(resolvedAccountId, sess)
+                    }
+                    resp
+                }
+            }
+        }
+
         val body = JSONObject()
             .put("baseUrl", baseUrl.trim())
             .put("username", username.trim())
@@ -198,6 +250,41 @@ class StudentRepositoryImpl(
         api.postJson("/api/links/school", body, LinkAccountResponse.serializer(), token = token)
     }
 
+    override suspend fun ensureEdupageDirectMigrated(token: String, accountId: String) {
+        val direct = edupageDirect ?: return
+        if (token.isBlank() || accountId.isBlank()) return
+        if (direct.hasSession(accountId)) return
+        val now = System.currentTimeMillis()
+        val lastAttempt = direct.sessionStore.lastMigrationAttemptMs(accountId)
+        if (now - lastAttempt < 6L * 3600L * 1000L) return
+        direct.sessionStore.markMigrationAttempted(accountId, now)
+
+        runCatching {
+            val reqBody = JSONObject().put("accountId", accountId).toString()
+            val raw = api.postJsonRaw("/api/links/edupage/bootstrap", reqBody, token = token)
+            val obj = JSONObject(raw)
+            val edumeno = obj.optString("edumeno")
+            val eduheslo = obj.optString("eduheslo")
+            val edupage = obj.optString("edupage")
+            val userid = obj.optString("userid")
+            if (edumeno.isBlank() || eduheslo.isBlank() || edupage.isBlank() || userid.isBlank()) {
+                return@runCatching
+            }
+            direct.bootstrapSession(
+                accountId = accountId,
+                baseUrl = obj.optString("baseUrl"),
+                edumeno = edumeno,
+                eduheslo = eduheslo,
+                edupage = edupage,
+                userid = userid,
+                typ = obj.optString("typ").ifBlank { "Student" },
+                loggedChild = obj.optString("loggedChild").takeIf { it.isNotBlank() && it != "null" },
+                displayName = obj.optString("displayName"),
+                className = obj.optString("className")
+            )
+        }
+    }
+
     override suspend fun setPrimaryAccount(token: String, accountId: String): Result<SessionPayload> = runCatching {
         val encoded = URLEncoder.encode(accountId, "UTF-8")
         val raw = api.putJson("/api/links/bakalari/$encoded/primary", "{}", token = token)
@@ -205,6 +292,7 @@ class StudentRepositoryImpl(
     }
 
     override suspend fun removeSchoolAccount(token: String, accountId: String): Result<SessionPayload> = runCatching {
+        edupageDirect?.clearSession(accountId)
         val encoded = URLEncoder.encode(accountId, "UTF-8")
         val raw = api.delete("/api/links/bakalari/$encoded", token = token)
         withContext(Dispatchers.Default) { json.decodeFromString(SessionPayload.serializer(), raw) }
@@ -352,6 +440,23 @@ class StudentRepositoryImpl(
         type: String,
         date: String?
     ): Result<List<TimetableDay>> = runCatching {
+        val cacheKey = if (type == "permanent") "permanent" else (date ?: "actual")
+
+        // Route EduPage timetable requests directly from the phone IP when a local direct session exists.
+        if (edupageDirect != null && edupageDirect.hasSession(accountId)) {
+            val directResult = edupageDirect.fetchTimetable(accountId, type, date)
+            if (directResult.isSuccess) {
+                val parsed = directResult.getOrThrow()
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val encoded = json.encodeToString(ListSerializer(TimetableDay.serializer()), parsed)
+                        cache.write("tt_${accountId}_$cacheKey", encoded)
+                    }
+                }
+                return@runCatching parsed
+            }
+        }
+
         val path = buildString {
             append("/api/timetable?type=").append(type)
             if (!date.isNullOrBlank() && type == "actual") {
@@ -362,7 +467,6 @@ class StudentRepositoryImpl(
         val parsed = withContext(Dispatchers.Default) {
             json.decodeFromString(ListSerializer(TimetableDay.serializer()), raw)
         }
-        val cacheKey = if (type == "permanent") "permanent" else (date ?: "actual")
         withContext(Dispatchers.IO) {
             runCatching { cache.write("tt_${accountId}_$cacheKey", raw) }
         }
@@ -1031,5 +1135,6 @@ class StudentRepositoryImpl(
 
     override fun clearAllCache() {
         cache.clearAll()
+        edupageDirect?.sessionStore?.clearAll()
     }
 }
