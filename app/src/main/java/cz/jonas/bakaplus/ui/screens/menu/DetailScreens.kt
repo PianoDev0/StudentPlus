@@ -175,6 +175,7 @@ import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
 import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
 import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
 import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
+import cz.jonas.bakaplus.ui.navigation.rememberSubPagerIsolationModifier
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.DirectionsBus
@@ -1893,6 +1894,7 @@ fun OmluvenkyScreen(
         SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
     }
     val topBarInset = LocalTopBarInset.current
+    val subPagerIsolation = rememberSubPagerIsolationModifier(pagerState)
     val defaultViewConfig = LocalViewConfiguration.current
     val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.25f)
     Box(modifier = Modifier.fillMaxSize().imePadding()) {
@@ -1902,7 +1904,7 @@ fun OmluvenkyScreen(
             userScrollEnabled = true,
             flingBehavior = PagerDefaults.flingBehavior(state = pagerState, snapPositionalThreshold = 0.30f),
             beyondViewportPageCount = 1,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize().then(subPagerIsolation)
         ) { activeTab ->
             CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
             Box(

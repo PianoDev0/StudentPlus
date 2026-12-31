@@ -119,6 +119,7 @@ import cz.jonas.bakaplus.ui.components.matchesSearch
 import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
 import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
 import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
+import cz.jonas.bakaplus.ui.navigation.rememberSubPagerIsolationModifier
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import cz.jonas.bakaplus.ui.theme.LocalEnableBlur
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
@@ -440,6 +441,7 @@ fun KomensScreen(
             }
             val defaultViewConfig = LocalViewConfiguration.current
             val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.25f)
+            val subPagerIsolation = rememberSubPagerIsolationModifier(pagerState)
             CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
             HorizontalPager(
                 state = pagerState,
@@ -448,6 +450,7 @@ fun KomensScreen(
                 beyondViewportPageCount = 1,
                 modifier = Modifier
                     .fillMaxSize()
+                    .then(subPagerIsolation)
                     .then(if (headerBackdrop != null) Modifier.layerBackdrop(headerBackdrop) else Modifier)
             ) { activeTab ->
                 CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {

@@ -412,3 +412,70 @@ fun rememberStagedBeyondPageCount(
     }
     return count.intValue
 }
+
+/**
+ * Prevents a nested sub-tab HorizontalPager from leaking horizontal drag overshoot or
+ * leftover fling velocity into an ancestor main HorizontalPager during a sub-tab swipe.
+ * Intentional cross-tab swiping still works when a new gesture starts strictly at rest on
+ * the first or last sub-tab and pulls outward past that edge.
+ */
+@Composable
+fun rememberSubPagerIsolationModifier(subPagerState: PagerState): Modifier {
+    val edgeState = remember(subPagerState) {
+        object {
+            var startedAtStartEdge = false
+            var startedAtEndEdge = false
+            var blockedThisGesture = false
+        }
+    }
+    val connection = remember(subPagerState, edgeState) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (available.x == 0f) return Offset.Zero
+                val movingRightPastStart = available.x > 0f && edgeState.startedAtStartEdge && !edgeState.blockedThisGesture
+                val movingLeftPastEnd = available.x < 0f && edgeState.startedAtEndEdge && !edgeState.blockedThisGesture
+                if (movingRightPastStart || movingLeftPastEnd) {
+                    return Offset.Zero
+                }
+                edgeState.blockedThisGesture = true
+                return Offset(x = available.x, y = 0f)
+            }
+
+            override suspend fun onPostFling(
+                consumed: Velocity,
+                available: Velocity
+            ): Velocity {
+                if (available.x == 0f) return Velocity.Zero
+                val movingRightPastStart = available.x > 0f && edgeState.startedAtStartEdge && !edgeState.blockedThisGesture
+                val movingLeftPastEnd = available.x < 0f && edgeState.startedAtEndEdge && !edgeState.blockedThisGesture
+                if (movingRightPastStart || movingLeftPastEnd) {
+                    return Velocity.Zero
+                }
+                return Velocity(x = available.x, y = 0f)
+            }
+        }
+    }
+    return remember(subPagerState, edgeState, connection) {
+        Modifier
+            .pointerInput(subPagerState) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val page = subPagerState.currentPage
+                    val settled = subPagerState.settledPage
+                    val offset = abs(subPagerState.currentPageOffsetFraction)
+                    val atRest = offset < 0.02f && page == settled && !subPagerState.isScrollInProgress
+                    edgeState.startedAtStartEdge = atRest && page == 0
+                    edgeState.startedAtEndEdge = atRest && page >= subPagerState.pageCount - 1
+                    edgeState.blockedThisGesture = false
+                    do {
+                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                    } while (event.changes.any { it.pressed })
+                }
+            }
+            .nestedScroll(connection)
+    }
+}

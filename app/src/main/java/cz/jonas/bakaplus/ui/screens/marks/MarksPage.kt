@@ -110,6 +110,7 @@ import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
 import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
 import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
 import cz.jonas.bakaplus.ui.navigation.rememberStagedBeyondPageCount
+import cz.jonas.bakaplus.ui.navigation.rememberSubPagerIsolationModifier
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.theme.LocalTopBarInset
@@ -290,8 +291,11 @@ fun MarksPage(
     val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.25f)
 
     val topBarInset = LocalTopBarInset.current
+    val subPagerIsolation = rememberSubPagerIsolationModifier(pagerState)
     Box(modifier = Modifier.fillMaxSize()) {
-        SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
+        if (mainPageIndex >= 0) {
+            SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
+        }
         CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
         HorizontalPager(
             state = pagerState,
@@ -299,7 +303,7 @@ fun MarksPage(
             flingBehavior = PagerDefaults.flingBehavior(state = pagerState, snapPositionalThreshold = 0.30f),
             beyondViewportPageCount = beyondCount,
             key = { it },
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize().then(subPagerIsolation)
         ) { mode ->
             CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
             Box(

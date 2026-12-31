@@ -86,6 +86,7 @@ import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
 import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
 import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
 import cz.jonas.bakaplus.ui.navigation.rememberStagedBeyondPageCount
+import cz.jonas.bakaplus.ui.navigation.rememberSubPagerIsolationModifier
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import cz.jonas.bakaplus.ui.theme.LocalEnableBlur
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
@@ -264,6 +265,7 @@ fun HomeworksPage(
             val defaultViewConfig = LocalViewConfiguration.current
             val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.25f)
 
+            val subPagerIsolation = rememberSubPagerIsolationModifier(pagerState)
             SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
             CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
             HorizontalPager(
@@ -274,6 +276,7 @@ fun HomeworksPage(
                 key = { it },
                 modifier = Modifier
                     .fillMaxSize()
+                    .then(subPagerIsolation)
                     .then(if (headerBackdrop != null) Modifier.layerBackdrop(headerBackdrop) else Modifier)
             ) { mode ->
                 val listState = rememberLazyListState()

@@ -129,6 +129,7 @@ import cz.jonas.bakaplus.ui.components.transitModeLabel
 import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
 import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
 import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
+import cz.jonas.bakaplus.ui.navigation.rememberSubPagerIsolationModifier
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.theme.LocalTopBarInset
@@ -280,6 +281,7 @@ fun TransitScreen(
     if (mainPageIndex >= 0) {
         SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
     }
+    val subPagerIsolation = rememberSubPagerIsolationModifier(pagerState)
     Box(modifier = Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
             HorizontalPager(
@@ -287,7 +289,7 @@ fun TransitScreen(
                 userScrollEnabled = true,
                 flingBehavior = PagerDefaults.flingBehavior(state = pagerState, snapPositionalThreshold = 0.30f),
                 beyondViewportPageCount = 1,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize().then(subPagerIsolation)
             ) { activeTab ->
                 CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
                     if (mainPageIndex >= 0) {

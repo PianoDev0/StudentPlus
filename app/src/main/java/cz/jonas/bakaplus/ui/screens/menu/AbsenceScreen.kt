@@ -64,6 +64,7 @@ import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
 import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
 import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
 import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
+import cz.jonas.bakaplus.ui.navigation.rememberSubPagerIsolationModifier
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.theme.LocalTopBarInset
@@ -182,6 +183,7 @@ fun AbsenceScreen(
         SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
     }
     val topBarInset = LocalTopBarInset.current
+    val subPagerIsolation = rememberSubPagerIsolationModifier(pagerState)
     Box(modifier = Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
         HorizontalPager(
@@ -189,7 +191,7 @@ fun AbsenceScreen(
             userScrollEnabled = true,
             flingBehavior = PagerDefaults.flingBehavior(state = pagerState, snapPositionalThreshold = 0.30f),
             beyondViewportPageCount = 1,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize().then(subPagerIsolation)
         ) { activeTab ->
             CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
             Box(
