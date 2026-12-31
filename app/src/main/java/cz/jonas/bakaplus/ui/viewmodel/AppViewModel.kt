@@ -454,34 +454,38 @@ class AppViewModel(
         settings.registerListener(prefsListener)
         viewModelScope.launch {
             var prevOnline = studentApp.networkMonitor.checkOnlineNow()
-            var offlineToastJob: Job? = null
+            var offlineUiJob: Job? = null
             studentApp.networkMonitor.isOnline.collect { online ->
-                _uiState.update { it.copy(isOnline = online) }
+                val wasOnline = prevOnline
+                prevOnline = online
                 qeroManager.onNetworkChanged(online)
                 if (online) {
-                    offlineToastJob?.cancel()
-                    offlineToastJob = null
-                    if (!prevOnline && _uiState.value.isAuthenticated &&
+                    offlineUiJob?.cancel()
+                    offlineUiJob = null
+                    _uiState.update { it.copy(isOnline = true) }
+                    if (!wasOnline && _uiState.value.isAuthenticated &&
                         (bootedOffline || rawDashboard == null)
                     ) {
                         bootedOffline = false
                         refreshAll(silent = true)
                     }
-                } else if (prevOnline && _uiState.value.isAuthenticated) {
-                    // Debounce transient offline flickers during deep-link resumes / Doze wake-ups.
-                    offlineToastJob?.cancel()
-                    offlineToastJob = viewModelScope.launch {
-                        kotlinx.coroutines.delay(2500L)
-                        if (!studentApp.networkMonitor.checkOnlineNow() && _uiState.value.isAuthenticated) {
-                            if (rawDashboard != null || _uiState.value.timetableDays.isNotEmpty()) {
-                                notifyToast("Offline · uložená data")
-                            } else {
-                                notifyToast("Jsi offline", true)
+                } else {
+                    // Debounce transient offline flickers on wake-up / resume before flipping UI state or showing offline toast.
+                    offlineUiJob?.cancel()
+                    offlineUiJob = viewModelScope.launch {
+                        kotlinx.coroutines.delay(1800L)
+                        if (!studentApp.networkMonitor.checkOnlineNow()) {
+                            _uiState.update { it.copy(isOnline = false) }
+                            if (wasOnline && _uiState.value.isAuthenticated) {
+                                if (rawDashboard != null || _uiState.value.timetableDays.isNotEmpty()) {
+                                    notifyToast("Offline · uložená data")
+                                } else {
+                                    notifyToast("Jsi offline", true)
+                                }
                             }
                         }
                     }
                 }
-                prevOnline = online
             }
         }
         bootstrap()

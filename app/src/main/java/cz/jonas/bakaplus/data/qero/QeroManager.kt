@@ -461,9 +461,29 @@ class QeroManager(
         backgroundDisconnectJob = null
         val online = networkMonitor.checkOnlineNow()
         if (!online) {
-            _state.update { it.copy(isOffline = true) }
+            // Re-check after a short grace window instead of flashing fake offline during Doze/resume wake-up.
+            offlineDebounceJob?.cancel()
+            offlineDebounceJob = scope.launch {
+                delay(1800L)
+                if (networkMonitor.checkOnlineNow()) {
+                    _state.update { it.copy(isOffline = false) }
+                    if (isAppInForeground) {
+                        if (_state.value.isAuthenticated && currentToken.isNotBlank()) {
+                            stomp.resumeIfOnline()
+                            if (_state.value.wsState == QeroWsState.DISCONNECTED) connectWs()
+                        } else {
+                            retryIfPending()
+                        }
+                    }
+                } else {
+                    _state.update { it.copy(isOffline = true) }
+                    scheduleAutoReconnect()
+                }
+            }
             return
         }
+        offlineDebounceJob?.cancel()
+        offlineDebounceJob = null
         if (_state.value.isOffline) {
             _state.update { it.copy(isOffline = false) }
         }

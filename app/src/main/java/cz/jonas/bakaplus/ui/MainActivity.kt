@@ -248,9 +248,10 @@ class MainActivity : AppCompatActivity() {
                             viewModel.sendDailyPingIfNeeded()
                             if (wasInBackground && isAuthenticatedState.value && isUnlockedState.value) {
                                 wasInBackground = false
+                                // Always notify QeroManager on resume so isAppInForeground never gets stuck false during transient wake-up network flickers.
+                                viewModel.qeroManager.onAppResumed()
                                 if (studentApp.networkMonitor.checkOnlineNow()) {
                                     viewModel.refreshAll(silent = true)
-                                    viewModel.qeroManager.onAppResumed()
                                     val tCfg = transitCfgState.value
                                     if (tCfg.enabled && tCfg.fromStop != null && tCfg.toStop != null) {
                                         viewModel.loadTransitConnections()
