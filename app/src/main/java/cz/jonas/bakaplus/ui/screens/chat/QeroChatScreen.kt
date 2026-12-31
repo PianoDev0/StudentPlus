@@ -2,7 +2,10 @@ package cz.jonas.bakaplus.ui.screens.chat
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.util.LruCache
 import android.os.Handler
 import android.os.Looper
 import android.webkit.JavascriptInterface
@@ -147,7 +150,12 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalDensity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -3191,11 +3199,165 @@ private fun QeroThreadView(
                                 Spacer(Modifier.size(7.dp))
                             }
 
+                            val mediaAttachments = msg.attachments.filter { att ->
+                                val isRisky = att.risky || QeroAttachmentCompressor.isRiskyFile(att.fileName)
+                                val isImg = QeroAttachmentCompressor.isInlineImageMime(att.contentType)
+                                val isVid = QeroAttachmentCompressor.isVideoMime(att.contentType, att.fileName)
+                                !isRisky && (isImg || isVid)
+                            }
+                            val otherAttachments = msg.attachments.filterNot { it in mediaAttachments }
+                            val hasBubbleContent = msg.text.isNotBlank() || row.replyPreview != null || otherAttachments.isNotEmpty()
+
                             Column(
                                 horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
                                 // Overlap reaction pills onto the bubble's bottom edge while preserving full touch bounds
                                 verticalArrangement = Arrangement.spacedBy((-7).dp)
                             ) {
+                            Column(
+                                horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                            if (!isMine && !groupedWithPrev && !hasBubbleContent && mediaAttachments.isNotEmpty()) {
+                                Text(
+                                    text = contact?.name ?: "Uživatel",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF60A5FA),
+                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                )
+                            }
+                            if (mediaAttachments.isNotEmpty()) {
+                                mediaAttachments.forEachIndexed { mediaIdx, att ->
+                                    val attUrl = manager.resolveAttachmentUrl(att)
+                                    val thumbUrl = manager.resolveAttachmentThumbnailUrl(att)
+                                    val isVideo = QeroAttachmentCompressor.isVideoMime(att.contentType, att.fileName)
+                                    val isLastMediaOnly = !hasBubbleContent && mediaIdx == mediaAttachments.lastIndex
+                                    val (cardW, cardH) = computeMediaCardSizeDp(
+                                        width = att.width,
+                                        height = att.height,
+                                        defaultRatio = if (isVideo) 16f / 10f else 4f / 3f
+                                    )
+                                    val mediaShape = RoundedCornerShape(16.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = cardW, height = cardH)
+                                            .graphicsLayer { alpha = if (isPending) 0.72f else 1f }
+                                            .clip(mediaShape)
+                                            .background(if (sem.isDark) Color(0xFF141418) else Color(0xFFE4E4E7))
+                                            .border(
+                                                1.dp,
+                                                if (isMine) Color.White.copy(alpha = 0.14f) else incomingBorder,
+                                                mediaShape
+                                            )
+                                            .combinedClickable(
+                                                onClick = {
+                                                    haptic("tick")
+                                                    if (isVideo) playingAttachment = att
+                                                    else onPreviewImage(attUrl, att.fileName)
+                                                },
+                                                onLongClick = {
+                                                    haptic("medium")
+                                                    actionMessage = msg
+                                                }
+                                            )
+                                    ) {
+                                        if (isVideo) {
+                                            QeroVideoPreview(
+                                                videoUrl = attUrl,
+                                                thumbnailUrl = thumbUrl.takeIf { it != attUrl },
+                                                authToken = manager.getCurrentAuthToken(),
+                                                contentDescription = att.fileName,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                            // Center play button over video preview
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.Center)
+                                                    .size(50.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.Black.copy(alpha = 0.54f))
+                                                    .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.PlayArrow,
+                                                    contentDescription = "Přehrát video",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(30.dp)
+                                                )
+                                            }
+                                            // Compact size + encryption badge at bottom-left
+                                            Row(
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomStart)
+                                                    .padding(
+                                                        start = 8.dp,
+                                                        bottom = if (isLastMediaOnly && msg.reactions.isNotEmpty()) 14.dp else 8.dp
+                                                    )
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(Color.Black.copy(alpha = 0.58f))
+                                                    .padding(horizontal = 6.dp, vertical = 2.5.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Text(
+                                                    text = QeroAttachmentCompressor.formatSize(att.sizeBytes),
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = Color.White
+                                                )
+                                                if (att.encrypted) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Lock,
+                                                        contentDescription = "Šifrováno",
+                                                        tint = Color(0xFF86EFAC),
+                                                        modifier = Modifier.size(9.5.dp)
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            RemoteImage(
+                                                url = thumbUrl,
+                                                contentDescription = att.fileName,
+                                                contentScale = ContentScale.Crop,
+                                                maxDimPx = if (thumbUrl != attUrl) 640 else 1024,
+                                                authToken = manager.getCurrentAuthToken(),
+                                                modifier = Modifier.fillMaxSize(),
+                                                fallback = {
+                                                    Box(
+                                                        modifier = Modifier.fillMaxSize(),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Rounded.Image,
+                                                            contentDescription = null,
+                                                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                                        )
+                                                    }
+                                                }
+                                            )
+                                        }
+                                        if (isLastMediaOnly) {
+                                            Text(
+                                                text = row.metaLabel,
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomEnd)
+                                                    .padding(
+                                                        end = 8.dp,
+                                                        bottom = if (msg.reactions.isNotEmpty()) 14.dp else 8.dp
+                                                    )
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(Color.Black.copy(alpha = 0.56f))
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (hasBubbleContent) {
                             Box(
                                 modifier = Modifier
                                     .widthIn(max = 290.dp)
@@ -3255,59 +3417,16 @@ private fun QeroThreadView(
                                     if (!isMine && !groupedWithPrev) {
                                         Text(contact?.name ?: "Uživatel", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF60A5FA))
                                     }
-                                    if (msg.attachments.isNotEmpty()) {
+                                    if (otherAttachments.isNotEmpty()) {
                                         Column(
                                             verticalArrangement = Arrangement.spacedBy(6.dp),
                                             modifier = Modifier.padding(top = 2.dp, bottom = if (msg.text.isNotBlank()) 2.dp else 0.dp)
                                         ) {
-                                            msg.attachments.forEach { att ->
-                                                val attUrl = manager.resolveAttachmentUrl(att)
-                                                val isVideo = QeroAttachmentCompressor.isVideoMime(att.contentType, att.fileName)
+                                            otherAttachments.forEach { att ->
                                                 val isAudio = QeroAttachmentCompressor.isAudioMime(att.contentType, att.fileName)
                                                 val isRisky = att.risky || QeroAttachmentCompressor.isRiskyFile(att.fileName)
                                                 when {
-                                                    QeroAttachmentCompressor.isInlineImageMime(att.contentType) && !isRisky -> {
-                                                        val thumbUrl = manager.resolveAttachmentThumbnailUrl(att)
-                                                        val ratio = if (att.width != null && att.height != null && att.width > 0 && att.height > 0) {
-                                                            (att.width.toFloat() / att.height.toFloat()).coerceIn(0.55f, 2.2f)
-                                                        } else null
-                                                        val boxMod = Modifier
-                                                            .widthIn(min = 120.dp, max = 236.dp)
-                                                            .heightIn(min = 90.dp, max = 260.dp)
-                                                            .then(if (ratio != null) Modifier.fillMaxWidth().aspectRatio(ratio) else Modifier)
-                                                            .clip(RoundedCornerShape(12.dp))
-                                                            .background(Color.Black.copy(alpha = 0.25f))
-                                                            .clickable {
-                                                                onPreviewImage(attUrl, att.fileName)
-                                                            }
-                                                        Box(modifier = boxMod) {
-                                                            RemoteImage(
-                                                                url = thumbUrl,
-                                                                contentDescription = att.fileName,
-                                                                contentScale = ContentScale.Crop,
-                                                                maxDimPx = if (thumbUrl != attUrl) 640 else 1024,
-                                                                authToken = manager.getCurrentAuthToken(),
-                                                                modifier = if (ratio != null) {
-                                                                    Modifier.fillMaxSize()
-                                                                } else {
-                                                                    Modifier.fillMaxWidth().heightIn(min = 90.dp, max = 260.dp)
-                                                                },
-                                                                fallback = {
-                                                                    Box(
-                                                                        modifier = Modifier.fillMaxWidth().height(100.dp),
-                                                                        contentAlignment = Alignment.Center
-                                                                    ) {
-                                                                        Icon(
-                                                                            Icons.Rounded.Image,
-                                                                            contentDescription = null,
-                                                                            tint = if (isMine) Color.White.copy(alpha = 0.7f) else MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                                                        )
-                                                                    }
-                                                                }
-                                                            )
-                                                        }
-                                                    }
-                                                    (isVideo || isAudio) && !isRisky -> {
+                                                    isAudio && !isRisky -> {
                                                         Row(
                                                             modifier = Modifier
                                                                 .fillMaxWidth()
@@ -3342,7 +3461,7 @@ private fun QeroThreadView(
                                                             }
                                                             Column(modifier = Modifier.weight(1f)) {
                                                                 Text(
-                                                                    text = att.fileName.ifBlank { if (isVideo) "Video" else "Audio" },
+                                                                    text = att.fileName.ifBlank { "Audio" },
                                                                     fontSize = 12.sp,
                                                                     fontWeight = FontWeight.SemiBold,
                                                                     color = if (isMine) Color.White else MiuixTheme.colorScheme.onSurface,
@@ -3354,7 +3473,7 @@ private fun QeroThreadView(
                                                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                                                 ) {
                                                                     Text(
-                                                                        text = (if (isVideo) "Přehrát stream · " else "Přehrát · ") + QeroAttachmentCompressor.formatSize(att.sizeBytes),
+                                                                        text = "Přehrát · " + QeroAttachmentCompressor.formatSize(att.sizeBytes),
                                                                         fontSize = 10.sp,
                                                                         color = if (isMine) Color.White.copy(alpha = 0.72f) else MiuixTheme.colorScheme.onSurfaceVariantSummary
                                                                     )
@@ -3455,6 +3574,8 @@ private fun QeroThreadView(
                                         modifier = Modifier.align(Alignment.End)
                                     )
                                 }
+                            }
+                            }
                             }
                             if (msg.reactions.isNotEmpty()) {
                                 @OptIn(ExperimentalLayoutApi::class)
@@ -5754,6 +5875,143 @@ private fun QeroProfileSheet(
                 }
             }
         }
+    }
+}
+
+private fun computeMediaCardSizeDp(
+    width: Int?,
+    height: Int?,
+    defaultRatio: Float
+): Pair<Dp, Dp> {
+    val maxW = 248f
+    val maxH = 290f
+    val rawRatio = if (width != null && height != null && width > 0 && height > 0) {
+        width.toFloat() / height.toFloat()
+    } else {
+        defaultRatio
+    }
+    val safeRatio = rawRatio.coerceIn(0.60f, 1.85f)
+    var w = maxW
+    var h = w / safeRatio
+    if (h > maxH) {
+        h = maxH
+        w = h * safeRatio
+    }
+    if (h < 118f) h = 118f
+    return w.dp to h.dp
+}
+
+private object QeroVideoThumbnailCache {
+    private val memory = LruCache<String, Bitmap>(32)
+    private val fetchSemaphore = Semaphore(2)
+
+    private fun keyFor(url: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(url.toByteArray(Charsets.UTF_8))
+        return digest.take(16).joinToString("") { "%02x".format(it) }
+    }
+
+    suspend fun load(context: android.content.Context, videoUrl: String, authToken: String?): Bitmap? {
+        val key = keyFor(videoUrl)
+        memory.get(key)?.let { return it }
+        return fetchSemaphore.withPermit {
+            memory.get(key)?.let { return@withPermit it }
+            val dir = File(context.cacheDir, "qero_video_thumbs").apply { mkdirs() }
+            val file = File(dir, "$key.jpg")
+            if (file.exists() && file.length() > 0L) {
+                val cached = runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
+                if (cached != null) {
+                    memory.put(key, cached)
+                    return@withPermit cached
+                }
+            }
+            val retriever = MediaMetadataRetriever()
+            try {
+                val headers = if (!authToken.isNullOrBlank()) mapOf("Authorization" to "Bearer $authToken") else emptyMap()
+                retriever.setDataSource(videoUrl, headers)
+                val raw = retriever.getFrameAtTime(500_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: return@withPermit null
+                val scaled = scaleDown(raw, 640)
+                if (scaled !== raw) raw.recycle()
+                runCatching {
+                    FileOutputStream(file).use { out ->
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                    }
+                }
+                memory.put(key, scaled)
+                scaled
+            } catch (_: Exception) {
+                null
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }
+    }
+
+    private fun scaleDown(bmp: Bitmap, maxDim: Int): Bitmap {
+        val longest = maxOf(bmp.width, bmp.height)
+        if (longest <= maxDim || bmp.width <= 0 || bmp.height <= 0) return bmp
+        val scale = maxDim.toFloat() / longest.toFloat()
+        return Bitmap.createScaledBitmap(
+            bmp,
+            (bmp.width * scale).toInt().coerceAtLeast(1),
+            (bmp.height * scale).toInt().coerceAtLeast(1),
+            true
+        )
+    }
+}
+
+@Composable
+private fun QeroVideoPreview(
+    videoUrl: String,
+    thumbnailUrl: String?,
+    authToken: String?,
+    contentDescription: String?,
+    modifier: Modifier = Modifier
+) {
+    if (!thumbnailUrl.isNullOrBlank()) {
+        RemoteImage(
+            url = thumbnailUrl,
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            maxDimPx = 640,
+            authToken = authToken,
+            modifier = modifier,
+            fallback = {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.linearGradient(listOf(Color(0xFF1E293B), Color(0xFF0F172A)))
+                        )
+                )
+            }
+        )
+        return
+    }
+
+    val context = LocalContext.current
+    var frame by remember(videoUrl) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(videoUrl, authToken) {
+        val loaded = withContext(Dispatchers.IO) {
+            QeroVideoThumbnailCache.load(context, videoUrl, authToken)
+        }
+        frame = loaded
+    }
+    val bmp = frame
+    if (bmp != null) {
+        Image(
+            bitmap = bmp.asImageBitmap(),
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = modifier
+        )
+    } else {
+        Box(
+            modifier = modifier.background(
+                Brush.linearGradient(listOf(Color(0xFF1E293B), Color(0xFF0F172A)))
+            )
+        )
     }
 }
 
