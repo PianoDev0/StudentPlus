@@ -66,6 +66,7 @@ import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
 import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
+import cz.jonas.bakaplus.ui.theme.LocalTopBarInset
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
 import cz.jonas.bakaplus.ui.viewmodel.AppViewModel
 import cz.jonas.bakaplus.ui.viewmodel.MenuSection
@@ -180,6 +181,7 @@ fun AbsenceScreen(
     if (mainPageIndex >= 0) {
         SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
     }
+    val topBarInset = LocalTopBarInset.current
     Box(modifier = Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
         HorizontalPager(
@@ -205,7 +207,7 @@ fun AbsenceScreen(
                 contentPadding = PaddingValues(
                     start = 12.dp,
                     end = 12.dp,
-                    top = 8.dp,
+                    top = topBarInset + 8.dp,
                     bottom = bottomPadding.calculateBottomPadding() + 86.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(10.dp)

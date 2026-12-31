@@ -124,6 +124,7 @@ import cz.jonas.bakaplus.ui.screens.timetable.TimetablePage
 import cz.jonas.bakaplus.ui.theme.LocalEnableBlur
 import cz.jonas.bakaplus.ui.theme.LocalPageBackdrop
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
+import cz.jonas.bakaplus.ui.theme.LocalTopBarInset
 import cz.jonas.bakaplus.ui.theme.rememberBlurBackdrop
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
 import cz.jonas.bakaplus.ui.viewmodel.AppViewModel
@@ -589,7 +590,8 @@ fun MainScreen(
         }
 
         CompositionLocalProvider(
-            LocalMainPagerState provides mainPagerState
+            LocalMainPagerState provides mainPagerState,
+            LocalTopBarInset provides topBarInset
         ) {
             Scaffold(
                 topBar = {},
@@ -664,13 +666,8 @@ fun MainScreen(
                                         !uiState.isLoading &&
                                         !uiState.isGuest &&
                                         uiState.linkedAccounts.isEmpty()
-                                    val qeroOwnsHeaderHere = !windowLayout.isExpandedWidth && qeroState.isAuthenticated && slot == NavSlot.CHAT
                                     Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(
-                                                top = if (slot == NavSlot.MENU || qeroOwnsHeaderHere) 0.dp else topBarInset
-                                            )
+                                        modifier = Modifier.fillMaxSize()
                                     ) {
                                     when (slot) {
                                         NavSlot.TIMETABLE -> if (needsSchoolLink) {
@@ -910,7 +907,6 @@ private fun MenuSlotContainer(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = topBarInset)
                     .graphicsLayer {
                         val p = progressState.value
                         translationX = -slidePx * 0.45f * p
@@ -931,11 +927,9 @@ private fun MenuSlotContainer(
         }
 
         if (activeSection != MenuSection.MAIN) {
-            val qeroOwnsHeader = activeSection == MenuSection.CHAT && !isExpandedWidth && qeroAuthenticated
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = if (qeroOwnsHeader) 0.dp else topBarInset)
                     .graphicsLayer {
                         val p = progressState.value
                         translationX = slidePx * (1f - p)
@@ -1343,11 +1337,12 @@ private fun UnlinkedSchoolOnboarding(
     val primaryBg = if (isDark) Color.White else Color(0xFF18181B)
     val primaryFg = if (isDark) Color(0xFF09090B) else Color.White
 
+    val topBarInset = LocalTopBarInset.current
     Box(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 20.dp)
-            .padding(bottom = bottomPadding.calculateBottomPadding()),
+            .padding(top = topBarInset, bottom = bottomPadding.calculateBottomPadding()),
         contentAlignment = Alignment.Center
     ) {
         Column(

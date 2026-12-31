@@ -81,6 +81,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -117,7 +120,14 @@ import cz.jonas.bakaplus.ui.navigation.SyncSubPagerDirectionalEntry
 import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
 import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
+import cz.jonas.bakaplus.ui.theme.LocalEnableBlur
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
+import cz.jonas.bakaplus.ui.theme.LocalTopBarInset
+import cz.jonas.bakaplus.ui.theme.rememberBlurBackdrop
+import top.yukonga.miuix.kmp.blur.BlendColorEntry
+import top.yukonga.miuix.kmp.blur.BlurColors
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.textureBlur
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
 import cz.jonas.bakaplus.ui.viewmodel.AppViewModel
 import cz.jonas.bakaplus.ui.viewmodel.UiKomensMessage
@@ -395,124 +405,35 @@ fun KomensScreen(
         }
     }
 
+    val topBarInset = LocalTopBarInset.current
+    val enableBlur = LocalEnableBlur.current
+    val headerBackdrop = rememberBlurBackdrop(enableBlur)
+    val density = LocalDensity.current
+    var headerHeightPx by remember { mutableIntStateOf(0) }
+    val headerHeightDp = with(density) { headerHeightPx.toDp() }.let { if (it > 0.dp) it else topBarInset + 84.dp }
+    val headerBlurModifier = if (headerBackdrop != null) {
+        Modifier.textureBlur(
+            backdrop = headerBackdrop,
+            shape = RectangleShape,
+            colors = BlurColors(
+                listOf(BlendColorEntry(MiuixTheme.colorScheme.surface.copy(alpha = 0.72f)))
+            )
+        )
+    } else Modifier
+    val headerBgColor = if (headerBackdrop != null) Color.Transparent else MiuixTheme.colorScheme.surface
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .clearFocusOnTap(),
         contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
         ) {
             val unreadCount = uiState.receivedMessages.count { it.raw.unread }
-            StudentSearchBar(
-                query = searchQuery,
-                onQueryChange = { searchQuery = it },
-                placeholder = "Hledat ve zprávách…",
-                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
-                trailingAction = {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .background(sem.accentBlue, RoundedCornerShape(12.dp))
-                            .clickable {
-                                if (uiState.komensMessageTypes.isEmpty()) viewModel.loadKomensMessageTypes()
-                                showComposeSheet = true
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.EditNote,
-                            contentDescription = "Nová zpráva",
-                            tint = Color.White,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-                }
-            )
-
-            val msgWord: (Int) -> String = { n ->
-                when {
-                    n == 1 -> "zpráva"
-                    n in 2..4 -> "zprávy"
-                    else -> "zpráv"
-                }
-            }
-            val postWord: (Int) -> String = { n ->
-                when {
-                    n == 1 -> "příspěvek"
-                    n in 2..4 -> "příspěvky"
-                    else -> "příspěvků"
-                }
-            }
-            val currentKomensPage = subPagerCtrl.selectedPage
-            val komensSummaryText = when (currentKomensPage) {
-                0 -> {
-                    val total = uiState.receivedMessages.size
-                    if (searchQuery.isNotBlank()) {
-                        val shown = uiState.receivedMessages.count {
-                            matchesSearch(searchQuery, it.raw.subject, it.raw.sender, it.raw.receiver, it.plainPreview)
-                        }
-                        "Nalezeno $shown ${msgWord(shown)}"
-                    } else {
-                        "Celkem $total ${msgWord(total)}"
-                    }
-                }
-                1 -> {
-                    val total = uiState.sentMessages.size
-                    if (searchQuery.isNotBlank()) {
-                        val shown = uiState.sentMessages.count {
-                            matchesSearch(searchQuery, it.raw.subject, it.raw.sender, it.raw.receiver, it.plainPreview)
-                        }
-                        "Nalezeno $shown ${msgWord(shown)}"
-                    } else {
-                        "Odesláno $total ${msgWord(total)}"
-                    }
-                }
-                else -> {
-                    val total = uiState.noticeboardMessages.size
-                    if (searchQuery.isNotBlank()) {
-                        val shown = uiState.noticeboardMessages.count {
-                            matchesSearch(searchQuery, it.raw.subject, it.raw.sender, it.raw.receiver, it.plainPreview)
-                        }
-                        "Nalezeno $shown ${postWord(shown)}"
-                    } else {
-                        "Na nástěnce $total ${postWord(total)}"
-                    }
-                }
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = komensSummaryText,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                )
-                if (unreadCount > 0 && currentKomensPage == 0) {
-                    val unreadLabel = when {
-                        unreadCount == 1 -> "1 nepřečtená"
-                        unreadCount in 2..4 -> "$unreadCount nepřečtené"
-                        else -> "$unreadCount nepřečtených"
-                    }
-                    Text(
-                        text = unreadLabel,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = sem.accentBlue,
-                        modifier = Modifier
-                            .background(sem.accentBlue.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                    )
-                }
-            }
 
             if (mainPageIndex >= 0) {
                 SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
@@ -525,7 +446,9 @@ fun KomensScreen(
                 userScrollEnabled = true,
                 flingBehavior = PagerDefaults.flingBehavior(state = pagerState, snapPositionalThreshold = 0.30f),
                 beyondViewportPageCount = 1,
-                modifier = Modifier.weight(1f).fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (headerBackdrop != null) Modifier.layerBackdrop(headerBackdrop) else Modifier)
             ) { activeTab ->
                 CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
                 Box(modifier = Modifier.fillMaxSize().enforceHorizontalSwipeAngle()) {
@@ -551,7 +474,7 @@ fun KomensScreen(
                     contentPadding = PaddingValues(
                         start = 12.dp,
                         end = 12.dp,
-                        top = 6.dp,
+                        top = headerHeightDp + 6.dp,
                         bottom = bottomPadding.calculateBottomPadding() + 86.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(9.dp)
@@ -673,6 +596,122 @@ fun KomensScreen(
                 }
                 }
                 }
+                }
+            }
+
+            val msgWord: (Int) -> String = { n ->
+                when {
+                    n == 1 -> "zpráva"
+                    n in 2..4 -> "zprávy"
+                    else -> "zpráv"
+                }
+            }
+            val postWord: (Int) -> String = { n ->
+                when {
+                    n == 1 -> "příspěvek"
+                    n in 2..4 -> "příspěvky"
+                    else -> "příspěvků"
+                }
+            }
+            val currentKomensPage = subPagerCtrl.selectedPage
+            val komensSummaryText = when (currentKomensPage) {
+                0 -> {
+                    val total = uiState.receivedMessages.size
+                    if (searchQuery.isNotBlank()) {
+                        val shown = uiState.receivedMessages.count {
+                            matchesSearch(searchQuery, it.raw.subject, it.raw.sender, it.raw.receiver, it.plainPreview)
+                        }
+                        "Nalezeno $shown ${msgWord(shown)}"
+                    } else {
+                        "Celkem $total ${msgWord(total)}"
+                    }
+                }
+                1 -> {
+                    val total = uiState.sentMessages.size
+                    if (searchQuery.isNotBlank()) {
+                        val shown = uiState.sentMessages.count {
+                            matchesSearch(searchQuery, it.raw.subject, it.raw.sender, it.raw.receiver, it.plainPreview)
+                        }
+                        "Nalezeno $shown ${msgWord(shown)}"
+                    } else {
+                        "Odesláno $total ${msgWord(total)}"
+                    }
+                }
+                else -> {
+                    val total = uiState.noticeboardMessages.size
+                    if (searchQuery.isNotBlank()) {
+                        val shown = uiState.noticeboardMessages.count {
+                            matchesSearch(searchQuery, it.raw.subject, it.raw.sender, it.raw.receiver, it.plainPreview)
+                        }
+                        "Nalezeno $shown ${postWord(shown)}"
+                    } else {
+                        "Na nástěnce $total ${postWord(total)}"
+                    }
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .onSizeChanged { headerHeightPx = it.height }
+                    .then(headerBlurModifier)
+                    .background(headerBgColor)
+                    .padding(top = topBarInset)
+            ) {
+                StudentSearchBar(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    placeholder = "Hledat ve zprávách…",
+                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
+                    trailingAction = {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .background(sem.accentBlue, RoundedCornerShape(12.dp))
+                                .clickable {
+                                    if (uiState.komensMessageTypes.isEmpty()) viewModel.loadKomensMessageTypes()
+                                    showComposeSheet = true
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.EditNote,
+                                contentDescription = "Nová zpráva",
+                                tint = Color.White,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                    }
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = komensSummaryText,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                    if (unreadCount > 0 && currentKomensPage == 0) {
+                        val unreadLabel = when {
+                            unreadCount == 1 -> "1 nepřečtená"
+                            unreadCount in 2..4 -> "$unreadCount nepřečtené"
+                            else -> "$unreadCount nepřečtených"
+                        }
+                        Text(
+                            text = unreadLabel,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = sem.accentBlue,
+                            modifier = Modifier
+                                .background(sem.accentBlue.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
                 }
             }
         }

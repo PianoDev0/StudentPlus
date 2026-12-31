@@ -131,6 +131,7 @@ import cz.jonas.bakaplus.ui.navigation.blockPagerHorizontalDrag
 import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
+import cz.jonas.bakaplus.ui.theme.LocalTopBarInset
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
 import cz.jonas.bakaplus.ui.viewmodel.AppViewModel
 import kotlinx.coroutines.delay
@@ -648,6 +649,7 @@ private fun TransitIdosPlannerTab(
         }
     }
 
+    val topBarInset = LocalTopBarInset.current
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
@@ -656,6 +658,7 @@ private fun TransitIdosPlannerTab(
             modifier = Modifier
                 .fillMaxSize()
                 .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
+                .padding(top = topBarInset)
         ) {
             // Fixed top IDOS search panel (tap empty panel area to dismiss keyboard/dropdown without wrapping connections list)
             Box(
@@ -2377,6 +2380,7 @@ private fun TransitSettingsTab(
             focusManager.clearFocus()
         }
     }
+    val topBarInset = LocalTopBarInset.current
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
@@ -2391,7 +2395,7 @@ private fun TransitSettingsTab(
         contentPadding = PaddingValues(
             start = 12.dp,
             end = 12.dp,
-            top = 8.dp,
+            top = topBarInset + 8.dp,
             bottom = bottomPadding.calculateBottomPadding() + 86.dp
         ),
         verticalArrangement = Arrangement.spacedBy(10.dp)

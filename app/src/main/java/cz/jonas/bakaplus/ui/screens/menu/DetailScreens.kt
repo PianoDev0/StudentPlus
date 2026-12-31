@@ -184,6 +184,7 @@ import cz.jonas.bakaplus.ui.screens.marks.certificatesGroupedItems
 import cz.jonas.bakaplus.ui.theme.LocalEnableBlur
 import cz.jonas.bakaplus.ui.theme.LocalPageBackdrop
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
+import cz.jonas.bakaplus.ui.theme.LocalTopBarInset
 import cz.jonas.bakaplus.ui.theme.rememberBlurBackdrop
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
 import cz.jonas.bakaplus.ui.viewmodel.AppViewModel
@@ -267,6 +268,7 @@ fun MeasuresScreen(uiState: AppUiState, bottomPadding: PaddingValues) {
         }
     }
 
+    val topBarInset = LocalTopBarInset.current
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
@@ -280,7 +282,7 @@ fun MeasuresScreen(uiState: AppUiState, bottomPadding: PaddingValues) {
             contentPadding = PaddingValues(
                 start = 12.dp,
                 end = 12.dp,
-                top = 8.dp,
+                top = topBarInset + 8.dp,
                 bottom = bottomPadding.calculateBottomPadding() + 20.dp
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -693,11 +695,12 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
                 .fillMaxSize()
                 .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
         ) {
+        val topBarInset = LocalTopBarInset.current
         if (isMenuLoading) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = bottomPadding.calculateBottomPadding() + 16.dp)
+                    .padding(start = 12.dp, end = 12.dp, top = topBarInset + 8.dp, bottom = bottomPadding.calculateBottomPadding() + 16.dp)
             ) {
                 StravaSkeleton()
             }
@@ -716,7 +719,7 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
                 contentPadding = PaddingValues(
                     start = 18.dp,
                     end = 18.dp,
-                    top = 18.dp,
+                    top = topBarInset + 18.dp,
                     bottom = bottomPadding.calculateBottomPadding() + 28.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -932,7 +935,7 @@ fun StravaScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: Pa
                 }
             }
         } else if (data != null) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize().padding(top = topBarInset)) {
                 // Top scrollable day picker (1:1 with StravaView.svelte)
                 if (uiDays.isNotEmpty()) {
                     Box(
@@ -1484,6 +1487,7 @@ fun HistoryScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: P
         }
     }
 
+    val topBarInset = LocalTopBarInset.current
     val windowLayout = LocalWindowLayout.current
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -1499,7 +1503,7 @@ fun HistoryScreen(uiState: AppUiState, viewModel: AppViewModel, bottomPadding: P
         contentPadding = PaddingValues(
             start = 12.dp,
             end = 12.dp,
-            top = 8.dp,
+            top = topBarInset + 8.dp,
             bottom = bottomPadding.calculateBottomPadding() + 20.dp
         ),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1888,6 +1892,7 @@ fun OmluvenkyScreen(
     if (mainPageIndex >= 0) {
         SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
     }
+    val topBarInset = LocalTopBarInset.current
     val defaultViewConfig = LocalViewConfiguration.current
     val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.25f)
     Box(modifier = Modifier.fillMaxSize().imePadding()) {
@@ -1913,7 +1918,7 @@ fun OmluvenkyScreen(
                     contentPadding = PaddingValues(
                         start = 12.dp,
                         end = 12.dp,
-                        top = 8.dp,
+                        top = topBarInset + 8.dp,
                         bottom = innerPadding.calculateBottomPadding() + 92.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -3413,6 +3418,7 @@ fun SettingsScreen(
         }
     }
 
+    val topBarInset = LocalTopBarInset.current
     val innerPadding = bottomPadding
     val sectionGap = Modifier.height(14.dp)
     Box(
@@ -3428,7 +3434,7 @@ fun SettingsScreen(
             contentPadding = PaddingValues(
                 start = 12.dp,
                 end = 12.dp,
-                top = 8.dp,
+                top = topBarInset + 8.dp,
                 bottom = innerPadding.calculateBottomPadding() + 28.dp
             )
         ) {

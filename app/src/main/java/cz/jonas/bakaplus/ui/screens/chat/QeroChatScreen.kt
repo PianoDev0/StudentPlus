@@ -57,6 +57,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -222,6 +224,7 @@ import cz.jonas.bakaplus.ui.components.RemoteImageCache
 import cz.jonas.bakaplus.ui.components.StudentContextMenuSheet
 import cz.jonas.bakaplus.ui.theme.LocalEnableBlur
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
+import cz.jonas.bakaplus.ui.theme.LocalTopBarInset
 import cz.jonas.bakaplus.ui.viewmodel.AppViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -498,8 +501,10 @@ fun QeroChatScreen(
         }
     }
 
+    val topBarInset = LocalTopBarInset.current
     Box(modifier = Modifier.fillMaxSize()) {
         if (!qero.isAuthenticated) {
+            Box(modifier = Modifier.fillMaxSize().padding(top = topBarInset)) {
             when {
                 qero.isOffline -> QeroOfflineCard(
                     onRetry = { manager.retryConnection() },
@@ -522,6 +527,7 @@ fun QeroChatScreen(
                     centralUsername = uiState.centralUser?.username,
                     bottomPadding = bottomPadding
                 )
+            }
             }
         } else if (windowLayout.isExpandedWidth) {
             Row(modifier = Modifier.fillMaxSize()) {
@@ -1857,240 +1863,26 @@ private fun QeroHubView(
     val hubDensity = LocalDensity.current
     var dockHeightPx by remember { mutableIntStateOf(0) }
     val dockHeightDp = with(hubDensity) { dockHeightPx.toDp() }.let { if (it > 0.dp) it else 112.dp + bottomPadding.calculateBottomPadding() }
+    var hubTopBarHeightPx by remember { mutableIntStateOf(0) }
+    val statusTopDp = if (applyStatusBarPadding) WindowInsets.statusBars.asPaddingValues().calculateTopPadding() else 0.dp
+    val hubTopBarHeightDp = with(hubDensity) { hubTopBarHeightPx.toDp() }.let { if (it > 0.dp) it else statusTopDp + 56.dp }
+    val hubTopBarBlurModifier = if (hubBackdrop != null) {
+        Modifier.textureBlur(
+            backdrop = hubBackdrop,
+            shape = RectangleShape,
+            colors = BlurColors(
+                listOf(BlendColorEntry(hubBgColor.copy(alpha = 0.72f)))
+            )
+        )
+    } else Modifier
+    val hubTopBarSurfaceColor = if (hubBackdrop != null) Color.Transparent else hubBgColor
+    val hasHubStatusBanner = qero.isOffline || !qero.wsError.isNullOrBlank()
+    val hubListTopPad = if (hasHubStatusBanner) 10.dp else hubTopBarHeightDp + 10.dp
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        // 1. Unified flat top header showing the active Qero account (matches MainTopBar height & padding exactly)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MiuixTheme.colorScheme.surface)
-                .then(if (applyStatusBarPadding) Modifier.statusBarsPadding() else Modifier)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (showBackButton) {
-                    IconButton(
-                        onClick = {
-                            haptic("tick")
-                            onBack()
-                        }
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Zpět",
-                            tint = MiuixTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable {
-                        haptic("light")
-                        onOpenProfile()
-                    }
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                QeroAvatar(
-                    name = me.name,
-                    avatarUrl = me.avatarUrl,
-                    size = 34.dp,
-                    cornerRadius = 17.dp,
-                    status = me.status,
-                    tint = sem.accentBlue,
-                    ringColor = MiuixTheme.colorScheme.surface
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = me.name.ifBlank { "Qero" },
-                        fontWeight = FontWeight.Black,
-                        fontSize = 15.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = MiuixTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = me.statusText?.takeIf { it.isNotBlank() } ?: me.status.label,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .clickable {
-                            haptic("tick")
-                            searchOpen = !searchOpen
-                            if (!searchOpen) searchQuery = ""
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
-                        contentDescription = if (searchOpen) "Zavřít hledání" else "Hledat",
-                        tint = if (searchOpen) sem.accentBlue else MiuixTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .clickable {
-                            haptic("tick")
-                            onOpenFriends()
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Group,
-                        contentDescription = "Přátelé",
-                        tint = MiuixTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(21.dp)
-                    )
-                    if (qero.incomingCount > 0) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .offset(x = (-2).dp, y = 4.dp)
-                                .heightIn(min = 16.dp)
-                                .widthIn(min = 16.dp)
-                                .background(Color(0xFFF43F5E), CircleShape)
-                                .border(1.5.dp, MiuixTheme.colorScheme.surface, CircleShape)
-                                .padding(horizontal = 4.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = qero.incomingCount.toString(),
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Black,
-                                color = Color.White
-                            )
-                        }
-                    }
-                }
-                if (qero.notificationsSupported) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .clickable {
-                                haptic("tick")
-                                onOpenNotifications()
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Notifications,
-                            contentDescription = "Notifikace",
-                            tint = if (qero.unreadNotificationsCount > 0) sem.accentBlue else MiuixTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(21.dp)
-                        )
-                        if (qero.unreadNotificationsCount > 0) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .offset(x = (-6).dp, y = 7.dp)
-                                    .size(8.dp)
-                                    .background(Color(0xFFF43F5E), CircleShape)
-                                    .border(1.5.dp, MiuixTheme.colorScheme.surface, CircleShape)
-                            )
-                        }
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .clickable {
-                            haptic("tick")
-                            manager.refreshAll(showFeedback = true)
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Obnovit",
-                        tint = MiuixTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-            }
-            }
-            if (searchOpen) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MiuixTheme.colorScheme.surfaceContainer)
-                        .border(1.dp, subtleBorder, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 11.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Box(modifier = Modifier.weight(1f)) {
-                        if (searchQuery.isEmpty()) {
-                            Text(
-                                text = "Hledat lidi, kanály nebo zprávy…",
-                                fontSize = 13.sp,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f)
-                            )
-                        }
-                        BasicTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            singleLine = true,
-                            textStyle = TextStyle(color = MiuixTheme.colorScheme.onSurface, fontSize = 13.sp),
-                            cursorBrush = SolidColor(sem.accentBlue),
-                            modifier = Modifier.fillMaxWidth().focusRequester(searchFocusRequester)
-                        )
-                    }
-                    if (searchQuery.isNotEmpty()) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Vymazat",
-                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clickable { searchQuery = "" }
-                        )
-                    }
-                }
-            }
-        }
-
-        // 2. Main area overlaid by the blurred bottom "LIDÉ" dock
+    Box(modifier = Modifier.fillMaxSize()) {
+        // 1. Main area overlaid by both blurred top Qero header and blurred bottom "LIDÉ" dock
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
+            modifier = Modifier.fillMaxSize()
         ) {
         Column(
             modifier = Modifier
@@ -2104,7 +1896,7 @@ private fun QeroHubView(
                     .weight(1f)
                     .overScrollVertical(),
                 overscrollEffect = null,
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = dockHeightDp + 12.dp),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = hubTopBarHeightDp + 10.dp, bottom = dockHeightDp + 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (matchingContacts.isEmpty() && matchingChats.isEmpty() && matchingMessages.isEmpty()) {
@@ -2388,6 +2180,7 @@ private fun QeroHubView(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(top = hubTopBarHeightDp)
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                             .background(Color(0xFFF59E0B).copy(alpha = 0.14f), RoundedCornerShape(14.dp))
                             .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.25f), RoundedCornerShape(14.dp))
@@ -2425,6 +2218,7 @@ private fun QeroHubView(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(top = hubTopBarHeightDp)
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                             .background(Color(0xFFF59E0B).copy(alpha = 0.14f), RoundedCornerShape(14.dp))
                             .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.25f), RoundedCornerShape(14.dp))
@@ -2446,7 +2240,7 @@ private fun QeroHubView(
                             .weight(1f)
                             .overScrollVertical(),
                         overscrollEffect = null,
-                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = dockHeightDp + 12.dp),
+                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = hubListTopPad, bottom = dockHeightDp + 12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         item(key = "qero_empty_contacts") {
@@ -2509,7 +2303,7 @@ private fun QeroHubView(
                                 .fillMaxSize()
                                 .overScrollVertical(),
                             overscrollEffect = null,
-                            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = dockHeightDp + 12.dp),
+                            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = hubListTopPad, bottom = dockHeightDp + 12.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             item(key = "qero_selected_contact_card_${pageContact.id}") {
@@ -3092,6 +2886,242 @@ private fun QeroHubView(
                 }
             }
         }
+        }
+
+        // 1. Unified flat top header showing the active Qero account (matches MainTopBar height & padding exactly)
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .onSizeChanged { hubTopBarHeightPx = it.height }
+                .then(hubTopBarBlurModifier)
+                .background(hubTopBarSurfaceColor)
+                .then(if (applyStatusBarPadding) Modifier.statusBarsPadding() else Modifier)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (showBackButton) {
+                    IconButton(
+                        onClick = {
+                            haptic("tick")
+                            onBack()
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Zpět",
+                            tint = MiuixTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable {
+                        haptic("light")
+                        onOpenProfile()
+                    }
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                QeroAvatar(
+                    name = me.name,
+                    avatarUrl = me.avatarUrl,
+                    size = 34.dp,
+                    cornerRadius = 17.dp,
+                    status = me.status,
+                    tint = sem.accentBlue,
+                    ringColor = MiuixTheme.colorScheme.surface
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = me.name.ifBlank { "Qero" },
+                        fontWeight = FontWeight.Black,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MiuixTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = me.statusText?.takeIf { it.isNotBlank() } ?: me.status.label,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            haptic("tick")
+                            searchOpen = !searchOpen
+                            if (!searchOpen) searchQuery = ""
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                        contentDescription = if (searchOpen) "Zavřít hledání" else "Hledat",
+                        tint = if (searchOpen) sem.accentBlue else MiuixTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            haptic("tick")
+                            onOpenFriends()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Group,
+                        contentDescription = "Přátelé",
+                        tint = MiuixTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(21.dp)
+                    )
+                    if (qero.incomingCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .offset(x = (-2).dp, y = 4.dp)
+                                .heightIn(min = 16.dp)
+                                .widthIn(min = 16.dp)
+                                .background(Color(0xFFF43F5E), CircleShape)
+                                .border(1.5.dp, MiuixTheme.colorScheme.surface, CircleShape)
+                                .padding(horizontal = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = qero.incomingCount.toString(),
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+                if (qero.notificationsSupported) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                haptic("tick")
+                                onOpenNotifications()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Notifications,
+                            contentDescription = "Notifikace",
+                            tint = if (qero.unreadNotificationsCount > 0) sem.accentBlue else MiuixTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(21.dp)
+                        )
+                        if (qero.unreadNotificationsCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = (-6).dp, y = 7.dp)
+                                    .size(8.dp)
+                                    .background(Color(0xFFF43F5E), CircleShape)
+                                    .border(1.5.dp, MiuixTheme.colorScheme.surface, CircleShape)
+                            )
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            haptic("tick")
+                            manager.refreshAll(showFeedback = true)
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Obnovit",
+                        tint = MiuixTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+            }
+            }
+            if (searchOpen) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MiuixTheme.colorScheme.surfaceContainer)
+                        .border(1.dp, subtleBorder, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 11.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (searchQuery.isEmpty()) {
+                            Text(
+                                text = "Hledat lidi, kanály nebo zprávy…",
+                                fontSize = 13.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f)
+                            )
+                        }
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            singleLine = true,
+                            textStyle = TextStyle(color = MiuixTheme.colorScheme.onSurface, fontSize = 13.sp),
+                            cursorBrush = SolidColor(sem.accentBlue),
+                            modifier = Modifier.fillMaxWidth().focusRequester(searchFocusRequester)
+                        )
+                    }
+                    if (searchQuery.isNotEmpty()) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Vymazat",
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clickable { searchQuery = "" }
+                        )
+                    }
+                }
+            }
+                    Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.6.dp)
+                    .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+            )
         }
     }
 

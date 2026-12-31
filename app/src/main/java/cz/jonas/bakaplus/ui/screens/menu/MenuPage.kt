@@ -72,6 +72,7 @@ import cz.jonas.bakaplus.ui.components.LocalWindowLayout
 import cz.jonas.bakaplus.ui.components.StudentContextMenuSheet
 import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
+import cz.jonas.bakaplus.ui.theme.LocalTopBarInset
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
 import cz.jonas.bakaplus.ui.viewmodel.MenuSection
 import cz.jonas.bakaplus.widget.MealWidgetProvider
@@ -264,6 +265,7 @@ fun MenuPage(
             .enforceHorizontalSwipeAngle(),
         contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
     ) {
+    val topBarInset = LocalTopBarInset.current
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -273,7 +275,7 @@ fun MenuPage(
         contentPadding = PaddingValues(
             start = 12.dp,
             end = 12.dp,
-            top = 6.dp,
+            top = topBarInset + 6.dp,
             bottom = bottomPadding.calculateBottomPadding() + 14.dp
         ),
         verticalArrangement = Arrangement.spacedBy(8.dp)

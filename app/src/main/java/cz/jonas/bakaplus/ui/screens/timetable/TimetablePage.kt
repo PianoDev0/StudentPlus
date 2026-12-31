@@ -118,6 +118,7 @@ import cz.jonas.bakaplus.ui.components.TransitSkeleton
 import cz.jonas.bakaplus.ui.components.rememberCurrentMinute
 import cz.jonas.bakaplus.ui.navigation.protectGridFromPager
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
+import cz.jonas.bakaplus.ui.theme.LocalTopBarInset
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
 import cz.jonas.bakaplus.ui.viewmodel.AppViewModel
 import kotlinx.coroutines.delay
@@ -1269,6 +1270,7 @@ fun TimetablePage(
         }
     }
 
+    val topBarInset = LocalTopBarInset.current
     if (windowLayout.isExpandedWidth) {
         // Landscape / tablet 2-column layout with customizable Control-Center widget panel
         Row(
@@ -1277,7 +1279,7 @@ fun TimetablePage(
                 .padding(
                     start = 12.dp,
                     end = 12.dp,
-                    top = 8.dp,
+                    top = topBarInset + 8.dp,
                     bottom = bottomPadding.calculateBottomPadding() + 8.dp
                 ),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1333,7 +1335,7 @@ fun TimetablePage(
                 .padding(
                     start = 12.dp,
                     end = 12.dp,
-                    top = 8.dp,
+                    top = topBarInset + 8.dp,
                     bottom = bottomPadding.calculateBottomPadding() + 8.dp
                 ),
             verticalArrangement = Arrangement.spacedBy(8.dp)

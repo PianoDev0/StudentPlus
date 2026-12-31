@@ -56,8 +56,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.AnnotatedString
@@ -84,7 +87,14 @@ import cz.jonas.bakaplus.ui.navigation.enforceHorizontalSwipeAngle
 import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
 import cz.jonas.bakaplus.ui.navigation.rememberStagedBeyondPageCount
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
+import cz.jonas.bakaplus.ui.theme.LocalEnableBlur
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
+import cz.jonas.bakaplus.ui.theme.LocalTopBarInset
+import cz.jonas.bakaplus.ui.theme.rememberBlurBackdrop
+import top.yukonga.miuix.kmp.blur.BlendColorEntry
+import top.yukonga.miuix.kmp.blur.BlurColors
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.textureBlur
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
 import cz.jonas.bakaplus.ui.viewmodel.UiHomework
 import kotlinx.coroutines.launch
@@ -223,79 +233,34 @@ fun HomeworksPage(
         filtered.groupBy { it.schoolYearTermLabel }.entries.toList()
     }
 
+    val topBarInset = LocalTopBarInset.current
+    val enableBlur = LocalEnableBlur.current
+    val headerBackdrop = rememberBlurBackdrop(enableBlur)
+    val density = LocalDensity.current
+    var headerHeightPx by remember { mutableIntStateOf(0) }
+    val headerHeightDp = with(density) { headerHeightPx.toDp() }.let { if (it > 0.dp) it else topBarInset + 80.dp }
+    val headerBlurModifier = if (headerBackdrop != null) {
+        Modifier.textureBlur(
+            backdrop = headerBackdrop,
+            shape = RectangleShape,
+            colors = BlurColors(
+                listOf(BlendColorEntry(MiuixTheme.colorScheme.surface.copy(alpha = 0.72f)))
+            )
+        )
+    } else Modifier
+    val headerBgColor = if (headerBackdrop != null) Color.Transparent else MiuixTheme.colorScheme.surface
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .clearFocusOnTap(),
         contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .then(if (windowLayout.isExpandedWidth) Modifier.widthIn(max = 760.dp) else Modifier)
         ) {
-            val pendingHomeworks = uiState.activeHomeworks.filter { !it.isLocked && !it.isDone }
-            val doneHomeworks = uiState.activeHomeworks.filter { !it.isLocked && it.isDone }
-            StudentSearchBar(
-                query = query,
-                onQueryChange = { query = it },
-                placeholder = "Hledat v úkolech…",
-                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 0.dp)
-            )
-
-            val hwWord: (Int) -> String = { n ->
-                when {
-                    n == 1 -> "úkol"
-                    n in 2..4 -> "úkoly"
-                    else -> "úkolů"
-                }
-            }
-            val currentMode = subPagerCtrl.selectedPage
-            val archiveCount = remember(historyGroups) { historyGroups.sumOf { it.value.size } }
-            val allVisibleCount = remember(activeGroupsByMode) {
-                val g = activeGroupsByMode[0]
-                g.dnes.size + g.zitra.size + g.pozdeji.size + g.hotovo.size
-            }
-            val hwSummaryText = when {
-                query.isNotBlank() -> {
-                    val shown = when (currentMode) {
-                        3 -> archiveCount
-                        0 -> allVisibleCount
-                        else -> activeGroupsByMode[currentMode].let { it.dnes.size + it.zitra.size + it.pozdeji.size + it.hotovo.size }
-                    }
-                    "Nalezeno $shown ${hwWord(shown)}"
-                }
-                currentMode == 0 -> "Celkem ${uiState.activeHomeworks.size} ${hwWord(uiState.activeHomeworks.size)} · ${doneHomeworks.size} hotovo"
-                currentMode == 1 -> if (pendingHomeworks.isEmpty()) "Vše hotovo" else "Čeká ${pendingHomeworks.size} ${hwWord(pendingHomeworks.size)}"
-                currentMode == 2 -> "Hotovo ${doneHomeworks.size} ${hwWord(doneHomeworks.size)}"
-                else -> "V archivu $archiveCount ${hwWord(archiveCount)}"
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = hwSummaryText,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                )
-                if (pendingHomeworks.isNotEmpty() && currentMode != 1) {
-                    Text(
-                        text = "${pendingHomeworks.size} čeká",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = sem.accentBlue,
-                        modifier = Modifier
-                            .background(sem.accentBlue.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                    )
-                }
-            }
-
             val defaultViewConfig = LocalViewConfiguration.current
             val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.25f)
 
@@ -308,8 +273,8 @@ fun HomeworksPage(
                 beyondViewportPageCount = beyondCount,
                 key = { it },
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
+                    .fillMaxSize()
+                    .then(if (headerBackdrop != null) Modifier.layerBackdrop(headerBackdrop) else Modifier)
             ) { mode ->
                 val listState = rememberLazyListState()
                 CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
@@ -327,7 +292,7 @@ fun HomeworksPage(
                     contentPadding = PaddingValues(
                         start = 12.dp,
                         end = 12.dp,
-                        top = 0.dp,
+                        top = headerHeightDp,
                         bottom = bottomPadding.calculateBottomPadding() + 86.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -519,6 +484,77 @@ fun HomeworksPage(
                 }
                 }
             }
+            }
+
+            val pendingHomeworks = uiState.activeHomeworks.filter { !it.isLocked && !it.isDone }
+            val doneHomeworks = uiState.activeHomeworks.filter { !it.isLocked && it.isDone }
+            val hwWord: (Int) -> String = { n ->
+                when {
+                    n == 1 -> "úkol"
+                    n in 2..4 -> "úkoly"
+                    else -> "úkolů"
+                }
+            }
+            val currentMode = subPagerCtrl.selectedPage
+            val archiveCount = remember(historyGroups) { historyGroups.sumOf { it.value.size } }
+            val allVisibleCount = remember(activeGroupsByMode) {
+                val g = activeGroupsByMode[0]
+                g.dnes.size + g.zitra.size + g.pozdeji.size + g.hotovo.size
+            }
+            val hwSummaryText = when {
+                query.isNotBlank() -> {
+                    val shown = when (currentMode) {
+                        3 -> archiveCount
+                        0 -> allVisibleCount
+                        else -> activeGroupsByMode[currentMode].let { it.dnes.size + it.zitra.size + it.pozdeji.size + it.hotovo.size }
+                    }
+                    "Nalezeno $shown ${hwWord(shown)}"
+                }
+                currentMode == 0 -> "Celkem ${uiState.activeHomeworks.size} ${hwWord(uiState.activeHomeworks.size)} · ${doneHomeworks.size} hotovo"
+                currentMode == 1 -> if (pendingHomeworks.isEmpty()) "Vše hotovo" else "Čeká ${pendingHomeworks.size} ${hwWord(pendingHomeworks.size)}"
+                currentMode == 2 -> "Hotovo ${doneHomeworks.size} ${hwWord(doneHomeworks.size)}"
+                else -> "V archivu $archiveCount ${hwWord(archiveCount)}"
+            }
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .onSizeChanged { headerHeightPx = it.height }
+                    .then(headerBlurModifier)
+                    .background(headerBgColor)
+                    .padding(top = topBarInset)
+            ) {
+                StudentSearchBar(
+                    query = query,
+                    onQueryChange = { query = it },
+                    placeholder = "Hledat v úkolech…",
+                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 0.dp)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = hwSummaryText,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                    if (pendingHomeworks.isNotEmpty() && currentMode != 1) {
+                        Text(
+                            text = "${pendingHomeworks.size} čeká",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = sem.accentBlue,
+                            modifier = Modifier
+                                .background(sem.accentBlue.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
             }
         }
 

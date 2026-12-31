@@ -112,6 +112,7 @@ import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
 import cz.jonas.bakaplus.ui.navigation.rememberStagedBeyondPageCount
 import cz.jonas.bakaplus.ui.navigation.rememberSyncedPagerController
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
+import cz.jonas.bakaplus.ui.theme.LocalTopBarInset
 import cz.jonas.bakaplus.ui.theme.StudentSemanticColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
 import cz.jonas.bakaplus.ui.viewmodel.UiMarkEntry
@@ -288,6 +289,7 @@ fun MarksPage(
     val defaultViewConfig = LocalViewConfiguration.current
     val pagerViewConfig = rememberDeliberatePagerViewConfig(slopMultiplier = 1.25f)
 
+    val topBarInset = LocalTopBarInset.current
     Box(modifier = Modifier.fillMaxSize()) {
         SyncSubPagerDirectionalEntry(mainPageIndex = mainPageIndex, subPagerState = pagerState)
         CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
@@ -317,7 +319,7 @@ fun MarksPage(
                 contentPadding = PaddingValues(
                     start = 12.dp,
                     end = 12.dp,
-                    top = 8.dp,
+                    top = topBarInset + 8.dp,
                     bottom = bottomPadding.calculateBottomPadding() + 86.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
