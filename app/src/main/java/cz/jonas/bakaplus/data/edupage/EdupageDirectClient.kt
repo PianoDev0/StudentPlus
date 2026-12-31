@@ -1,6 +1,7 @@
 package cz.jonas.bakaplus.data.edupage
 
 import android.os.Build
+import cz.jonas.bakaplus.data.model.KomensMessage
 import cz.jonas.bakaplus.data.model.LinkChoice
 import cz.jonas.bakaplus.data.model.TimetableDay
 import kotlinx.coroutines.Dispatchers
@@ -270,6 +271,51 @@ class EdupageDirectClient(
             dbiCache[yearKey] = CachedDbi(it, System.currentTimeMillis())
         }
         EdupageTimetableMapper.mapDailyPlan(syncTables, weekDates, dbi)
+    }
+
+    suspend fun fetchNoticeboard(accountId: String): Result<List<KomensMessage>> = runCatching {
+        val session = getValidSession(accountId)
+            ?: throw IllegalStateException("Přímá EduPage relace není dostupná.")
+        val baseUrl = session.baseUrl.ifBlank { "https://${session.edupage}.edupage.org" }.trimEnd('/')
+        val tablesReq = JSONObject().put(
+            "Timeline",
+            JSONObject()
+                .put("keys", org.json.JSONArray().put("%"))
+                .put("lastsync", "0")
+        )
+        val syncTables = syncTables(accountId, session, tablesReq)
+        val noticeItems = EdupageNoticeboardMapper.extractNoticeItems(syncTables)
+        val activeSession = sessionStore.get(accountId) ?: session
+
+        val newsHtml = fetchHtmlPage("$baseUrl/news/", activeSession.esid)
+        val parsed = EdupageNoticeboardMapper.parseNewsPageHtml(newsHtml, baseUrl)
+        val byId = parsed.byId.toMutableMap()
+        val byTitle = parsed.byTitle.toMutableMap()
+
+        val archiveUrls = EdupageNoticeboardMapper.findMissingArchiveUrls(noticeItems, parsed, maxUrls = 3)
+        for (url in archiveUrls) {
+            val archHtml = fetchHtmlPage(url, activeSession.esid) ?: continue
+            val extra = EdupageNoticeboardMapper.parseNewsPageHtml(archHtml, baseUrl)
+            byId.putAll(extra.byId)
+            byTitle.putAll(extra.byTitle)
+        }
+
+        EdupageNoticeboardMapper.mapNoticeboard(noticeItems, byId, byTitle)
+    }
+
+    private suspend fun fetchHtmlPage(url: String, esid: String): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .get()
+                .header("User-Agent", MOBILE_USER_AGENT)
+                .header("Cookie", "ESID=$esid")
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                resp.body.string()
+            }
+        }.getOrNull()
     }
 
     private suspend fun getValidSession(accountId: String): EdupageDirectSession? {

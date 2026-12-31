@@ -551,6 +551,17 @@ class StudentRepositoryImpl(
     }
 
     override suspend fun fetchNoticeboard(token: String, accountId: String): Result<List<KomensMessage>> = runCatching {
+        if (edupageDirect != null) {
+            if (!edupageDirect.hasSession(accountId) && accountId.contains(".edupage.org", ignoreCase = true)) {
+                ensureEdupageDirectMigrated(token, accountId)
+            }
+            if (edupageDirect.hasSession(accountId)) {
+                val directResult = edupageDirect.fetchNoticeboard(accountId)
+                if (directResult.isSuccess) {
+                    return@runCatching directResult.getOrThrow()
+                }
+            }
+        }
         val raw = api.getString("/api/komens/noticeboard", token = token, accountId = accountId).trim()
         withContext(Dispatchers.Default) {
             if (raw.startsWith("[")) {
