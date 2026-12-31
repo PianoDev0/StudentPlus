@@ -133,6 +133,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -3141,20 +3142,28 @@ private fun QeroThreadView(
                             if (!isMine) {
                                 val isLastMsg = msg.id == messages.lastOrNull()?.id
                                 val showAvatarHere = !row.groupedWithNext && !(isLastMsg && isAnyoneTyping)
+                                val avatarBottomPad = if (msg.reactions.isNotEmpty()) 16.dp else 0.dp
                                 if (showAvatarHere && contact != null) {
-                                    QeroAvatar(
-                                        name = contact.name,
-                                        avatarUrl = if (contact.deleted) null else contact.avatarUrl,
-                                        size = 28.dp,
-                                        tint = sem.accentBlue,
-                                        onClick = { onOpenContactProfile(contact.id) }
-                                    )
+                                    Box(modifier = Modifier.padding(bottom = avatarBottomPad)) {
+                                        QeroAvatar(
+                                            name = contact.name,
+                                            avatarUrl = if (contact.deleted) null else contact.avatarUrl,
+                                            size = 28.dp,
+                                            tint = sem.accentBlue,
+                                            onClick = { onOpenContactProfile(contact.id) }
+                                        )
+                                    }
                                 } else {
-                                    Spacer(Modifier.size(28.dp))
+                                    Spacer(Modifier.padding(bottom = avatarBottomPad).size(28.dp))
                                 }
                                 Spacer(Modifier.size(7.dp))
                             }
 
+                            Column(
+                                horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
+                                // Overlap reaction pills onto the bubble's bottom edge while preserving full touch bounds
+                                verticalArrangement = Arrangement.spacedBy((-7).dp)
+                            ) {
                             Box(
                                 modifier = Modifier
                                     .widthIn(max = 290.dp)
@@ -3168,7 +3177,12 @@ private fun QeroThreadView(
                                             actionMessage = msg
                                         }
                                     )
-                                    .padding(horizontal = 13.dp, vertical = 9.dp)
+                                    .padding(
+                                        start = 13.dp,
+                                        end = 13.dp,
+                                        top = 9.dp,
+                                        bottom = if (msg.reactions.isNotEmpty()) 13.dp else 9.dp
+                                    )
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     if (row.replyPreview != null) {
@@ -3401,55 +3415,6 @@ private fun QeroThreadView(
                                             color = if (isMine) Color.White else MiuixTheme.colorScheme.onSurface
                                         )
                                     }
-                                    if (msg.reactions.isNotEmpty()) {
-                                        @OptIn(ExperimentalLayoutApi::class)
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                                            modifier = Modifier.padding(top = 2.dp)
-                                        ) {
-                                            msg.reactions.forEach { reaction ->
-                                                val active = reaction.reactedByMe
-                                                Row(
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(999.dp))
-                                                        .background(
-                                                            when {
-                                                                active && isMine -> Color.White.copy(alpha = 0.28f)
-                                                                active -> sem.accentBlue.copy(alpha = 0.22f)
-                                                                isMine -> Color.Black.copy(alpha = 0.20f)
-                                                                else -> MiuixTheme.colorScheme.surfaceContainerHigh
-                                                            },
-                                                            RoundedCornerShape(999.dp)
-                                                        )
-                                                        .border(
-                                                            1.dp,
-                                                            when {
-                                                                active && isMine -> Color.White.copy(alpha = 0.65f)
-                                                                active -> sem.accentBlue.copy(alpha = 0.55f)
-                                                                else -> Color.Transparent
-                                                            },
-                                                            RoundedCornerShape(999.dp)
-                                                        )
-                                                        .clickable(enabled = !isPending) {
-                                                            haptic("tick")
-                                                            manager.toggleReaction(chatId, msg.id, reaction.emoji)
-                                                        }
-                                                        .padding(horizontal = 7.dp, vertical = 2.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                                ) {
-                                                    Text(reaction.emoji, fontSize = 12.sp)
-                                                    Text(
-                                                        text = reaction.count.toString(),
-                                                        fontSize = 10.5.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = if (isMine) Color.White else MiuixTheme.colorScheme.onSurface
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
                                     Text(
                                         text = row.metaLabel,
                                         fontSize = 10.sp,
@@ -3458,6 +3423,71 @@ private fun QeroThreadView(
                                         modifier = Modifier.align(Alignment.End)
                                     )
                                 }
+                            }
+                            if (msg.reactions.isNotEmpty()) {
+                                @OptIn(ExperimentalLayoutApi::class)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(
+                                        3.dp,
+                                        if (isMine) Alignment.End else Alignment.Start
+                                    ),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    modifier = Modifier
+                                        .widthIn(max = 276.dp)
+                                        .padding(
+                                            start = if (isMine) 0.dp else 8.dp,
+                                            end = if (isMine) 8.dp else 0.dp,
+                                            bottom = 2.dp
+                                        )
+                                ) {
+                                    msg.reactions.forEach { reaction ->
+                                        val active = reaction.reactedByMe
+                                        val pillBg = when {
+                                            active -> lerp(threadBg, sem.accentBlue, if (sem.isDark) 0.28f else 0.16f)
+                                            sem.isDark -> Color(0xFF1F1F24)
+                                            else -> Color.White
+                                        }
+                                        val pillBorder = when {
+                                            active -> sem.accentBlue.copy(alpha = if (sem.isDark) 0.72f else 0.65f)
+                                            sem.isDark -> Color.White.copy(alpha = 0.13f)
+                                            else -> Color.Black.copy(alpha = 0.10f)
+                                        }
+                                        val countColor = when {
+                                            active && sem.isDark -> Color(0xFFBFDBFE)
+                                            active -> Color(0xFF1D4ED8)
+                                            else -> MiuixTheme.colorScheme.onSurface
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(threadBg, RoundedCornerShape(999.dp))
+                                                .padding(1.5.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(pillBg, RoundedCornerShape(999.dp))
+                                                    .border(1.dp, pillBorder, RoundedCornerShape(999.dp))
+                                                    .clickable(enabled = !isPending) {
+                                                        haptic("tick")
+                                                        manager.toggleReaction(chatId, msg.id, reaction.emoji)
+                                                    }
+                                                    .padding(horizontal = 7.dp, vertical = 2.5.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Text(reaction.emoji, fontSize = 12.sp)
+                                                Text(
+                                                    text = reaction.count.toString(),
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = countColor
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             }
                             }
                         }
