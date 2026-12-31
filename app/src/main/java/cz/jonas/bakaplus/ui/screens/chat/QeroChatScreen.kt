@@ -337,8 +337,17 @@ private fun formatQeroMarkdown(text: String, isMine: Boolean): AnnotatedString =
                 withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(tok.substring(1, tok.length - 1)) }
             tok.startsWith("`") && tok.endsWith("`") && tok.length > 2 ->
                 withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg)) { append(tok.substring(1, tok.length - 1)) }
-            tok.startsWith("http") ->
-                withStyle(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)) { append(tok) }
+            tok.startsWith("http") -> {
+                val cleanHref = tok.trimEnd('.', ',', ';', ':', '!', '?', ')')
+                val trailing = tok.substring(cleanHref.length)
+                val linkStyle = TextLinkStyles(
+                    style = SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)
+                )
+                pushLink(LinkAnnotation.Url(url = cleanHref, styles = linkStyle))
+                append(cleanHref)
+                pop()
+                if (trailing.isNotEmpty()) append(trailing)
+            }
             else -> append(tok)
         }
         cursor = m.range.last + 1
@@ -3083,6 +3092,16 @@ private fun QeroPoweredBadge(context: android.content.Context) {
 }
 
 @Immutable
+private data class CachedQeroMsgFormat(
+    val dayKey: String,
+    val dayLabel: String,
+    val metaLabel: String,
+    val formattedText: AnnotatedString,
+    val isEmojiOnlyRaw: Boolean,
+    val trustedLinkUrl: String? = null
+)
+
+@Immutable
 private data class UiQeroMessageRow(
     val msg: QeroMessage,
     val isMine: Boolean,
@@ -3094,7 +3113,8 @@ private data class UiQeroMessageRow(
     val formattedText: AnnotatedString,
     val replyPreview: String?,
     val bubbleShape: RoundedCornerShape,
-    val isEmojiOnly: Boolean = false
+    val isEmojiOnly: Boolean = false,
+    val trustedLinkUrl: String? = null
 )
 
 private val qeroMineBubbleShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp)
@@ -3398,44 +3418,64 @@ private fun QeroThreadView(
         }
     }
 
-    // Precompute day keys, labels, formatted times, markdown, reply previews, and bubble shapes once!
+    // Cache per-message regex markdown, date parsing, and emoji checks so prepending older pages never re-parses existing messages
+    val rowFormatCache = remember(chatId, myId, sem.isDark) {
+        HashMap<String, CachedQeroMsgFormat>()
+    }
     val uiRows = remember(messages, myId, sem.isDark) {
         var prevDayKey = ""
         var prevAuthorId = ""
         messages.mapIndexed { idx, msg ->
-            val curDay = qeroDayKey(msg.createdAt)
-            val showDivider = prevDayKey.isEmpty() || prevDayKey != curDay
             val isMine = msg.authorId == myId
+            val isPending = msg.id.startsWith("pending-")
+            val cacheKey = "${msg.id}|${msg.edited}|${msg.text.hashCode()}|${msg.createdAt}|$isMine|$isPending"
+            val cached = rowFormatCache[cacheKey] ?: run {
+                val dk = qeroDayKey(msg.createdAt)
+                val dl = if (dk.isNotEmpty()) qeroDayLabel(msg.createdAt) else ""
+                val meta = buildString {
+                    if (isPending) {
+                        append("Odesílám…")
+                    } else {
+                        if (msg.edited) append("upraveno · ")
+                        append(formatQeroTime(msg.createdAt))
+                    }
+                }
+                val entry = CachedQeroMsgFormat(
+                    dayKey = dk,
+                    dayLabel = dl,
+                    metaLabel = meta,
+                    formattedText = formatQeroMarkdown(msg.text, isMine),
+                    isEmojiOnlyRaw = isEmojiOnlyQeroMessage(msg.text),
+                    trustedLinkUrl = extractFirstTrustedLinkUrl(msg.text)
+                )
+                rowFormatCache[cacheKey] = entry
+                entry
+            }
+            val curDay = cached.dayKey
+            val showDivider = prevDayKey.isEmpty() || prevDayKey != curDay
             val grouped = !showDivider && prevAuthorId == msg.authorId
             val nextMsg = messages.getOrNull(idx + 1)
-            val nextDay = nextMsg?.let { qeroDayKey(it.createdAt) }
+            val nextDay = nextMsg?.let { nm ->
+                val nk = "${nm.id}|${nm.edited}|${nm.text.hashCode()}|${nm.createdAt}|${nm.authorId == myId}|${nm.id.startsWith("pending-")}"
+                rowFormatCache[nk]?.dayKey ?: qeroDayKey(nm.createdAt)
+            }
             val groupedNext = nextMsg != null && nextDay == curDay && nextMsg.authorId == msg.authorId
             prevDayKey = curDay
             prevAuthorId = msg.authorId
-            val dayLbl = if (showDivider && curDay.isNotEmpty()) qeroDayLabel(msg.createdAt) else ""
-            val isPending = msg.id.startsWith("pending-")
-            val meta = buildString {
-                if (isPending) {
-                    append("Odesílám…")
-                } else {
-                    if (msg.edited) append("upraveno · ")
-                    append(formatQeroTime(msg.createdAt))
-                }
-            }
             val replyPreviewText = if (msg.replyTo != null && !msg.replyTo.deleted) msg.replyTo.text.orEmpty().take(80) else null
-            val emojiOnly = replyPreviewText == null && msg.attachments.isEmpty() && isEmojiOnlyQeroMessage(msg.text)
             UiQeroMessageRow(
                 msg = msg,
                 isMine = isMine,
                 showDayDivider = showDivider && curDay.isNotEmpty(),
-                dayLabel = dayLbl,
+                dayLabel = if (showDivider) cached.dayLabel else "",
                 groupedWithPrev = grouped,
                 groupedWithNext = groupedNext,
-                metaLabel = meta,
-                formattedText = formatQeroMarkdown(msg.text, isMine),
+                metaLabel = cached.metaLabel,
+                formattedText = cached.formattedText,
                 replyPreview = replyPreviewText,
                 bubbleShape = if (isMine) qeroMineBubbleShape else qeroOtherBubbleShape,
-                isEmojiOnly = emojiOnly
+                isEmojiOnly = replyPreviewText == null && msg.attachments.isEmpty() && cached.isEmojiOnlyRaw,
+                trustedLinkUrl = cached.trustedLinkUrl
             )
         }
     }
@@ -3458,8 +3498,8 @@ private fun QeroThreadView(
     // Guarded by !loadingInitial and lastVis > 0 so an unmeasured or refreshing list never
     // prematurely prepends older pages and bounces the viewport.
     val loadingInitialNow = qero.loadingMessagesByChat[chatId] == true
-    LaunchedEffect(chatId, hasMore, isLoadingOlder, loadingInitialNow, initialScrolledChatId, isJumpingToMessage) {
-        if (initialScrolledChatId != chatId || !hasMore || isLoadingOlder || loadingInitialNow || isJumpingToMessage) return@LaunchedEffect
+    LaunchedEffect(chatId, hasMore, isLoadingOlder, loadingInitialNow, initialScrolledChatId, isJumpingToMessage, isSearchingOlder) {
+        if (initialScrolledChatId != chatId || !hasMore || isLoadingOlder || loadingInitialNow || isJumpingToMessage || isSearchingOlder) return@LaunchedEffect
         snapshotFlow {
             val info = listState.layoutInfo
             val lastVis = info.visibleItemsInfo.lastOrNull()?.index ?: -1
@@ -3467,7 +3507,7 @@ private fun QeroThreadView(
         }
             .distinctUntilChanged()
             .collect { (firstIdx, total, lastVis) ->
-                if (total > 0 && lastVis > 0 && firstIdx <= 5 && hasMore && !isLoadingOlder && !loadingInitialNow && !isJumpingToMessage) {
+                if (total > 0 && lastVis > 0 && firstIdx <= 12 && hasMore && !isLoadingOlder && !loadingInitialNow && !isJumpingToMessage && !isSearchingOlder) {
                     manager.loadOlderMessages(chatId)
                 }
             }
@@ -3511,20 +3551,24 @@ private fun QeroThreadView(
             return@LaunchedEffect
         }
 
-        // Older messages prepended — anchor by exact visible message key to prevent jump/bounce
+        // Older messages prepended — use requestScrollToItem to preserve active fling momentum without jank
         if (messages.size > prevMsgCount && oldest?.id != prevFirstMsgId && newest?.id == lastNewestMsgId && prevMsgCount > 0) {
             val headerOffset = if (hasMore) 1 else 0
             val anchorItem = listState.layoutInfo.visibleItemsInfo
                 .firstOrNull { (it.key as? String)?.let { k -> k != "load_older" && k != "typing_indicator" && k != "empty_thread_state" } == true }
             val anchorKey = (anchorItem?.key as? String) ?: prevFirstMsgId
-            val anchorOffset = listState.firstVisibleItemScrollOffset
+            val anchorOffset = when {
+                anchorItem != null && anchorItem.index == listState.firstVisibleItemIndex -> listState.firstVisibleItemScrollOffset
+                anchorItem != null -> (-anchorItem.offset).coerceAtLeast(0)
+                else -> listState.firstVisibleItemScrollOffset
+            }
             val newMsgIdx = if (anchorKey != null) messages.indexOfFirst { it.id == anchorKey } else -1
             if (newMsgIdx >= 0) {
-                listState.scrollToItem((newMsgIdx + headerOffset).coerceAtLeast(0), anchorOffset)
+                listState.requestScrollToItem((newMsgIdx + headerOffset).coerceAtLeast(0), anchorOffset)
             } else {
                 val added = messages.size - prevMsgCount
                 val headerDelta = if (prevHasMore && !hasMore) -1 else if (!prevHasMore && hasMore) 1 else 0
-                listState.scrollToItem((listState.firstVisibleItemIndex + added + headerDelta).coerceAtLeast(0), anchorOffset)
+                listState.requestScrollToItem((listState.firstVisibleItemIndex + added + headerDelta).coerceAtLeast(0), anchorOffset)
             }
             prevFirstMsgId = oldest?.id
             prevMsgCount = messages.size
@@ -3731,13 +3775,7 @@ private fun QeroThreadView(
                     val groupedWithPrev = row.groupedWithPrev
 
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .animateItem(
-                                fadeInSpec = tween(durationMillis = 120),
-                                placementSpec = null,
-                                fadeOutSpec = null
-                            ),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         if (row.showDayDivider) {
@@ -4420,6 +4458,13 @@ private fun QeroThreadView(
                                                 color = if (isMine) Color.White else MiuixTheme.colorScheme.onSurface
                                             )
                                         }
+                                    }
+                                    if (row.trustedLinkUrl != null && !row.isEmojiOnly) {
+                                        QeroTrustedLinkPreviewCard(
+                                            url = row.trustedLinkUrl,
+                                            isMine = isMine,
+                                            modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+                                        )
                                     }
                                     Text(
                                         text = row.metaLabel,
