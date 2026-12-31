@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -411,12 +412,8 @@ fun MainScreen(
             }
         }
 
-        CompositionLocalProvider(
-            LocalMainPagerState provides mainPagerState
-        ) {
-            Scaffold(
-                topBar = {
-                    if (!hideMainTopBar) {
+        val topBarInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 56.dp
+        val renderMainTopBar: @Composable () -> Unit = {
                         val barTitle = if (isInMenuSubview) uiState.activeMenuSection.title else activeSlot.label
                         val spinAngleState = if (isAnyRefreshing) {
                             val inf = rememberInfiniteTransition(label = "refresh_spin")
@@ -589,8 +586,13 @@ fun MainScreen(
                                 }
                             }
                         )
-                    }
-                },
+        }
+
+        CompositionLocalProvider(
+            LocalMainPagerState provides mainPagerState
+        ) {
+            Scaffold(
+                topBar = {},
                 bottomBar = {
                     androidx.compose.animation.AnimatedVisibility(
                         visible = !isFullscreenChatThread && !windowLayout.isExpandedWidth,
@@ -621,6 +623,7 @@ fun MainScreen(
                 } else {
                     PaddingValues(bottom = innerPadding.calculateBottomPadding())
                 }
+                Box(modifier = Modifier.fillMaxSize()) {
                 Row(modifier = Modifier.fillMaxSize()) {
                     if (windowLayout.isExpandedWidth) {
                         MainNavigationRail(
@@ -630,7 +633,7 @@ fun MainScreen(
                             pendingHomeworkCount = uiState.pendingHomeworkCount,
                             unreadMessagesCount = uiState.unreadMessagesCount,
                             unreadChatCount = qeroState.unreadTotal + qeroState.incomingCount,
-                            topPadding = innerPadding.calculateTopPadding()
+                            topPadding = topBarInset
                         )
                     }
                     Box(
@@ -652,9 +655,7 @@ fun MainScreen(
                                 overscrollEffect = null,
                                 flingBehavior = deliberateFling,
                                 key = { page -> visibleSlots.getOrNull(page)?.id ?: page },
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(top = if (hideMainTopBar) 0.dp else innerPadding.calculateTopPadding()),
+                                modifier = Modifier.fillMaxSize(),
                                 beyondViewportPageCount = beyondPageCount
                             ) { page ->
                                 CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
@@ -663,6 +664,14 @@ fun MainScreen(
                                         !uiState.isLoading &&
                                         !uiState.isGuest &&
                                         uiState.linkedAccounts.isEmpty()
+                                    val qeroOwnsHeaderHere = !windowLayout.isExpandedWidth && qeroState.isAuthenticated && slot == NavSlot.CHAT
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(
+                                                top = if (slot == NavSlot.MENU || qeroOwnsHeaderHere) 0.dp else topBarInset
+                                            )
+                                    ) {
                                     when (slot) {
                                         NavSlot.TIMETABLE -> if (needsSchoolLink) {
                                             UnlinkedSchoolOnboarding(
@@ -819,15 +828,29 @@ fun MainScreen(
                                         NavSlot.MENU -> MenuSlotContainer(
                                             uiState = uiState,
                                             viewModel = viewModel,
+                                            topBarInset = topBarInset,
+                                            qeroAuthenticated = qeroState.isAuthenticated,
+                                            isExpandedWidth = windowLayout.isExpandedWidth,
                                             bottomPadding = contentBottomPad,
                                             onOpenStrava = { openSectionOrTab(MenuSection.STRAVA) },
                                             onOpenBottomNavEditor = { showBottomNavEditor = true }
                                         )
                                     }
+                                    }
                                 }
                             }
                         }
                     }
+                }
+                // Crossfade MainTopBar cleanly so switching to/from Qero never flashes a blank top bar or shifts content
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !hideMainTopBar,
+                    enter = androidx.compose.animation.fadeIn(animationSpec = tween(durationMillis = 160)),
+                    exit = androidx.compose.animation.fadeOut(animationSpec = tween(durationMillis = 140)),
+                    modifier = Modifier.align(Alignment.TopCenter)
+                ) {
+                    renderMainTopBar()
+                }
                 }
 
                 // Account Switcher Bottom Sheet hosted directly inside MainScreen Scaffold
@@ -861,6 +884,9 @@ fun MainScreen(
 private fun MenuSlotContainer(
     uiState: AppUiState,
     viewModel: AppViewModel,
+    topBarInset: androidx.compose.ui.unit.Dp,
+    qeroAuthenticated: Boolean,
+    isExpandedWidth: Boolean,
     bottomPadding: PaddingValues,
     onOpenStrava: () -> Unit,
     onOpenBottomNavEditor: () -> Unit
@@ -884,6 +910,7 @@ private fun MenuSlotContainer(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .padding(top = topBarInset)
                     .graphicsLayer {
                         val p = progressState.value
                         translationX = -slidePx * 0.45f * p
@@ -904,9 +931,11 @@ private fun MenuSlotContainer(
         }
 
         if (activeSection != MenuSection.MAIN) {
+            val qeroOwnsHeader = activeSection == MenuSection.CHAT && !isExpandedWidth && qeroAuthenticated
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .padding(top = if (qeroOwnsHeader) 0.dp else topBarInset)
                     .graphicsLayer {
                         val p = progressState.value
                         translationX = slidePx * (1f - p)

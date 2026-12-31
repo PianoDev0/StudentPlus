@@ -1,8 +1,12 @@
 package cz.jonas.bakaplus.ui.screens.chat
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
 import android.util.LruCache
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,14 +19,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,6 +46,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import cz.jonas.bakaplus.studentApp
 import cz.jonas.bakaplus.ui.components.RemoteImage
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
@@ -291,6 +301,10 @@ internal fun QeroTrustedLinkPreviewCard(
     var preview by remember(cleanUrl) {
         mutableStateOf(linkPreviewCache.get(cleanUrl) ?: buildStaticFallback(cleanUrl, platform))
     }
+    var showYoutubePlayer by remember(cleanUrl) { mutableStateOf(false) }
+    val youtubeVideoId = remember(cleanUrl, platform) {
+        if (platform == TrustedLinkPlatform.YOUTUBE) extractYoutubeVideoId(cleanUrl) else null
+    }
     LaunchedEffect(cleanUrl) {
         if (linkPreviewCache.get(cleanUrl) == null && studentApp.networkMonitor.checkOnlineNow()) {
             preview = fetchTrustedLinkPreview(cleanUrl, platform)
@@ -309,8 +323,12 @@ internal fun QeroTrustedLinkPreviewCard(
             .background(cardBg, RoundedCornerShape(14.dp))
             .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
             .clickable {
-                runCatching {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(cleanUrl)))
+                if (youtubeVideoId != null) {
+                    showYoutubePlayer = true
+                } else {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(cleanUrl)))
+                    }
                 }
             }
     ) {
@@ -398,6 +416,146 @@ internal fun QeroTrustedLinkPreviewCard(
                 tint = secondaryText,
                 modifier = Modifier.size(15.dp)
             )
+        }
+    }
+
+    if (showYoutubePlayer && youtubeVideoId != null) {
+        QeroYoutubePlayerDialog(
+            videoId = youtubeVideoId,
+            title = preview.title,
+            watchUrl = cleanUrl,
+            onDismiss = { showYoutubePlayer = false }
+        )
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun QeroYoutubePlayerDialog(
+    videoId: String,
+    title: String,
+    watchUrl: String,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val embedUrl = remember(videoId) {
+        "https://www.youtube-nocookie.com/embed/$videoId?autoplay=1&playsinline=1&rel=0&modestbranding=1"
+    }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            webViewRef?.apply {
+                stopLoading()
+                loadUrl("about:blank")
+                onPause()
+                destroy()
+            }
+            webViewRef = null
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Zavřít", tint = Color.White, modifier = Modifier.size(20.dp))
+                }
+                Text(
+                    text = title,
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .clickable {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(watchUrl)))
+                            }
+                        }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = "Otevřít v YouTube",
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text("YouTube", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                AndroidView(
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            setBackgroundColor(android.graphics.Color.BLACK)
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.mediaPlaybackRequiresUserGesture = false
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                    val target = request?.url ?: return false
+                                    val h = target.host?.lowercase(Locale.ROOT).orEmpty()
+                                    val isAllowed = h == "youtube-nocookie.com" || h.endsWith(".youtube-nocookie.com") ||
+                                        h == "youtube.com" || h.endsWith(".youtube.com") ||
+                                        h == "googlevideo.com" || h.endsWith(".googlevideo.com")
+                                    if (isAllowed) return false
+                                    runCatching {
+                                        ctx.startActivity(Intent(Intent.ACTION_VIEW, target))
+                                    }
+                                    return true
+                                }
+                            }
+                            loadUrl(embedUrl)
+                            webViewRef = this
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(240.dp)
+                )
+            }
         }
     }
 }
