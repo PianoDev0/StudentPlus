@@ -266,6 +266,19 @@ private fun statusColor(status: QeroStatus): Color = when (status) {
     QeroStatus.OFFLINE -> Color(0xFF64748B)
 }
 
+private fun qeroAttachmentPreviewLabel(attachments: List<QeroAttachment>): String {
+    if (attachments.isEmpty()) return "Příloha"
+    val first = attachments.first()
+    val single = when {
+        QeroAttachmentCompressor.isGifMime(first.contentType, first.fileName) -> "GIF"
+        QeroAttachmentCompressor.isVideoMime(first.contentType, first.fileName) -> "Video"
+        QeroAttachmentCompressor.isAudioMime(first.contentType, first.fileName) -> "Audio"
+        QeroAttachmentCompressor.isInlineImageMime(first.contentType) -> "Obrázek"
+        else -> first.fileName.ifBlank { "Soubor" }
+    }
+    return if (attachments.size == 1) single else "${attachments.size}× $single"
+}
+
 private fun qeroInitials(name: String): String {
     val parts = name.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
     if (parts.isEmpty()) return "Q"
@@ -3423,6 +3436,7 @@ private fun QeroThreadView(
         HashMap<String, CachedQeroMsgFormat>()
     }
     val uiRows = remember(messages, myId, sem.isDark) {
+        val msgById = messages.associateBy { it.id }
         var prevDayKey = ""
         var prevAuthorId = ""
         messages.mapIndexed { idx, msg ->
@@ -3462,7 +3476,15 @@ private fun QeroThreadView(
             val groupedNext = nextMsg != null && nextDay == curDay && nextMsg.authorId == msg.authorId
             prevDayKey = curDay
             prevAuthorId = msg.authorId
-            val replyPreviewText = if (msg.replyTo != null && !msg.replyTo.deleted) msg.replyTo.text.orEmpty().take(80) else null
+            val replyPreviewText = msg.replyTo?.takeIf { !it.deleted }?.let { r ->
+                val raw = r.text?.trim().orEmpty()
+                if (raw.isNotEmpty()) {
+                    raw.take(80)
+                } else {
+                    val targetAtts = msgById[r.id]?.attachments.orEmpty()
+                    if (targetAtts.isNotEmpty()) qeroAttachmentPreviewLabel(targetAtts) else "Příloha"
+                }
+            }
             UiQeroMessageRow(
                 msg = msg,
                 isMine = isMine,
@@ -5232,8 +5254,11 @@ private fun QeroThreadView(
                             tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             modifier = Modifier.size(15.dp)
                         )
+                        val previewBody = previewMsg.text.trim().take(60).ifEmpty {
+                            qeroAttachmentPreviewLabel(previewMsg.attachments)
+                        }
                         Text(
-                            text = (if (editTarget != null) "Upravuješ: " else "Odpověď: ") + previewMsg.text.take(60),
+                            text = (if (editTarget != null) "Upravuješ: " else "Odpověď: ") + previewBody,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.90f),
