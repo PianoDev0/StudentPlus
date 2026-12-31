@@ -8,6 +8,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import androidx.annotation.OptIn
+import androidx.exifinterface.media.ExifInterface
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -24,6 +25,7 @@ import androidx.media3.transformer.VideoEncoderSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
@@ -50,7 +52,7 @@ data class PreparedAttachment(
 
 /**
  * Prepares picked images, videos, and files on the client:
- * - Compresses large raster images (max 1920px, JPEG q82, strips EXIF) unless originalQuality is enabled.
+ * - Compresses large raster images (max 1920px, JPEG q82, preserves EXIF metadata) unless originalQuality (HD) is enabled.
  * - Compresses videos (> 6 MB or non-MP4) using hardware-accelerated Media3 Transformer (max 720p, H.264/AAC).
  * - Streams videos from disk to avoid high memory usage during upload.
  */
@@ -102,7 +104,7 @@ object QeroAttachmentCompressor {
         if ((originalQuality || !isCompressibleImage) && declaredSize > effectiveLimit) {
             error(
                 if (originalQuality && isCompressibleImage) {
-                    "Originální obrázek je moc velký (max ${effectiveLimit / (1024 * 1024)} MB)."
+                    "HD obrázek je moc velký (max ${effectiveLimit / (1024 * 1024)} MB)."
                 } else {
                     "Soubor je moc velký (max ${effectiveLimit / (1024 * 1024)} MB)."
                 }
@@ -121,7 +123,7 @@ object QeroAttachmentCompressor {
 
         val origSize = originalBytes.size.toLong()
         if (isCompressibleImage && !originalQuality) {
-            val compressed = withContext(Dispatchers.IO) { compressImageBytes(originalBytes) }
+            val compressed = withContext(Dispatchers.IO) { compressImageBytes(context, originalBytes) }
             if (compressed != null && compressed.size < originalBytes.size) {
                 if (compressed.size.toLong() > maxBytes) {
                     error("Obrázek je i po zmenšení moc velký (max ${maxBytes / (1024 * 1024)} MB).")
@@ -141,7 +143,7 @@ object QeroAttachmentCompressor {
         if (origSize > effectiveLimit) {
             error(
                 if (originalQuality && isCompressibleImage) {
-                    "Originální obrázek je moc velký (max ${effectiveLimit / (1024 * 1024)} MB)."
+                    "HD obrázek je moc velký (max ${effectiveLimit / (1024 * 1024)} MB)."
                 } else {
                     "Soubor je moc velký (max ${effectiveLimit / (1024 * 1024)} MB)."
                 }
@@ -365,7 +367,79 @@ object QeroAttachmentCompressor {
         return clean in COMPRESSIBLE_IMAGE_MIMES
     }
 
-    private fun compressImageBytes(bytes: ByteArray): ByteArray? = runCatching {
+    private val PRESERVED_EXIF_TAGS = arrayOf(
+        ExifInterface.TAG_ARTIST,
+        ExifInterface.TAG_COPYRIGHT,
+        ExifInterface.TAG_DATETIME,
+        ExifInterface.TAG_DATETIME_DIGITIZED,
+        ExifInterface.TAG_DATETIME_ORIGINAL,
+        ExifInterface.TAG_EXPOSURE_TIME,
+        ExifInterface.TAG_FLASH,
+        ExifInterface.TAG_FOCAL_LENGTH,
+        ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM,
+        ExifInterface.TAG_F_NUMBER,
+        ExifInterface.TAG_GPS_ALTITUDE,
+        ExifInterface.TAG_GPS_ALTITUDE_REF,
+        ExifInterface.TAG_GPS_DATESTAMP,
+        ExifInterface.TAG_GPS_LATITUDE,
+        ExifInterface.TAG_GPS_LATITUDE_REF,
+        ExifInterface.TAG_GPS_LONGITUDE,
+        ExifInterface.TAG_GPS_LONGITUDE_REF,
+        ExifInterface.TAG_GPS_PROCESSING_METHOD,
+        ExifInterface.TAG_GPS_TIMESTAMP,
+        ExifInterface.TAG_IMAGE_DESCRIPTION,
+        ExifInterface.TAG_MAKE,
+        ExifInterface.TAG_MODEL,
+        ExifInterface.TAG_OFFSET_TIME,
+        ExifInterface.TAG_OFFSET_TIME_DIGITIZED,
+        ExifInterface.TAG_OFFSET_TIME_ORIGINAL,
+        ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY,
+        ExifInterface.TAG_SOFTWARE,
+        ExifInterface.TAG_SUBSEC_TIME,
+        ExifInterface.TAG_SUBSEC_TIME_DIGITIZED,
+        ExifInterface.TAG_SUBSEC_TIME_ORIGINAL,
+        ExifInterface.TAG_USER_COMMENT,
+        ExifInterface.TAG_WHITE_BALANCE,
+        ExifInterface.TAG_COLOR_SPACE,
+        ExifInterface.TAG_EXPOSURE_BIAS_VALUE,
+        ExifInterface.TAG_EXPOSURE_MODE,
+        ExifInterface.TAG_EXPOSURE_PROGRAM,
+        ExifInterface.TAG_LENS_MAKE,
+        ExifInterface.TAG_LENS_MODEL,
+        ExifInterface.TAG_METERING_MODE,
+        ExifInterface.TAG_SCENE_CAPTURE_TYPE
+    )
+
+    private fun copyExifMetadata(context: Context, originalBytes: ByteArray, jpegBytes: ByteArray): ByteArray {
+        val tempFile = File(
+            File(context.cacheDir, "qero_upload_tmp").apply { mkdirs() },
+            "exif_${System.nanoTime()}.jpg"
+        )
+        return try {
+            val srcExif = ExifInterface(ByteArrayInputStream(originalBytes))
+            tempFile.writeBytes(jpegBytes)
+            val dstExif = ExifInterface(tempFile.absolutePath)
+            var copied = false
+            for (tag in PRESERVED_EXIF_TAGS) {
+                val value = srcExif.getAttribute(tag)
+                if (!value.isNullOrEmpty()) {
+                    dstExif.setAttribute(tag, value)
+                    copied = true
+                }
+            }
+            if (!copied) return jpegBytes
+            // ImageDecoder already applies rotation to bitmap pixels, so keep orientation normal
+            dstExif.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
+            dstExif.saveAttributes()
+            tempFile.readBytes()
+        } catch (_: Exception) {
+            jpegBytes
+        } finally {
+            runCatching { tempFile.delete() }
+        }
+    }
+
+    private fun compressImageBytes(context: Context, bytes: ByteArray): ByteArray? = runCatching {
         val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
         val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
@@ -380,13 +454,14 @@ object QeroAttachmentCompressor {
                 )
             }
         }
-        try {
+        val jpegBytes = try {
             val out = ByteArrayOutputStream(bytes.size / 2)
             val ok = bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
             if (ok) out.toByteArray() else null
         } finally {
             bitmap.recycle()
         }
+        jpegBytes?.let { copyExifMetadata(context, bytes, it) }
     }.getOrNull()
 
     private fun resolveDisplayName(context: Context, uri: Uri): String {

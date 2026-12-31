@@ -407,7 +407,12 @@ class AppViewModel(
                         rawTitle = notif.title,
                         body = notif.body.orEmpty(),
                         timestampMs = ts,
-                        pendingIntent = cz.jonas.bakaplus.notifications.QeroNotificationHelper.buildContentPendingIntent(studentApp, chatId, notifId)
+                        pendingIntent = cz.jonas.bakaplus.notifications.QeroNotificationHelper.buildContentPendingIntent(
+                            context = studentApp,
+                            chatId = chatId,
+                            notifId = notifId,
+                            messageId = notif.messageId
+                        )
                     )
                 }
             }

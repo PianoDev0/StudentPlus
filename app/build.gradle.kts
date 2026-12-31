@@ -30,7 +30,7 @@ android {
         if (localPropsFile.exists()) {
             localPropsFile.inputStream().use { localProps.load(it) }
         }
-        val giphyKey = (System.getenv("GIPHY_API_KEY") ?: localProps.getProperty("GIPHY_API_KEY") ?: "").replace("\"", "")
+        val giphyKey = (System.getenv("GIPHY_API_KEY") ?: localProps.getProperty("GIPHY_API_KEY") ?: "OHfgrABmmKJySb6OdVNXgD0rMZThjhf1").replace("\"", "")
         val tenorKey = (System.getenv("TENOR_API_KEY") ?: localProps.getProperty("TENOR_API_KEY") ?: "").replace("\"", "")
         buildConfigField("String", "GIPHY_API_KEY", "\"$giphyKey\"")
         buildConfigField("String", "TENOR_API_KEY", "\"$tenorKey\"")
@@ -83,6 +83,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.navigationevent.compose)
+    implementation(libs.androidx.exifinterface)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

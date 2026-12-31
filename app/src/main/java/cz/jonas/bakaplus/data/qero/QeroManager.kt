@@ -1342,7 +1342,7 @@ class QeroManager(
         if (current.originalQuality == originalQuality) return
         val uriStr = current.localUri ?: return
         if (originalQuality && current.originalSizeBytes > QeroAttachmentCompressor.MAX_IMAGE_ORIGINAL_BYTES) {
-            onToast("Originální obrázek přesahuje limit 15 MB.", true)
+            onToast("HD obrázek přesahuje limit 15 MB.", true)
             return
         }
         if (!networkMonitor.checkOnlineNow()) {

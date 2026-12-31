@@ -592,7 +592,17 @@ fun MainScreen(
                     }
                 },
                 bottomBar = {
-                    if (!isFullscreenChatThread && !windowLayout.isExpandedWidth) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = !isFullscreenChatThread && !windowLayout.isExpandedWidth,
+                        enter = androidx.compose.animation.slideInVertically(
+                            animationSpec = tween(durationMillis = 220, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                            initialOffsetY = { it }
+                        ) + androidx.compose.animation.fadeIn(animationSpec = tween(durationMillis = 180)),
+                        exit = androidx.compose.animation.slideOutVertically(
+                            animationSpec = tween(durationMillis = 180, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                            targetOffsetY = { it }
+                        ) + androidx.compose.animation.fadeOut(animationSpec = tween(durationMillis = 140))
+                    ) {
                         MainBottomBar(
                             slots = visibleSlots,
                             selectedPage = mainPagerState.selectedPage,

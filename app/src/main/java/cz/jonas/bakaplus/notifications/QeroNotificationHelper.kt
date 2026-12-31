@@ -215,13 +215,22 @@ object QeroNotificationHelper {
         return senderName to conversationTitle
     }
 
-    fun buildContentPendingIntent(context: Context, chatId: String, notifId: Int = notificationIdForChat(chatId)): PendingIntent {
+    fun buildContentPendingIntent(
+        context: Context,
+        chatId: String,
+        notifId: Int = notificationIdForChat(chatId),
+        messageId: String? = null
+    ): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             putExtra("targetTab", "chat")
             putExtra("type", "qero")
             putExtra("qeroType", "MESSAGE")
             putExtra(EXTRA_CHAT_ID, chatId)
+            val cleanMsgId = messageId?.trim().orEmpty()
+            if (cleanMsgId.isNotEmpty()) {
+                putExtra("messageId", cleanMsgId)
+            }
         }
         return PendingIntent.getActivity(
             context,
