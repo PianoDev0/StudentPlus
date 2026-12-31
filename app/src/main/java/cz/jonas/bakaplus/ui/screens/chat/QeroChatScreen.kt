@@ -150,9 +150,11 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextAlign
@@ -2470,7 +2472,7 @@ private fun QeroThreadView(
             .sortedWith(compareByDescending<QeroChat> { it.global }.thenBy { it.name.lowercase() })
     }
 
-    var draft by remember(chatId) { mutableStateOf("") }
+    var draft by remember(chatId) { mutableStateOf(TextFieldValue("")) }
     var replyTarget by remember(chatId) { mutableStateOf<QeroMessage?>(null) }
     var editTarget by remember(chatId) { mutableStateOf<QeroMessage?>(null) }
     var actionMessage by remember(chatId) { mutableStateOf<QeroMessage?>(null) }
@@ -2957,12 +2959,23 @@ private fun QeroThreadView(
                                 }
                                 .pointerInput(msg.id, canSwipeReply, canSwipeEdit) {
                                     if (!canSwipeReply) return@pointerInput
+                                    var lockedDir = 0 // 0 = undecided, +1 = reply (right), -1 = edit (left)
                                     detectHorizontalDragGestures(
+                                        onDragStart = {
+                                            lockedDir = 0
+                                        },
                                         onHorizontalDrag = { change, dragAmount ->
+                                            if (lockedDir == 0) {
+                                                lockedDir = when {
+                                                    dragAmount > 0f -> 1
+                                                    dragAmount < 0f && canSwipeEdit -> -1
+                                                    else -> 0
+                                                }
+                                            }
                                             val cur = swipeOffset.value
                                             val rawNext = cur + dragAmount
-                                            if (rawNext > 0f || cur > 0f) {
-                                                // Swipe right -> Reply
+                                            if (lockedDir == 1) {
+                                                // Swipe right -> Reply (clamped >= 0 so same swipe never flips into edit)
                                                 change.consume()
                                                 val damped = when {
                                                     rawNext <= 0f -> 0f
@@ -2981,8 +2994,8 @@ private fun QeroThreadView(
                                                 }
                                                 editSwipeArmed.value = false
                                                 scope.launch { swipeOffset.snapTo(damped) }
-                                            } else if (canSwipeEdit && (rawNext < 0f || cur < 0f)) {
-                                                // Longer swipe left -> Edit own message
+                                            } else if (lockedDir == -1 && canSwipeEdit) {
+                                                // Longer swipe left -> Edit own message (clamped <= 0 so same swipe never flips into reply)
                                                 change.consume()
                                                 val mag = -rawNext
                                                 val dampedMag = when {
@@ -3005,11 +3018,14 @@ private fun QeroThreadView(
                                             }
                                         },
                                         onDragEnd = {
-                                            val shouldReply = swipeOffset.value >= replyTriggerPx
-                                            val shouldEdit = canSwipeEdit && swipeOffset.value <= -editTriggerPx
+                                            val dir = lockedDir
+                                            val shouldReply = dir == 1 && swipeOffset.value >= replyTriggerPx
+                                            val shouldEdit = dir == -1 && canSwipeEdit && swipeOffset.value <= -editTriggerPx
+                                            lockedDir = 0
                                             swipeArmed.value = false
                                             editSwipeArmed.value = false
                                             if (shouldReply) {
+                                                if (editTarget != null) draft = TextFieldValue("")
                                                 replyTarget = msg
                                                 editTarget = null
                                                 runCatching { composerFocusRequester.requestFocus() }
@@ -3017,7 +3033,7 @@ private fun QeroThreadView(
                                             } else if (shouldEdit) {
                                                 editTarget = msg
                                                 replyTarget = null
-                                                draft = msg.text
+                                                draft = TextFieldValue(msg.text, selection = TextRange(msg.text.length))
                                                 runCatching { composerFocusRequester.requestFocus() }
                                                 keyboardController?.show()
                                             }
@@ -3032,6 +3048,7 @@ private fun QeroThreadView(
                                             }
                                         },
                                         onDragCancel = {
+                                            lockedDir = 0
                                             swipeArmed.value = false
                                             editSwipeArmed.value = false
                                             scope.launch {
@@ -3935,6 +3952,7 @@ private fun QeroThreadView(
                                 .size(22.dp)
                                 .clip(CircleShape)
                                 .clickable {
+                                    if (editTarget != null) draft = TextFieldValue("")
                                     replyTarget = null
                                     editTarget = null
                                 },
@@ -4025,9 +4043,9 @@ private fun QeroThreadView(
                     }
                 }
                 val canSend = if (editTarget != null) {
-                    draft.isNotBlank()
+                    draft.text.isNotBlank()
                 } else {
-                    (draft.isNotBlank() || readyAttachments.isNotEmpty()) && !isUploadingAttachment
+                    (draft.text.isNotBlank() || readyAttachments.isNotEmpty()) && !isUploadingAttachment
                 }
                 Row(
                     modifier = Modifier
@@ -4075,7 +4093,7 @@ private fun QeroThreadView(
                             value = draft,
                             onValueChange = {
                                 draft = it
-                                if (it.isNotBlank()) manager.notifyTyping(chatId)
+                                if (it.text.isNotBlank()) manager.notifyTyping(chatId)
                             },
                             maxLines = 5,
                             textStyle = TextStyle(
@@ -4095,7 +4113,7 @@ private fun QeroThreadView(
                                         .padding(horizontal = 15.dp, vertical = 13.dp),
                                     contentAlignment = Alignment.CenterStart
                                 ) {
-                                    if (draft.isEmpty()) {
+                                    if (draft.text.isEmpty()) {
                                         Text(
                                             text = "Napiš do #${chat.name}…",
                                             fontSize = 15.sp,
@@ -4116,18 +4134,20 @@ private fun QeroThreadView(
                             .background(if (canSend) outgoingBg else MiuixTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(16.dp))
                             .clickable(enabled = canSend) {
                                 haptic("tick")
-                                val textToSend = draft.trim()
+                                val textToSend = draft.text.trim()
                                 val editing = editTarget
                                 if (editing != null) {
-                                    draft = ""
+                                    draft = TextFieldValue("")
                                     editTarget = null
                                     manager.editMessage(chatId, editing.id, textToSend) { ok ->
-                                        if (!ok && draft.isEmpty()) draft = textToSend
+                                        if (!ok && draft.text.isEmpty()) {
+                                            draft = TextFieldValue(textToSend, selection = TextRange(textToSend.length))
+                                        }
                                     }
                                 } else {
                                     val replySnap = replyTarget
                                     val attSnap = readyAttachments
-                                    draft = ""
+                                    draft = TextFieldValue("")
                                     replyTarget = null
                                     manager.sendMessage(
                                         chatId = chatId,
@@ -4137,7 +4157,9 @@ private fun QeroThreadView(
                                         attachmentIds = attSnap.map { it.id },
                                         attachmentsPreview = attSnap,
                                         onFailed = { failedText ->
-                                            if (draft.isEmpty() && failedText.isNotBlank()) draft = failedText
+                                            if (draft.text.isEmpty() && failedText.isNotBlank()) {
+                                                draft = TextFieldValue(failedText, selection = TextRange(failedText.length))
+                                            }
                                         }
                                     )
                                 }
@@ -4228,6 +4250,7 @@ private fun QeroThreadView(
                 )
             }
             SheetActionRow(Icons.AutoMirrored.Rounded.Reply, "Odpovědět") {
+                if (editTarget != null) draft = TextFieldValue("")
                 replyTarget = m; editTarget = null; actionMessage = null
             }
             if (!m.id.startsWith("pending-")) {
@@ -4251,7 +4274,10 @@ private fun QeroThreadView(
             }
             if (isMine) {
                 SheetActionRow(Icons.Rounded.Edit, "Upravit") {
-                    editTarget = m; replyTarget = null; draft = m.text; actionMessage = null
+                    editTarget = m
+                    replyTarget = null
+                    draft = TextFieldValue(m.text, selection = TextRange(m.text.length))
+                    actionMessage = null
                 }
                 SheetActionRow(Icons.Rounded.Delete, "Smazat", tint = sem.danger) {
                     manager.deleteMessage(chatId, m.id)
