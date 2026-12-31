@@ -339,7 +339,7 @@ data class AppUiState(
     val defaultTabId: String = "dashboard",
     val defaultMarksView: String = "subjects",
     val colorMarks: Boolean = false,
-    val chatPlacement: String = "hidden",
+    val chatPlacement: String = "menu",
     val hiddenMenuSections: Set<String> = emptySet(),
     val bottomNavOrder: List<String> = DEFAULT_BOTTOM_NAV_ORDER,
     val hapticsEnabled: Boolean = true,
@@ -4490,7 +4490,7 @@ class AppViewModel(
             if (s.has("privacyBlur")) settings.privacyBlur = s.optBoolean("privacyBlur", false)
             if (s.has("blurName")) settings.blurName = s.optBoolean("blurName", false)
             if (s.has("customDisplayName")) settings.customDisplayName = s.optString("customDisplayName", "").trim().take(48)
-            if (s.has("chatPlacement")) settings.chatPlacement = s.optString("chatPlacement", "hidden")
+            if (s.has("chatPlacement")) settings.chatPlacement = s.optString("chatPlacement", "menu")
             s.optJSONArray("hiddenMenuSections")?.let { arr ->
                 settings.hiddenMenuSections = decodeStringListJson(arr.toString())
                     .filter { it in HIDEABLE_MENU_SECTION_KEYS }

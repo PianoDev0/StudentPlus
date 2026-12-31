@@ -210,11 +210,11 @@ class SettingsRepositoryImpl(context: Context) : SettingsRepository {
         }
 
     override var chatPlacement: String
-        get() = when (val v = readStringScoped("chatPlacement", "hidden")) {
+        get() = when (val v = readStringScoped("chatPlacement", "menu")) {
             "navbar", "menu", "hidden" -> v
-            else -> "hidden"
+            else -> "menu"
         }
-        set(value) = writeStringScoped("chatPlacement", if (value in setOf("navbar", "menu", "hidden")) value else "hidden")
+        set(value) = writeStringScoped("chatPlacement", if (value in setOf("navbar", "menu", "hidden")) value else "menu")
 
     override var hiddenMenuSections: Set<String>
         get() = decodeStringListJson(readStringScoped("hiddenMenuSections", ""))
