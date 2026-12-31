@@ -2130,19 +2130,22 @@ class AppViewModel(
                 }
             }
             rawDashboard?.let { repo.saveCachedDashboard(accountId, it) }
-            var failed = 0
-            for (hw in targets) {
-                repo.setHomeworkDone(token, accountId, hw.id, done).onFailure { failed++ }
-            }
-            if (failed > 0) {
-                notifyToast("Nepodařilo se uložit $failed úkolů", true)
-                refreshAll(silent = true)
-            } else {
-                notifyToast(
-                    if (done) "Označeno jako hotové (${targets.size})"
-                    else "Označeno jako nehotové (${targets.size})"
-                )
-            }
+            repo.setHomeworksDoneBulk(token, accountId, targetIds.toList(), done)
+                .onSuccess { failed ->
+                    if (failed > 0) {
+                        notifyToast("Nepodařilo se uložit $failed úkolů", true)
+                        refreshAll(silent = true)
+                    } else {
+                        notifyToast(
+                            if (done) "Označeno jako hotové (${targets.size})"
+                            else "Označeno jako nehotové (${targets.size})"
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    notifyToast(err.message ?: "Hromadné uložení úkolů selhalo", true)
+                    refreshAll(silent = true)
+                }
         }
     }
 
@@ -2171,16 +2174,19 @@ class AppViewModel(
                 }
             }
             rawDashboard?.let { repo.saveCachedDashboard(accountId, it) }
-            var failed = 0
-            for (msg in targets) {
-                repo.markMessageRead(token, accountId, msg.raw.id).onFailure { failed++ }
-            }
-            if (failed > 0) {
-                notifyToast("Nepodařilo se označit $failed zpráv", true)
-                refreshAll(silent = true)
-            } else {
-                notifyToast("Označeno jako přečtené (${targets.size})")
-            }
+            repo.markMessagesReadBulk(token, accountId, targetIds.toList())
+                .onSuccess { failed ->
+                    if (failed > 0) {
+                        notifyToast("Nepodařilo se označit $failed zpráv", true)
+                        refreshAll(silent = true)
+                    } else {
+                        notifyToast("Označeno jako přečtené (${targets.size})")
+                    }
+                }
+                .onFailure { err ->
+                    notifyToast(err.message ?: "Hromadné označení zpráv selhalo", true)
+                    refreshAll(silent = true)
+                }
         }
     }
 
@@ -2209,16 +2215,19 @@ class AppViewModel(
                 }
             }
             rawDashboard?.let { repo.saveCachedDashboard(accountId, it) }
-            var failed = 0
-            for (msg in targets) {
-                repo.confirmMessage(token, accountId, msg.raw.id).onFailure { failed++ }
-            }
-            if (failed > 0) {
-                notifyToast("Nepodařilo se potvrdit $failed zpráv", true)
-                refreshAll(silent = true)
-            } else {
-                notifyToast("Potvrzeno zpráv: ${targets.size}")
-            }
+            repo.confirmMessagesBulk(token, accountId, targetIds.toList())
+                .onSuccess { failed ->
+                    if (failed > 0) {
+                        notifyToast("Nepodařilo se potvrdit $failed zpráv", true)
+                        refreshAll(silent = true)
+                    } else {
+                        notifyToast("Potvrzeno zpráv: ${targets.size}")
+                    }
+                }
+                .onFailure { err ->
+                    notifyToast(err.message ?: "Hromadné potvrzení zpráv selhalo", true)
+                    refreshAll(silent = true)
+                }
         }
     }
 

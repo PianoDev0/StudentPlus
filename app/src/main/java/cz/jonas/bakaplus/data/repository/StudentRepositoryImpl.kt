@@ -381,16 +381,50 @@ class StudentRepositoryImpl(
         Unit
     }
 
+    override suspend fun setHomeworksDoneBulk(
+        token: String,
+        accountId: String,
+        homeworkIds: List<String>,
+        done: Boolean
+    ): Result<Int> = runCatching {
+        val idsArray = org.json.JSONArray().apply { homeworkIds.forEach { put(it) } }
+        val body = JSONObject().put("ids", idsArray).put("state", done).toString()
+        val raw = api.putJson("/api/homeworks/done-bulk", body, token = token, accountId = accountId, callTimeoutSeconds = 45L)
+        JSONObject(raw).optInt("failed", 0)
+    }
+
     override suspend fun markMessageRead(token: String, accountId: String, messageId: String): Result<Unit> = runCatching {
         val encoded = URLEncoder.encode(messageId, "UTF-8")
         api.putJson("/api/messages/$encoded/read", "{}", token = token, accountId = accountId)
         Unit
     }
 
+    override suspend fun markMessagesReadBulk(
+        token: String,
+        accountId: String,
+        messageIds: List<String>
+    ): Result<Int> = runCatching {
+        val idsArray = org.json.JSONArray().apply { messageIds.forEach { put(it) } }
+        val body = JSONObject().put("ids", idsArray).toString()
+        val raw = api.putJson("/api/messages/read-bulk", body, token = token, accountId = accountId, callTimeoutSeconds = 45L)
+        JSONObject(raw).optInt("failed", 0)
+    }
+
     override suspend fun confirmMessage(token: String, accountId: String, messageId: String): Result<Unit> = runCatching {
         val encoded = URLEncoder.encode(messageId, "UTF-8")
         api.putJson("/api/messages/$encoded/confirm", "{}", token = token, accountId = accountId)
         Unit
+    }
+
+    override suspend fun confirmMessagesBulk(
+        token: String,
+        accountId: String,
+        messageIds: List<String>
+    ): Result<Int> = runCatching {
+        val idsArray = org.json.JSONArray().apply { messageIds.forEach { put(it) } }
+        val body = JSONObject().put("ids", idsArray).toString()
+        val raw = api.putJson("/api/messages/confirm-bulk", body, token = token, accountId = accountId, callTimeoutSeconds = 45L)
+        JSONObject(raw).optInt("failed", 0)
     }
 
     override suspend fun fetchNoticeboard(token: String, accountId: String): Result<List<KomensMessage>> = runCatching {

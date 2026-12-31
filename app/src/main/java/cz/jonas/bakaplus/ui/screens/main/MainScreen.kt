@@ -45,15 +45,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DirectionsBus
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.EventBusy
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.MarkEmailRead
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.School
@@ -79,9 +84,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -89,7 +96,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cz.jonas.bakaplus.system.LocalHaptic
+import cz.jonas.bakaplus.ui.components.ContextMenuAction
+import cz.jonas.bakaplus.ui.components.ContextMenuState
 import cz.jonas.bakaplus.ui.components.LocalWindowLayout
+import cz.jonas.bakaplus.ui.components.StudentContextMenuSheet
 import cz.jonas.bakaplus.ui.navigation.EnforcePagerSnap
 import cz.jonas.bakaplus.ui.navigation.LocalMainPagerState
 import cz.jonas.bakaplus.ui.navigation.rememberDeliberatePagerViewConfig
@@ -178,6 +188,8 @@ fun MainScreen(
     }
     val slotsKey = remember(visibleSlots) { visibleSlots.joinToString(",") { it.id } }
     var showBottomNavEditor by remember { mutableStateOf(false) }
+    var topBarMenuState by remember { mutableStateOf<ContextMenuState?>(null) }
+    val clipboard = LocalClipboardManager.current
     var syncedSlotsKey by remember { mutableStateOf(slotsKey) }
     val latestSlotsKey by rememberUpdatedState(slotsKey)
 
@@ -426,6 +438,119 @@ fun MainScreen(
                                 ?: uiState.centralUser?.username?.trim()?.takeIf { it.isNotEmpty() }
                                 ?: uiState.studentDisplayName
                         }
+                        val effectiveSectionId = if (isInMenuSubview) uiState.activeMenuSection.key else activeSlot.id
+                        val hasSchoolLink = uiState.isGuest || uiState.linkedAccounts.isNotEmpty()
+                        val onOpenOverflow: (() -> Unit)? = when {
+                            !hasSchoolLink -> null
+                            effectiveSectionId == "homeworks" -> {
+                                {
+                                    haptic("tick")
+                                    val pending = uiState.activeHomeworks.filter { !it.isLocked && !it.isDone }
+                                    val done = uiState.activeHomeworks.filter { !it.isLocked && it.isDone }
+                                    val actions = buildList {
+                                        if (pending.isNotEmpty()) {
+                                            add(
+                                                ContextMenuAction(
+                                                    label = "Označit vše jako hotové (${pending.size})",
+                                                    icon = Icons.Rounded.DoneAll,
+                                                    primary = true,
+                                                    onSelect = {
+                                                        haptic("confirm")
+                                                        viewModel.setAllActiveHomeworksDone(true)
+                                                    }
+                                                )
+                                            )
+                                        }
+                                        if (done.isNotEmpty()) {
+                                            add(
+                                                ContextMenuAction(
+                                                    label = "Označit vše jako nehotové (${done.size})",
+                                                    icon = Icons.Rounded.RadioButtonUnchecked,
+                                                    onSelect = {
+                                                        haptic("tick")
+                                                        viewModel.setAllActiveHomeworksDone(false)
+                                                    }
+                                                )
+                                            )
+                                        }
+                                        if (pending.isNotEmpty()) {
+                                            add(
+                                                ContextMenuAction(
+                                                    label = "Zkopírovat čekající úkoly",
+                                                    icon = Icons.Rounded.ContentCopy,
+                                                    onSelect = {
+                                                        val text = pending.joinToString("\n") {
+                                                            "• ${it.subject}: ${it.plainText}"
+                                                        }
+                                                        clipboard.setText(AnnotatedString(text))
+                                                        viewModel.notifyToast("Seznam úkolů zkopírován")
+                                                    }
+                                                )
+                                            )
+                                        }
+                                    }
+                                    if (actions.isEmpty()) {
+                                        viewModel.notifyToast("Žádné aktivní úkoly k hromadné akci")
+                                    } else {
+                                        topBarMenuState = ContextMenuState(
+                                            title = "Akce úkolů",
+                                            subtitle = "Aktuální školní rok",
+                                            actions = actions
+                                        )
+                                    }
+                                }
+                            }
+                            effectiveSectionId == "komens" -> {
+                                {
+                                    haptic("tick")
+                                    val unread = uiState.receivedMessages.count { it.raw.unread }
+                                    val unconfirmed = uiState.receivedMessages.count { it.raw.canConfirm && !it.raw.confirmed }
+                                    val actions = buildList {
+                                        if (unread > 0) {
+                                            add(
+                                                ContextMenuAction(
+                                                    label = "Označit vše jako přečtené ($unread)",
+                                                    icon = Icons.Rounded.MarkEmailRead,
+                                                    primary = true,
+                                                    onSelect = {
+                                                        haptic("confirm")
+                                                        viewModel.markAllKomensRead()
+                                                    }
+                                                )
+                                            )
+                                        }
+                                        if (unconfirmed > 0) {
+                                            add(
+                                                ContextMenuAction(
+                                                    label = "Potvrdit všechny zprávy ($unconfirmed)",
+                                                    icon = Icons.Rounded.DoneAll,
+                                                    onSelect = {
+                                                        haptic("confirm")
+                                                        viewModel.confirmAllKomensMessages()
+                                                    }
+                                                )
+                                            )
+                                        }
+                                        add(
+                                            ContextMenuAction(
+                                                label = "Obnovit zprávy",
+                                                icon = Icons.Rounded.Refresh,
+                                                onSelect = {
+                                                    haptic("tick")
+                                                    viewModel.refreshAll()
+                                                }
+                                            )
+                                        )
+                                    }
+                                    topBarMenuState = ContextMenuState(
+                                        title = "Akce Komens",
+                                        subtitle = "Přijaté zprávy",
+                                        actions = actions
+                                    )
+                                }
+                            }
+                            else -> null
+                        }
                         MainTopBar(
                             title = barTitle,
                             isInMenuSubview = isInMenuSubview,
@@ -444,6 +569,7 @@ fun MainScreen(
                                 haptic("tick")
                                 viewModel.openAccountSwitcher()
                             },
+                            onOpenOverflow = onOpenOverflow,
                             onRefresh = {
                                 haptic("tick")
                                 when {
@@ -709,6 +835,10 @@ fun MainScreen(
                     uiState = uiState,
                     viewModel = viewModel,
                     onDismiss = { showBottomNavEditor = false }
+                )
+                StudentContextMenuSheet(
+                    state = topBarMenuState,
+                    onDismiss = { topBarMenuState = null }
                 )
             }
         }
@@ -987,6 +1117,7 @@ private fun MainTopBar(
     blurBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop?,
     onBack: () -> Unit,
     onOpenAccountSwitcher: () -> Unit,
+    onOpenOverflow: (() -> Unit)? = null,
     onRefresh: () -> Unit
 ) {
     val sem = LocalStudentColors.current
@@ -1109,19 +1240,32 @@ private fun MainTopBar(
                 )
             }
 
-            // Right: Refresh action button
-            IconButton(
-                onClick = onRefresh,
-                enabled = !isAnyRefreshing,
-                modifier = Modifier.align(Alignment.CenterEnd)
+            // Right: Refresh + optional overflow menu action buttons
+            Row(
+                modifier = Modifier.align(Alignment.CenterEnd),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = "Obnovit",
-                    modifier = Modifier
-                        .size(20.dp)
-                        .graphicsLayer { rotationZ = spinAngle() }
-                )
+                IconButton(
+                    onClick = onRefresh,
+                    enabled = !isAnyRefreshing
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Obnovit",
+                        modifier = Modifier
+                            .size(20.dp)
+                            .graphicsLayer { rotationZ = spinAngle() }
+                    )
+                }
+                if (onOpenOverflow != null) {
+                    IconButton(onClick = onOpenOverflow) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "Další akce",
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                }
             }
         }
         Box(

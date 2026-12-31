@@ -95,8 +95,11 @@ interface StudentRepository {
     suspend fun fetchTimetable(token: String, accountId: String, type: String = "actual", date: String? = null): Result<List<TimetableDay>>
 
     suspend fun setHomeworkDone(token: String, accountId: String, homeworkId: String, done: Boolean): Result<Unit>
+    suspend fun setHomeworksDoneBulk(token: String, accountId: String, homeworkIds: List<String>, done: Boolean): Result<Int>
     suspend fun markMessageRead(token: String, accountId: String, messageId: String): Result<Unit>
+    suspend fun markMessagesReadBulk(token: String, accountId: String, messageIds: List<String>): Result<Int>
     suspend fun confirmMessage(token: String, accountId: String, messageId: String): Result<Unit>
+    suspend fun confirmMessagesBulk(token: String, accountId: String, messageIds: List<String>): Result<Int>
     suspend fun fetchNoticeboard(token: String, accountId: String): Result<List<KomensMessage>>
     suspend fun fetchKomensMessageTypes(token: String, accountId: String): Result<List<KomensMessageTypeRaw>>
     suspend fun sendKomensMessage(
