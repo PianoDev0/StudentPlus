@@ -332,6 +332,34 @@ object QeroAttachmentCompressor {
         }
     }.getOrNull()
 
+    fun decodeLocalVideoPreview(context: Context, uri: Uri, maxDimPx: Int): Bitmap? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, uri)
+            val raw = retriever.getFrameAtTime(500_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: return null
+            val longest = maxOf(raw.width, raw.height)
+            if (longest <= maxDimPx || raw.width <= 0 || raw.height <= 0) {
+                raw
+            } else {
+                val scale = maxDimPx.toFloat() / longest.toFloat()
+                val scaled = Bitmap.createScaledBitmap(
+                    raw,
+                    (raw.width * scale).toInt().coerceAtLeast(1),
+                    (raw.height * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+                if (scaled !== raw) raw.recycle()
+                scaled
+            }
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
     fun isCompressibleImageMime(contentType: String?): Boolean {
         val clean = contentType?.lowercase(Locale.ROOT)?.substringBefore(';')?.trim().orEmpty()
         return clean in COMPRESSIBLE_IMAGE_MIMES

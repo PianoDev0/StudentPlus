@@ -2685,10 +2685,11 @@ private fun QeroThreadView(
     }
 
     // Seamless infinite scroll — automatically load older pages when scrolling near the top
-    // Guarded by layoutInfo.totalItemsCount > 0 and lastVisible > 0 so an unmeasured list at index 0
-    // after resume/keyboard restore never prematurely prepends older pages and jumps to the top.
-    LaunchedEffect(chatId, hasMore, isLoadingOlder, initialScrolledChatId, isJumpingToMessage) {
-        if (initialScrolledChatId != chatId || !hasMore || isLoadingOlder || isJumpingToMessage) return@LaunchedEffect
+    // Guarded by !loadingInitial and lastVis > 0 so an unmeasured or refreshing list never
+    // prematurely prepends older pages and bounces the viewport.
+    val loadingInitialNow = qero.loadingMessagesByChat[chatId] == true
+    LaunchedEffect(chatId, hasMore, isLoadingOlder, loadingInitialNow, initialScrolledChatId, isJumpingToMessage) {
+        if (initialScrolledChatId != chatId || !hasMore || isLoadingOlder || loadingInitialNow || isJumpingToMessage) return@LaunchedEffect
         snapshotFlow {
             val info = listState.layoutInfo
             val lastVis = info.visibleItemsInfo.lastOrNull()?.index ?: -1
@@ -2696,13 +2697,13 @@ private fun QeroThreadView(
         }
             .distinctUntilChanged()
             .collect { (firstIdx, total, lastVis) ->
-                if (total > 0 && lastVis >= 0 && firstIdx <= 5 && hasMore && !isLoadingOlder && !isJumpingToMessage) {
+                if (total > 0 && lastVis > 0 && firstIdx <= 5 && hasMore && !isLoadingOlder && !loadingInitialNow && !isJumpingToMessage) {
                     manager.loadOlderMessages(chatId)
                 }
             }
     }
 
-    // Initial scroll to bottom + anchor on older-message prepend + scroll to new message
+    // Initial scroll to bottom + key-based anchor on older-message prepend + scroll to new message
     LaunchedEffect(chatId, messages.size, messages.firstOrNull()?.id, messages.lastOrNull()?.id, qero.loadingMessagesByChat[chatId], hasMore) {
         val newest = messages.lastOrNull()
         val oldest = messages.firstOrNull()
@@ -2712,17 +2713,16 @@ private fun QeroThreadView(
             if (messages.isNotEmpty()) {
                 val targetIdx = messages.lastIndex + (if (hasMore) 1 else 0)
                 listState.scrollToItem(targetIdx)
-                androidx.compose.runtime.withFrameNanos { }
-                // Re-anchor once after IME / viewport height settles on resume
-                if (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index?.let { it < targetIdx - 1 } == true) {
-                    listState.scrollToItem(targetIdx)
-                }
-            }
-            if (!loadingInitial) {
                 initialScrolledChatId = chatId
                 lastNewestMsgId = newest?.id
                 prevFirstMsgId = oldest?.id
                 prevMsgCount = messages.size
+                prevHasMore = hasMore
+            } else if (!loadingInitial) {
+                initialScrolledChatId = chatId
+                lastNewestMsgId = null
+                prevFirstMsgId = null
+                prevMsgCount = 0
                 prevHasMore = hasMore
             }
             return@LaunchedEffect
@@ -2736,26 +2736,38 @@ private fun QeroThreadView(
             return@LaunchedEffect
         }
 
-        // Older messages prepended — keep user anchored on the same message even when loader row disappears
+        // Older messages prepended — anchor by exact visible message key to prevent jump/bounce
         if (messages.size > prevMsgCount && oldest?.id != prevFirstMsgId && newest?.id == lastNewestMsgId && prevMsgCount > 0) {
-            val added = messages.size - prevMsgCount
-            val headerDelta = if (prevHasMore && !hasMore) -1 else if (!prevHasMore && hasMore) 1 else 0
-            val curIdx = listState.firstVisibleItemIndex
-            val curOffset = listState.firstVisibleItemScrollOffset
-            listState.scrollToItem((curIdx + added + headerDelta).coerceAtLeast(0), curOffset)
+            val headerOffset = if (hasMore) 1 else 0
+            val anchorItem = listState.layoutInfo.visibleItemsInfo
+                .firstOrNull { (it.key as? String)?.let { k -> k != "load_older" && k != "typing_indicator" && k != "empty_thread_state" } == true }
+            val anchorKey = (anchorItem?.key as? String) ?: prevFirstMsgId
+            val anchorOffset = listState.firstVisibleItemScrollOffset
+            val newMsgIdx = if (anchorKey != null) messages.indexOfFirst { it.id == anchorKey } else -1
+            if (newMsgIdx >= 0) {
+                listState.scrollToItem((newMsgIdx + headerOffset).coerceAtLeast(0), anchorOffset)
+            } else {
+                val added = messages.size - prevMsgCount
+                val headerDelta = if (prevHasMore && !hasMore) -1 else if (!prevHasMore && hasMore) 1 else 0
+                listState.scrollToItem((listState.firstVisibleItemIndex + added + headerDelta).coerceAtLeast(0), anchorOffset)
+            }
             prevFirstMsgId = oldest?.id
             prevMsgCount = messages.size
             prevHasMore = hasMore
             return@LaunchedEffect
         }
 
-        // New message at the end
+        // New message at the end — snap silently if user is already at the bottom or sent it
         if (newest != null && newest.id != lastNewestMsgId) {
             lastNewestMsgId = newest.id
             val isOwn = newest.authorId == myId
             if (isOwn || !showScrollDown) {
                 val targetIdx = messages.lastIndex + (if (hasMore) 1 else 0) + (if (typingUsers.isNotEmpty()) 1 else 0)
-                listState.animateScrollToItem(targetIdx)
+                if (loadingInitial) {
+                    listState.scrollToItem(targetIdx)
+                } else {
+                    listState.animateScrollToItem(targetIdx)
+                }
             }
         }
         prevFirstMsgId = oldest?.id
@@ -2833,11 +2845,11 @@ private fun QeroThreadView(
                 item(key = "load_older") {
                     Row(
                         modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                            .fillMaxWidth()
+                            .height(38.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                             if (isLoadingOlder || isJumpingToMessage) {
                                 Row(
                                     modifier = Modifier
@@ -2939,8 +2951,9 @@ private fun QeroThreadView(
                         modifier = Modifier
                             .fillMaxWidth()
                             .animateItem(
-                                fadeInSpec = tween(durationMillis = 160),
-                                placementSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                                fadeInSpec = tween(durationMillis = 120),
+                                placementSpec = null,
+                                fadeOutSpec = null
                             ),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
@@ -4200,7 +4213,8 @@ private fun QeroThreadView(
                     ) {
                         items(pendingAttachments, key = { it.localId }) { att ->
                             val isImage = QeroAttachmentCompressor.isInlineImageMime(att.contentType) && att.localUri != null
-                            if (isImage) {
+                            val isVideo = QeroAttachmentCompressor.isVideoMime(att.contentType, att.fileName) && att.localUri != null
+                            if (isImage || isVideo) {
                                 Box(
                                     modifier = Modifier
                                         .size(68.dp)
@@ -4213,12 +4227,31 @@ private fun QeroThreadView(
                                         }
                                 ) {
                                     LocalUriImage(
-                                        uriString = att.localUri!!,
+                                        uriString = att.localUri,
                                         contentDescription = att.fileName,
                                         maxDimPx = 256,
                                         contentScale = ContentScale.Crop,
+                                        isVideo = isVideo,
                                         modifier = Modifier.fillMaxSize()
                                     )
+                                    if (isVideo && !att.uploading) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.Center)
+                                                .size(24.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.58f))
+                                                .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PlayArrow,
+                                                contentDescription = "Video",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                    }
                                     if (att.uploading) {
                                         Box(
                                             modifier = Modifier
@@ -6232,13 +6265,19 @@ private fun LocalUriImage(
     contentDescription: String?,
     maxDimPx: Int,
     contentScale: ContentScale,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isVideo: Boolean = false
 ) {
     val context = LocalContext.current
-    var bitmap by remember(uriString, maxDimPx) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(uriString, maxDimPx) {
+    var bitmap by remember(uriString, maxDimPx, isVideo) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(uriString, maxDimPx, isVideo) {
         val loaded = withContext(Dispatchers.IO) {
-            QeroAttachmentCompressor.decodeLocalPreview(context, Uri.parse(uriString), maxDimPx)
+            val parsed = Uri.parse(uriString)
+            if (isVideo) {
+                QeroAttachmentCompressor.decodeLocalVideoPreview(context, parsed, maxDimPx)
+            } else {
+                QeroAttachmentCompressor.decodeLocalPreview(context, parsed, maxDimPx)
+            }
         }
         bitmap = loaded
     }
@@ -6252,11 +6291,14 @@ private fun LocalUriImage(
         )
     } else {
         Box(
-            modifier = modifier,
+            modifier = modifier.background(
+                if (isVideo) Brush.linearGradient(listOf(Color(0xFF1E293B), Color(0xFF0F172A)))
+                else SolidColor(Color.Transparent)
+            ),
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Rounded.Image,
+                imageVector = if (isVideo) Icons.Rounded.PlayArrow else Icons.Rounded.Image,
                 contentDescription = null,
                 tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.6f),
                 modifier = Modifier.size(20.dp)
@@ -6274,7 +6316,8 @@ private fun QeroPendingImagePreviewDialog(
 ) {
     val sem = LocalStudentColors.current
     val uriString = attachment.localUri ?: return
-    val isCompressible = QeroAttachmentCompressor.isCompressibleImageMime(attachment.contentType)
+    val isVideo = QeroAttachmentCompressor.isVideoMime(attachment.contentType, attachment.fileName)
+    val isCompressible = !isVideo && QeroAttachmentCompressor.isCompressibleImageMime(attachment.contentType)
     val origTooLarge = attachment.originalSizeBytes > QeroAttachmentCompressor.MAX_IMAGE_ORIGINAL_BYTES
     val sizeSummary = buildString {
         if (attachment.uploading) {
@@ -6318,6 +6361,7 @@ private fun QeroPendingImagePreviewDialog(
                     contentDescription = attachment.fileName,
                     maxDimPx = 1600,
                     contentScale = ContentScale.Fit,
+                    isVideo = isVideo,
                     modifier = Modifier
                         .fillMaxSize()
                         .clip(RoundedCornerShape(14.dp))
