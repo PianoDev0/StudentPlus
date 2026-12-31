@@ -287,7 +287,8 @@ data class QeroUiState(
     val notificationsLoading: Boolean = false,
     val notificationPreferences: QeroNotificationPreferences = QeroNotificationPreferences(),
     val notificationDevices: List<QeroNotificationDevice> = emptyList(),
-    val notificationsSupported: Boolean = true
+    val notificationsSupported: Boolean = true,
+    val mutedContactIds: Set<String> = emptySet()
 ) {
     val isAuthenticated: Boolean get() = user != null
     val unreadTotal: Int get() = chats.sumOf { it.unread.coerceAtLeast(0) }

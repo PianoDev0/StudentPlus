@@ -27,8 +27,31 @@ object QeroNotificationHelper {
     private const val EXTRA_MSG_IDS = "qero_msg_ids"
     private const val EXTRA_IS_QERO_CHAT = "qero_is_chat_msg"
     private const val QERO_ACCENT_COLOR = 0xFF2563EB.toInt()
+    const val PREF_MUTED_CONTACTS = "qero_muted_contact_ids"
+    const val PREF_MUTED_CHATS = "qero_muted_chat_ids"
 
     fun notificationIdForChat(chatId: String): Int = ("qero_chat_$chatId").hashCode()
+
+    fun isChatMuted(context: Context, chatId: String): Boolean {
+        if (chatId.isBlank()) return false
+        val prefs = context.applicationContext.getSharedPreferences("BakaPlusPrefs", Context.MODE_PRIVATE)
+        val muted = prefs.getStringSet(PREF_MUTED_CHATS, null) ?: return false
+        return muted.contains(chatId)
+    }
+
+    fun getMutedContactIds(prefs: android.content.SharedPreferences): Set<String> =
+        prefs.getStringSet(PREF_MUTED_CONTACTS, null)?.toSet() ?: emptySet()
+
+    fun saveMutedContactsAndChats(
+        prefs: android.content.SharedPreferences,
+        contactIds: Set<String>,
+        chatIds: Set<String>
+    ) {
+        prefs.edit()
+            .putStringSet(PREF_MUTED_CONTACTS, HashSet(contactIds))
+            .putStringSet(PREF_MUTED_CHATS, HashSet(chatIds))
+            .apply()
+    }
 
     fun isChatMessageType(qeroType: String): Boolean {
         val norm = qeroType.trim().uppercase()
@@ -50,7 +73,7 @@ object QeroNotificationHelper {
         return senderName to conversationTitle
     }
 
-    private fun buildContentPendingIntent(context: Context, chatId: String, notifId: Int): PendingIntent {
+    fun buildContentPendingIntent(context: Context, chatId: String, notifId: Int = notificationIdForChat(chatId)): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             putExtra("targetTab", "chat")
@@ -165,6 +188,7 @@ object QeroNotificationHelper {
         timestampMs: Long,
         pendingIntent: PendingIntent
     ) {
+        if (chatId.isNotBlank() && isChatMuted(context, chatId)) return
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val notifId = notificationIdForChat(chatId)
 

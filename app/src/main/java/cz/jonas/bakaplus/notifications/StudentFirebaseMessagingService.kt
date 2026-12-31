@@ -23,14 +23,19 @@ class StudentFirebaseMessagingService : FirebaseMessagingService() {
         val userId = remoteMessage.data["userId"]
 
         val cfg = NotificationPrefs.getForAccount(prefs, accountId, userId)
-        if (!cfg.enabled) return
-        if (type == "grade" && !cfg.notifMarks) return
-        if (type == "homework" && !cfg.notifTasks) return
-        if (type == "message" && !cfg.notifMessages) return
+        if (type != "qero") {
+            if (!cfg.enabled) return
+            if (type == "grade" && !cfg.notifMarks) return
+            if (type == "homework" && !cfg.notifTasks) return
+            if (type == "message" && !cfg.notifMessages) return
 
-        if (cfg.notifQuietHours) {
-            val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-            if (currentHour >= 22 || currentHour < 6) return
+            if (cfg.notifQuietHours) {
+                val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+                if (currentHour >= 22 || currentHour < 6) return
+            }
+        } else {
+            val qeroChatId = remoteMessage.data["chatId"]?.trim().orEmpty()
+            if (qeroChatId.isNotBlank() && QeroNotificationHelper.isChatMuted(this, qeroChatId)) return
         }
 
         if (type == "grade") {

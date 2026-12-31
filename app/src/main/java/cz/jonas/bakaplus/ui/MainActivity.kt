@@ -234,6 +234,7 @@ class MainActivity : AppCompatActivity() {
                     when (event) {
                         Lifecycle.Event.ON_STOP -> {
                             wasInBackground = true
+                            viewModel.qeroManager.onAppBackgrounded()
                             if (!this@MainActivity.isChangingConfigurations &&
                                 !DeviceSupport.isBiometricPromptActive &&
                                 biometricLockState.value &&

@@ -2179,12 +2179,20 @@ private fun QeroHubView(
                                     val globalChat = qero.chats.firstOrNull { it.contactId == contact.id && it.global }
                                         ?: qero.chats.firstOrNull { it.contactId == contact.id }
                                     val actions = buildList {
+                                        val isMutedContact = contact.id in qero.mutedContactIds
                                         add(
                                             ContextMenuAction(
                                                 label = "Otevřít profil kontaktu",
                                                 icon = Icons.Rounded.Person,
                                                 primary = true,
                                                 onSelect = { onOpenContactProfile(contact.id) }
+                                            )
+                                        )
+                                        add(
+                                            ContextMenuAction(
+                                                label = if (isMutedContact) "Zrušit ztlumení" else "Ztlumit notifikace",
+                                                icon = if (isMutedContact) Icons.Rounded.Notifications else Icons.Rounded.NotificationsOff,
+                                                onSelect = { manager.toggleMuteContact(contact.id) }
                                             )
                                         )
                                         if (globalChat != null) {
@@ -2270,6 +2278,23 @@ private fun QeroHubView(
                                         fontSize = 9.sp,
                                         fontWeight = FontWeight.Black,
                                         color = Color.White
+                                    )
+                                }
+                            } else if (contact.id in qero.mutedContactIds) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 3.dp, y = (-3).dp)
+                                        .size(16.dp)
+                                        .background(MiuixTheme.colorScheme.surfaceContainerHigh, CircleShape)
+                                        .border(1.5.dp, MiuixTheme.colorScheme.surfaceContainer, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.NotificationsOff,
+                                        contentDescription = "Ztlumeno",
+                                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        modifier = Modifier.size(9.dp)
                                     )
                                 }
                             }
@@ -3876,6 +3901,7 @@ private fun QeroThreadView(
                             )
                         }
                         if (contact != null) {
+                            val isMutedContact = contact.id in qero.mutedContactIds
                             DropdownMenuItem(
                                 leadingIcon = {
                                     Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -3884,6 +3910,26 @@ private fun QeroThreadView(
                                 onClick = {
                                     showOverflowMenu = false
                                     onOpenContactProfile(contact.id)
+                                }
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (isMutedContact) Icons.Rounded.Notifications else Icons.Rounded.NotificationsOff,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                text = {
+                                    Text(
+                                        text = if (isMutedContact) "Zrušit ztlumení" else "Ztlumit uživatele",
+                                        fontSize = 13.5.sp
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    haptic("tick")
+                                    manager.toggleMuteContact(contact.id)
                                 }
                             )
                             HorizontalDivider(color = barBorder)
@@ -4877,6 +4923,38 @@ private fun QeroContactProfileSheet(
             }
 
             if (!c.deleted) {
+                val isMutedContact = c.id in qero.mutedContactIds
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            if (isMutedContact) sem.accentBlue.copy(alpha = 0.14f)
+                            else MiuixTheme.colorScheme.surfaceContainer
+                        )
+                        .border(
+                            1.dp,
+                            if (isMutedContact) sem.accentBlue.copy(alpha = 0.35f) else cardBorder,
+                            RoundedCornerShape(12.dp)
+                        )
+                        .clickable { manager.toggleMuteContact(c.id) }
+                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isMutedContact) Icons.Rounded.NotificationsOff else Icons.Rounded.Notifications,
+                        contentDescription = null,
+                        tint = if (isMutedContact) sem.accentBlue else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = if (isMutedContact) "Notifikace ztlumeny (klepnutím zapnout)" else "Ztlumit notifikace od uživatele",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isMutedContact) sem.accentBlue else MiuixTheme.colorScheme.onSurface
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)

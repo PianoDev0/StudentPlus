@@ -66,7 +66,8 @@ class QeroManager(
     private val scope: CoroutineScope,
     private val networkMonitor: NetworkMonitor,
     private val onToast: (String, Boolean) -> Unit,
-    private val onClearNotification: (String?) -> Unit = {}
+    private val onClearNotification: (String?) -> Unit = {},
+    private val onIncomingNotification: (QeroNotification) -> Unit = {}
 ) {
     private val qeroHttpClient: OkHttpClient = httpClient.newBuilder()
         .connectTimeout(6, TimeUnit.SECONDS)
@@ -84,7 +85,8 @@ class QeroManager(
     private val _state = MutableStateFlow(
         QeroUiState(
             apiHost = loadSavedHost(null),
-            isOffline = !networkMonitor.checkOnlineNow()
+            isOffline = !networkMonitor.checkOnlineNow(),
+            mutedContactIds = cz.jonas.bakaplus.notifications.QeroNotificationHelper.getMutedContactIds(settings.prefs)
         )
     )
     val state: StateFlow<QeroUiState> = _state.asStateFlow()
@@ -95,6 +97,9 @@ class QeroManager(
     private var autoReconnectJob: Job? = null
     private var refreshJob: Job? = null
     private var offlineDebounceJob: Job? = null
+    private var backgroundDisconnectJob: Job? = null
+    @Volatile
+    private var isAppInForeground: Boolean = true
     private var pendingOnlineSync: Boolean = false
     @Volatile
     private var lastFullSyncAtMs: Long = 0L
@@ -437,7 +442,23 @@ class QeroManager(
         autoReconnectJob = null
     }
 
+    fun onAppBackgrounded() {
+        isAppInForeground = false
+        backgroundDisconnectJob?.cancel()
+        backgroundDisconnectJob = scope.launch {
+            // Brief grace period so quick app switches / pickers do not flap WebSocket
+            delay(4_000L)
+            if (!isAppInForeground) {
+                cancelAutoReconnect()
+                stomp.disconnect()
+            }
+        }
+    }
+
     fun onAppResumed() {
+        isAppInForeground = true
+        backgroundDisconnectJob?.cancel()
+        backgroundDisconnectJob = null
         val online = networkMonitor.checkOnlineNow()
         if (!online) {
             _state.update { it.copy(isOffline = true) }
@@ -844,6 +865,7 @@ class QeroManager(
 
     fun openChat(chatId: String) {
         onClearNotification(chatId)
+        markLocalChatNotificationsRead(chatId)
         val prev = _state.value.activeChatId
         if (prev != null && prev != chatId) {
             stopTypingImmediately(prev)
@@ -2208,6 +2230,7 @@ class QeroManager(
                         _state.update { s ->
                             if (s.chats.any { it.id == chat.id }) s else s.copy(chats = s.chats + chat)
                         }
+                        syncMutedChatIds(_state.value.chats)
                         syncStompSubscriptions()
                     }
                     "chat_updated" -> {
@@ -2274,11 +2297,29 @@ class QeroManager(
             dest == "/user/queue/notifications" -> {
                 val nEl = obj["notification"] ?: return
                 val notif = runCatching { json.decodeFromJsonElement(QeroNotification.serializer(), nEl) }.getOrNull() ?: return
-                _state.update { s ->
-                    val exists = s.notifications.any { it.id == notif.id }
-                    val nextList = listOf(notif) + s.notifications.filterNot { it.id == notif.id }
-                    val nextUnread = if (!exists && !notif.read) s.unreadNotificationsCount + 1 else s.unreadNotificationsCount
-                    s.copy(notifications = nextList, unreadNotificationsCount = nextUnread)
+                val viewingSameChat = isAppInForeground &&
+                    !notif.chatId.isNullOrBlank() &&
+                    notif.chatId == _state.value.activeChatId &&
+                    notif.type.equals("MESSAGE", ignoreCase = true)
+                if (viewingSameChat) {
+                    val readNotif = notif.copy(read = true)
+                    _state.update { s ->
+                        val nextList = listOf(readNotif) + s.notifications.filterNot { it.id == notif.id }
+                        s.copy(notifications = nextList)
+                    }
+                    scope.launch {
+                        runCatching { requestUnit("/notifications/${notif.id}/read", method = "POST") }
+                    }
+                } else {
+                    _state.update { s ->
+                        val exists = s.notifications.any { it.id == notif.id }
+                        val nextList = listOf(notif) + s.notifications.filterNot { it.id == notif.id }
+                        val nextUnread = if (!exists && !notif.read) s.unreadNotificationsCount + 1 else s.unreadNotificationsCount
+                        s.copy(notifications = nextList, unreadNotificationsCount = nextUnread)
+                    }
+                    if (!notif.read && notif.type.equals("MESSAGE", ignoreCase = true)) {
+                        onIncomingNotification(notif)
+                    }
                 }
             }
             dest.startsWith("/topic/chat/") -> {
@@ -2434,6 +2475,7 @@ class QeroManager(
                 selectedContactId = nextSelected
             )
         }
+        syncMutedChatIds(list)
         backfillLatestMessageTimestamps(list)
         return list
     }
@@ -2489,8 +2531,70 @@ class QeroManager(
         _state.update { it.copy(incomingRequests = data.incoming, outgoingRequests = data.outgoing) }
     }
 
+    fun toggleMuteContact(contactId: String) {
+        if (contactId.isBlank()) return
+        var nowMuted = false
+        var affectedChatIds: List<String> = emptyList()
+        _state.update { s ->
+            val next = s.mutedContactIds.toMutableSet()
+            nowMuted = if (contactId in next) {
+                next.remove(contactId)
+                false
+            } else {
+                next.add(contactId)
+                true
+            }
+            val mutedChats = s.chats.filter { it.contactId in next }.map { it.id }.toSet()
+            affectedChatIds = s.chats.filter { it.contactId == contactId }.map { it.id }
+            cz.jonas.bakaplus.notifications.QeroNotificationHelper.saveMutedContactsAndChats(
+                settings.prefs,
+                next,
+                mutedChats
+            )
+            s.copy(mutedContactIds = next)
+        }
+        if (nowMuted) {
+            affectedChatIds.forEach { onClearNotification(it) }
+            onToast("Notifikace od tohoto uživatele ztlumeny.", false)
+        } else {
+            onToast("Notifikace od tohoto uživatele opět zapnuty.", false)
+        }
+    }
+
+    private fun syncMutedChatIds(chats: List<QeroChat>) {
+        val mutedContacts = _state.value.mutedContactIds
+        val mutedChats = chats.filter { it.contactId in mutedContacts }.map { it.id }.toSet()
+        cz.jonas.bakaplus.notifications.QeroNotificationHelper.saveMutedContactsAndChats(
+            settings.prefs,
+            mutedContacts,
+            mutedChats
+        )
+    }
+
+    private fun markLocalChatNotificationsRead(chatId: String) {
+        if (chatId.isBlank()) return
+        var toMarkRemote: List<String> = emptyList()
+        _state.update { s ->
+            val unreadForChat = s.notifications.filter { it.chatId == chatId && !it.read }
+            if (unreadForChat.isEmpty()) return@update s
+            toMarkRemote = unreadForChat.map { it.id }
+            val ids = toMarkRemote.toSet()
+            val nextList = s.notifications.map { if (it.id in ids) it.copy(read = true) else it }
+            val nextUnread = (s.unreadNotificationsCount - unreadForChat.size.toLong()).coerceAtLeast(0L)
+            s.copy(notifications = nextList, unreadNotificationsCount = nextUnread)
+        }
+        if (toMarkRemote.isNotEmpty() && currentToken.isNotBlank()) {
+            scope.launch {
+                toMarkRemote.forEach { notifId ->
+                    runCatching { requestUnit("/notifications/$notifId/read", method = "POST") }
+                }
+            }
+        }
+    }
+
     private suspend fun markChatRead(chatId: String) {
         onClearNotification(chatId)
+        markLocalChatNotificationsRead(chatId)
         _state.update { s ->
             s.copy(chats = s.chats.map { if (it.id == chatId) it.copy(unread = 0) else it })
         }
