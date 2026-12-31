@@ -15,16 +15,24 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -524,55 +532,89 @@ fun QeroChatScreen(
                     }
                 }
             }
-        } else if (qero.activeChatId != null) {
-            QeroThreadView(
-                qero = qero,
-                manager = manager,
-                bottomPadding = bottomPadding,
-                applyStatusBarPadding = true,
-                showBackButton = true,
-                onNotify = viewModel::notifyToast,
-                onOpenContactProfile = { cid -> profileContactId = cid },
-                onPreviewImage = { url, title -> previewImage = url to title },
-                onForward = { payload -> forwardPayload = payload },
-                onCreateChannel = {
-                    editingChannel = null
-                    showChannelSheet = true
-                },
-                onEditChannel = { ch ->
-                    editingChannel = ch
-                    showChannelSheet = true
-                }
-            )
         } else {
-            QeroHubView(
-                qero = qero,
-                manager = manager,
-                bottomPadding = bottomPadding,
-                applyStatusBarPadding = !windowLayout.isExpandedWidth,
-                showBackButton = showHubBackButton,
-                onBack = onHubBack,
-                onOpenFriends = { manager.setShowFriendsPanel(true) },
-                onOpenNotifications = {
-                    manager.loadNotifications()
-                    showNotificationsSheet = true
+            // Keep last thread snapshot alive so closing slide-out stays visually intact
+            var lastThreadState by remember { mutableStateOf(qero) }
+            if (qero.activeChatId != null && qero.activeChat != null) {
+                lastThreadState = qero
+            }
+            AnimatedContent(
+                targetState = qero.activeChatId,
+                transitionSpec = {
+                    val opening = initialState == null && targetState != null
+                    val closing = initialState != null && targetState == null
+                    when {
+                        opening -> (slideInHorizontally(
+                            animationSpec = tween(230, easing = FastOutSlowInEasing),
+                            initialOffsetX = { full -> full / 3 }
+                        ) + fadeIn(tween(190))) togetherWith (slideOutHorizontally(
+                            animationSpec = tween(230, easing = FastOutSlowInEasing),
+                            targetOffsetX = { full -> -full / 5 }
+                        ) + fadeOut(tween(160)))
+                        closing -> (slideInHorizontally(
+                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            initialOffsetX = { full -> -full / 5 }
+                        ) + fadeIn(tween(190))) togetherWith (slideOutHorizontally(
+                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            targetOffsetX = { full -> full / 3 }
+                        ) + fadeOut(tween(160)))
+                        else -> fadeIn(tween(150)) togetherWith fadeOut(tween(120))
+                    }
                 },
-                onOpenProfile = {
-                    manager.loadSessions()
-                    manager.loadNotificationSettings()
-                    showProfileSheet = true
-                },
-                onOpenContactProfile = { cid -> profileContactId = cid },
-                onCreateChannel = {
-                    editingChannel = null
-                    showChannelSheet = true
-                },
-                onEditChannel = { ch ->
-                    editingChannel = ch
-                    showChannelSheet = true
-                },
-                onNotify = viewModel::notifyToast
-            )
+                label = "qero_hub_thread_transition"
+            ) { targetChatId ->
+                if (targetChatId != null) {
+                    val threadState = if (qero.activeChatId == targetChatId && qero.activeChat != null) qero else lastThreadState
+                    QeroThreadView(
+                        qero = threadState,
+                        manager = manager,
+                        bottomPadding = bottomPadding,
+                        applyStatusBarPadding = true,
+                        showBackButton = true,
+                        onNotify = viewModel::notifyToast,
+                        onOpenContactProfile = { cid -> profileContactId = cid },
+                        onPreviewImage = { url, title -> previewImage = url to title },
+                        onForward = { payload -> forwardPayload = payload },
+                        onCreateChannel = {
+                            editingChannel = null
+                            showChannelSheet = true
+                        },
+                        onEditChannel = { ch ->
+                            editingChannel = ch
+                            showChannelSheet = true
+                        }
+                    )
+                } else {
+                    QeroHubView(
+                        qero = qero,
+                        manager = manager,
+                        bottomPadding = bottomPadding,
+                        applyStatusBarPadding = !windowLayout.isExpandedWidth,
+                        showBackButton = showHubBackButton,
+                        onBack = onHubBack,
+                        onOpenFriends = { manager.setShowFriendsPanel(true) },
+                        onOpenNotifications = {
+                            manager.loadNotifications()
+                            showNotificationsSheet = true
+                        },
+                        onOpenProfile = {
+                            manager.loadSessions()
+                            manager.loadNotificationSettings()
+                            showProfileSheet = true
+                        },
+                        onOpenContactProfile = { cid -> profileContactId = cid },
+                        onCreateChannel = {
+                            editingChannel = null
+                            showChannelSheet = true
+                        },
+                        onEditChannel = { ch ->
+                            editingChannel = ch
+                            showChannelSheet = true
+                        },
+                        onNotify = viewModel::notifyToast
+                    )
+                }
+            }
         }
     }
 
@@ -1867,8 +1909,19 @@ private fun QeroHubView(
                     )
                 )
 
-                // Separate Card A: Selected person ("Člověk")
+                // Separate Card A: Selected person ("Člověk") with smooth crossfade on switch
                 item(key = "qero_selected_contact_card") {
+                    AnimatedContent(
+                        targetState = selectedContact,
+                        contentKey = { it.id },
+                        transitionSpec = {
+                            fadeIn(tween(180)) togetherWith fadeOut(tween(120))
+                        },
+                        label = "qero_selected_contact_fade"
+                    ) { curContact ->
+                    val curDisabled = curContact.isDisabled
+                    val curHasBanner = !curContact.deleted && !curContact.bannerUrl.isNullOrBlank()
+                    val curBannerHeight = if (curHasBanner) 62.dp else 36.dp
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1880,12 +1933,12 @@ private fun QeroHubView(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(bannerHeight)
+                                    .height(curBannerHeight)
                                     .background(bannerGradient)
                             ) {
-                                if (hasBanner) {
+                                if (curHasBanner) {
                                     RemoteImage(
-                                        url = selectedContact.bannerUrl,
+                                        url = curContact.bannerUrl,
                                         contentDescription = null,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
@@ -1904,7 +1957,7 @@ private fun QeroHubView(
                                         .weight(1f)
                                         .clickable {
                                             haptic("light")
-                                            onOpenContactProfile(selectedContact.id)
+                                            onOpenContactProfile(curContact.id)
                                         }
                                 ) {
                                     Row(
@@ -1912,7 +1965,7 @@ private fun QeroHubView(
                                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
                                         Text(
-                                            text = if (selectedContact.deleted) "Smazaný uživatel" else selectedContact.name,
+                                            text = if (curContact.deleted) "Smazaný uživatel" else curContact.name,
                                             fontSize = 15.sp,
                                             fontWeight = FontWeight.Black,
                                             maxLines = 1,
@@ -1920,7 +1973,7 @@ private fun QeroHubView(
                                             color = MiuixTheme.colorScheme.onSurface,
                                             modifier = Modifier.weight(1f, fill = false)
                                         )
-                                        if (selectedContact.id in qero.mutedContactIds) {
+                                        if (curContact.id in qero.mutedContactIds) {
                                             Icon(
                                                 imageVector = Icons.Rounded.NotificationsOff,
                                                 contentDescription = "Ztlumeno",
@@ -1930,11 +1983,11 @@ private fun QeroHubView(
                                         }
                                     }
                                     Text(
-                                        text = if (disabled) {
-                                            selectedContact.lockReason
+                                        text = if (curDisabled) {
+                                            curContact.lockReason
                                         } else {
-                                            selectedContact.statusText?.takeIf { it.isNotBlank() }
-                                                ?: "${selectedContact.status.label} · zobrazit profil"
+                                            curContact.statusText?.takeIf { it.isNotBlank() }
+                                                ?: "${curContact.status.label} · zobrazit profil"
                                         },
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Medium,
@@ -1943,7 +1996,7 @@ private fun QeroHubView(
                                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                                     )
                                 }
-                                if (!disabled) {
+                                if (!curDisabled) {
                                     Spacer(Modifier.width(8.dp))
                                     Box(
                                         modifier = Modifier
@@ -1969,24 +2022,25 @@ private fun QeroHubView(
                         }
                         Box(
                             modifier = Modifier
-                                .padding(start = 12.dp, top = bannerHeight - 25.dp)
+                                .padding(start = 12.dp, top = curBannerHeight - 25.dp)
                                 .clickable {
                                     haptic("light")
-                                    onOpenContactProfile(selectedContact.id)
+                                    onOpenContactProfile(curContact.id)
                                 }
                         ) {
                             QeroAvatar(
-                                name = if (selectedContact.deleted) "×" else selectedContact.name,
-                                avatarUrl = if (selectedContact.deleted) null else selectedContact.avatarUrl,
+                                name = if (curContact.deleted) "×" else curContact.name,
+                                avatarUrl = if (curContact.deleted) null else curContact.avatarUrl,
                                 size = 50.dp,
                                 cornerRadius = 25.dp,
-                                status = if (disabled) null else selectedContact.status,
+                                status = if (curDisabled) null else curContact.status,
                                 tint = sem.accentBlue,
                                 ringColor = MiuixTheme.colorScheme.surfaceContainer,
                                 outerBorderWidth = 3.dp,
                                 outerBorderColor = MiuixTheme.colorScheme.surfaceContainer
                             )
                         }
+                    }
                     }
                 }
 
@@ -2347,16 +2401,26 @@ private fun QeroHubView(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Box {
+                            val avatarRadius by animateDpAsState(
+                                targetValue = if (isSelected) 14.dp else 24.dp,
+                                animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+                                label = "dock_avatar_morph"
+                            )
+                            val avatarBorderColor by animateColorAsState(
+                                targetValue = if (isSelected) sem.accentBlue else subtleBorder,
+                                animationSpec = tween(durationMillis = 190),
+                                label = "dock_avatar_border"
+                            )
                             QeroAvatar(
                                 name = if (contact.deleted) "×" else contact.name,
                                 avatarUrl = if (contact.deleted) null else contact.avatarUrl,
                                 size = 48.dp,
-                                cornerRadius = if (isSelected) 14.dp else 24.dp,
+                                cornerRadius = avatarRadius,
                                 status = null,
                                 tint = sem.accentBlue,
                                 ringColor = MiuixTheme.colorScheme.surfaceContainer,
                                 outerBorderWidth = if (isSelected) 2.dp else 1.dp,
-                                outerBorderColor = if (isSelected) sem.accentBlue else subtleBorder
+                                outerBorderColor = avatarBorderColor
                             )
                             if (!disabled) {
                                 Box(
