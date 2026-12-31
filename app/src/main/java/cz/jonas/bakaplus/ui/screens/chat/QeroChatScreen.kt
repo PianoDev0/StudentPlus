@@ -3529,7 +3529,7 @@ private fun QeroThreadView(
         }
             .distinctUntilChanged()
             .collect { (firstIdx, total, lastVis) ->
-                if (total > 0 && lastVis > 0 && firstIdx <= 12 && hasMore && !isLoadingOlder && !loadingInitialNow && !isJumpingToMessage && !isSearchingOlder) {
+                if (total > 0 && lastVis > 0 && firstIdx <= 30 && hasMore && !isLoadingOlder && !loadingInitialNow && !isJumpingToMessage && !isSearchingOlder) {
                     manager.loadOlderMessages(chatId)
                 }
             }

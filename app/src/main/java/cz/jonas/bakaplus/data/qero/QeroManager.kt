@@ -904,7 +904,7 @@ class QeroManager(
         }
         scope.launch {
             try {
-                val page = request("/conversations/$chatId/messages?limit=30", QeroMessagesPage.serializer())
+                val page = request("/conversations/$chatId/messages?limit=60", QeroMessagesPage.serializer())
                 _state.update { s ->
                     val existing = s.messagesByChat[chatId].orEmpty()
                     val merged = mergeDedupeMessages(existing, page.messages)
@@ -961,7 +961,7 @@ class QeroManager(
         _state.update { it.copy(loadingOlderByChat = it.loadingOlderByChat + (chatId to true)) }
         return try {
             val encodedBefore = URLEncoder.encode(oldest.createdAt, "UTF-8")
-            val page = request("/conversations/$chatId/messages?limit=30&before=$encodedBefore", QeroMessagesPage.serializer())
+            val page = request("/conversations/$chatId/messages?limit=80&before=$encodedBefore", QeroMessagesPage.serializer())
             val prevCount = _state.value.messagesByChat[chatId]?.size ?: 0
             _state.update { cur ->
                 val currentMsgs = cur.messagesByChat[chatId].orEmpty()
