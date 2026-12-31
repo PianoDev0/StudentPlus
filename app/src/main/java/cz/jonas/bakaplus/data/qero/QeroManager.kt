@@ -111,6 +111,7 @@ class QeroManager(
     private var skipNextWsConnectedRefresh: Boolean = false
     private var lastSyncedBackendToken: String = ""
     private var studentUserId: String? = null
+    val currentStudentUserId: String? get() = studentUserId
     private var studentSessionToken: String = ""
     private var isGuestAccount: Boolean = true
     private var currentToken: String = ""
@@ -2706,6 +2707,11 @@ class QeroManager(
             if (url.isNotBlank()) chatAvatarMap[ch.id] = url
         }
         cz.jonas.bakaplus.notifications.QeroNotificationHelper.saveChatAvatarMap(settings.prefs, chatAvatarMap)
+        cz.jonas.bakaplus.notifications.QeroNotificationHelper.saveChatOwners(
+            settings.prefs,
+            studentUserId,
+            chats.map { it.id }
+        )
     }
 
     private fun markLocalChatNotificationsRead(chatId: String) {

@@ -383,7 +383,7 @@ class AppViewModel(
     )
     private val jsonCodec = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }
 
-    val qeroManager = QeroManager(
+    val qeroManager: QeroManager = QeroManager(
         httpClient = studentApp.httpClient,
         bffApi = bffApi,
         settings = settings,
@@ -418,7 +418,8 @@ class AppViewModel(
                             context = studentApp,
                             chatId = chatId,
                             notifId = notifId,
-                            messageId = notif.messageId
+                            messageId = notif.messageId,
+                            userId = qeroManager.currentStudentUserId ?: _uiState.value.centralUser?.id
                         )
                     )
                 }
@@ -1079,14 +1080,6 @@ class AppViewModel(
         userId: String? = null
     ) {
         val state = _uiState.value
-        if (!userId.isNullOrBlank() && userId != state.centralUser?.id && state.savedCentralAccounts.any { it.userId == userId }) {
-            switchCentralAccount(userId)
-        } else if (!accountId.isNullOrBlank() && accountId != state.activeAccountId && state.linkedAccounts.any { it.id == accountId }) {
-            switchAccount(accountId)
-        } else {
-            refreshAll(silent = true)
-        }
-
         val rawTab = targetTab.trim().lowercase()
         val rawSubject = targetSubject?.trim().orEmpty()
         val cleanTab = if (rawTab == "komens" || (rawTab == "menu" && rawSubject.startsWith("komens", ignoreCase = true))) {
@@ -1094,30 +1087,55 @@ class AppViewModel(
         } else {
             rawTab
         }
+        val cleanChatId = chatId?.trim()?.takeIf { it.isNotBlank() }
+        val resolvedUserId = userId?.trim()?.takeIf { it.isNotBlank() }
+            ?: if (cleanTab == "chat" && cleanChatId != null) {
+                cz.jonas.bakaplus.notifications.QeroNotificationHelper.lookupChatOwnerUserId(studentApp, cleanChatId)
+            } else {
+                null
+            }
+        val switchingCentral = !resolvedUserId.isNullOrBlank() &&
+            resolvedUserId != state.centralUser?.id &&
+            state.savedCentralAccounts.any { it.userId == resolvedUserId }
+
+        if (switchingCentral) {
+            switchCentralAccount(
+                userId = resolvedUserId!!,
+                targetTabOverride = cleanTab,
+                keepMenuOpen = (cleanTab == "chat" && state.activeMenuSection == MenuSection.CHAT)
+            )
+        } else if (!accountId.isNullOrBlank() && accountId != state.activeAccountId && state.linkedAccounts.any { it.id == accountId }) {
+            switchAccount(accountId)
+        } else {
+            refreshAll(silent = true)
+        }
+
         val resolvedMsgId = messageId?.trim()?.takeIf { it.isNotBlank() }
             ?: rawSubject.takeIf { it.startsWith("komens:", ignoreCase = true) }
                 ?.substringAfter(":")
                 ?.trim()
                 ?.takeIf { it.isNotBlank() }
 
-        when (cleanTab) {
-            "komens" -> openTabOrMenuSection("komens", MenuSection.KOMENS, state)
-            "absence" -> openTabOrMenuSection("absence", MenuSection.ABSENCE, state)
-            "transit" -> openTabOrMenuSection("transit", MenuSection.TRANSIT, state)
-            "strava" -> openTabOrMenuSection("strava", MenuSection.STRAVA, state)
-            "history" -> openTabOrMenuSection("history", MenuSection.HISTORY, state)
-            "measures" -> openTabOrMenuSection("measures", MenuSection.MEASURES, state)
-            "omluvenky" -> openTabOrMenuSection("omluvenky", MenuSection.OMLUVENKY, state)
-            "chat" -> openTabOrMenuSection("chat", MenuSection.CHAT, state)
-            "marks" -> openTabOrMenuSection("marks", MenuSection.MARKS, state)
-            "homeworks" -> openTabOrMenuSection("homeworks", MenuSection.HOMEWORKS, state)
-            "dashboard", "menu" -> {
-                closeMenuSection()
-                selectMainTabById(cleanTab)
-            }
-            else -> {
-                closeMenuSection()
-                selectMainTabById("dashboard")
+        if (!switchingCentral) {
+            when (cleanTab) {
+                "komens" -> openTabOrMenuSection("komens", MenuSection.KOMENS, state)
+                "absence" -> openTabOrMenuSection("absence", MenuSection.ABSENCE, state)
+                "transit" -> openTabOrMenuSection("transit", MenuSection.TRANSIT, state)
+                "strava" -> openTabOrMenuSection("strava", MenuSection.STRAVA, state)
+                "history" -> openTabOrMenuSection("history", MenuSection.HISTORY, state)
+                "measures" -> openTabOrMenuSection("measures", MenuSection.MEASURES, state)
+                "omluvenky" -> openTabOrMenuSection("omluvenky", MenuSection.OMLUVENKY, state)
+                "chat" -> openTabOrMenuSection("chat", MenuSection.CHAT, state)
+                "marks" -> openTabOrMenuSection("marks", MenuSection.MARKS, state)
+                "homeworks" -> openTabOrMenuSection("homeworks", MenuSection.HOMEWORKS, state)
+                "dashboard", "menu" -> {
+                    closeMenuSection()
+                    selectMainTabById(cleanTab)
+                }
+                else -> {
+                    closeMenuSection()
+                    selectMainTabById("dashboard")
+                }
             }
         }
 
@@ -1127,9 +1145,9 @@ class AppViewModel(
                     targetTab = cleanTab,
                     targetSubject = rawSubject.takeIf { s -> s.isNotBlank() && !s.startsWith("komens", ignoreCase = true) },
                     messageId = resolvedMsgId,
-                    chatId = chatId?.trim()?.takeIf { s -> s.isNotBlank() },
+                    chatId = cleanChatId,
                     accountId = accountId?.takeIf { s -> s.isNotBlank() },
-                    userId = userId?.takeIf { s -> s.isNotBlank() }
+                    userId = resolvedUserId
                 )
             )
         }
@@ -1461,7 +1479,11 @@ class AppViewModel(
         saveSavedCentralAccounts(current)
     }
 
-    fun switchCentralAccount(userId: String) {
+    fun switchCentralAccount(
+        userId: String,
+        targetTabOverride: String? = null,
+        keepMenuOpen: Boolean = false
+    ) {
         val target = loadSavedCentralAccounts().firstOrNull { it.userId == userId } ?: return
         if (target.token.isBlank()) {
             notifyToast("Token účtu chybí, přihlas se znovu", true)
@@ -1488,6 +1510,7 @@ class AppViewModel(
             closeAccountSwitcher()
             flushAccountData(
                 nextDisplayName = targetName,
+                keepMenuOpen = keepMenuOpen,
                 clearCentralUser = true
             )
             settings.saveSession(target.token, target.userId, cachedAccId, false)
@@ -1506,7 +1529,30 @@ class AppViewModel(
                 applySessionPayload(cachedSession, cachedAccId, persistToken = false, applySettings = false)
                 qeroManager.syncStudentContext(cachedSession.user?.id, target.token, false, deferNetwork = !isOnline)
             }
-            selectMainTabById(effectiveDefaultTabId())
+            if (targetTabOverride == "chat") {
+                openTabOrMenuSection("chat", MenuSection.CHAT, _uiState.value)
+            } else if (!targetTabOverride.isNullOrBlank()) {
+                val section = when (targetTabOverride) {
+                    "komens" -> MenuSection.KOMENS
+                    "absence" -> MenuSection.ABSENCE
+                    "transit" -> MenuSection.TRANSIT
+                    "strava" -> MenuSection.STRAVA
+                    "history" -> MenuSection.HISTORY
+                    "measures" -> MenuSection.MEASURES
+                    "omluvenky" -> MenuSection.OMLUVENKY
+                    "marks" -> MenuSection.MARKS
+                    "homeworks" -> MenuSection.HOMEWORKS
+                    else -> null
+                }
+                if (section != null) {
+                    openTabOrMenuSection(targetTabOverride, section, _uiState.value)
+                } else {
+                    closeMenuSection()
+                    selectMainTabById(targetTabOverride)
+                }
+            } else {
+                selectMainTabById(effectiveDefaultTabId())
+            }
             if (cachedDash != null || cachedTt != null) {
                 publishComputedData(cachedDash, cachedTt ?: emptyList())
             }

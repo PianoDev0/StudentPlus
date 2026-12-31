@@ -100,7 +100,13 @@ class StudentFirebaseMessagingService : FirebaseMessagingService() {
             if (rawChatId.isNotBlank()) putExtra("chatId", rawChatId)
             if (rawQeroType.isNotBlank()) putExtra("qeroType", rawQeroType)
             if (!accountId.isNullOrBlank()) putExtra("accountId", accountId)
-            if (!userId.isNullOrBlank()) putExtra("userId", userId)
+            val resolvedUserId = userId?.takeIf { it.isNotBlank() }
+                ?: if (type == "qero" && rawChatId.isNotBlank()) {
+                    QeroNotificationHelper.lookupChatOwnerUserId(this@StudentFirebaseMessagingService, rawChatId)
+                } else {
+                    null
+                }
+            if (!resolvedUserId.isNullOrBlank()) putExtra("userId", resolvedUserId)
         }
 
         val isQeroChatMessage = type == "qero" &&
