@@ -2493,6 +2493,14 @@ private fun QeroThreadView(
     val readyAttachments = remember(pendingAttachments) { pendingAttachments.mapNotNull { it.uploaded } }
     val isUploadingAttachment = pendingAttachments.any { it.uploading }
     var uploadOriginalQuality by remember(chatId) { mutableStateOf(false) }
+    var pendingCameraUri by remember(chatId) { mutableStateOf<Uri?>(null) }
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+        val uri = pendingCameraUri
+        pendingCameraUri = null
+        if (saved && uri != null) {
+            manager.uploadAttachment(chatId, context, uri, originalQuality = uploadOriginalQuality)
+        }
+    }
     val mediaPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             manager.uploadAttachment(chatId, context, uri, originalQuality = uploadOriginalQuality)
@@ -4619,46 +4627,39 @@ private fun QeroThreadView(
         }
     }
 
-    OverlayBottomSheet(
+    QeroInAppMediaPickerSheet(
         show = showAttachMenu,
-        backgroundColor = sem.sheetBackground,
-        onDismissRequest = { showAttachMenu = false }
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text("Přiložit do chatu", fontSize = 16.sp, fontWeight = FontWeight.Black)
-            SheetActionRow(Icons.Rounded.Image, "Obrázek nebo video") {
-                showAttachMenu = false
-                mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+        maxSelectable = (5 - pendingAttachments.count { it.error == null }).coerceAtLeast(1),
+        originalQuality = uploadOriginalQuality,
+        onOriginalQualityChange = { uploadOriginalQuality = it },
+        onPickMediaUris = { uris ->
+            uris.forEach { uri ->
+                manager.uploadAttachment(chatId, context, uri, originalQuality = uploadOriginalQuality)
             }
-            SheetActionRow(Icons.Rounded.Description, "Soubor") {
-                showAttachMenu = false
-                attachmentPicker.launch(arrayOf("*/*"))
+        },
+        onTakePhoto = {
+            runCatching {
+                val dir = File(context.cacheDir, "qero_camera").apply { mkdirs() }
+                val photoFile = File(dir, "photo_${System.currentTimeMillis()}.jpg")
+                val uri = androidx.core.content.FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    photoFile
+                )
+                pendingCameraUri = uri
+                cameraLauncher.launch(uri)
+            }.onFailure {
+                onNotify("Fotoaparát se nepodařilo otevřít.", true)
             }
-            HorizontalDivider(
-                modifier = Modifier.padding(vertical = 2.dp),
-                color = barBorder
-            )
-            QeroToggleRow("Originální kvalita obrázků (do 15 MB)", uploadOriginalQuality) {
-                uploadOriginalQuality = it
-            }
-            Text(
-                text = if (uploadOriginalQuality) {
-                    "Odešle původní rozlišení i metadata (včetně EXIF). Limit je 15 MB."
-                } else {
-                    "Velké obrázky se automaticky zmenší (max 1920 px) a zbaví EXIF dat. Kvalitu jde přepnout i v náhledu před odesláním."
-                },
-                fontSize = 11.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.padding(horizontal = 2.dp)
-            )
-        }
-    }
+        },
+        onOpenNativeGallery = {
+            mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+        },
+        onOpenNativeFilePicker = {
+            attachmentPicker.launch(arrayOf("*/*"))
+        },
+        onDismiss = { showAttachMenu = false }
+    )
 
     val previewPending = previewPendingId?.let { id -> pendingAttachments.firstOrNull { it.localId == id } }
     LaunchedEffect(previewPendingId, pendingAttachments) {

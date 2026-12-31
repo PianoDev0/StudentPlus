@@ -3,4 +3,7 @@
     <cache-path
         name="qero_attachments"
         path="qero_attachments/" />
+    <cache-path
+        name="qero_camera"
+        path="qero_camera/" />
 </paths>
