@@ -185,6 +185,9 @@ data class QeroPendingAttachment(
     val contentType: String,
     val sizeBytes: Long,
     val wasCompressed: Boolean = false,
+    val originalSizeBytes: Long = 0L,
+    val originalQuality: Boolean = false,
+    val localUri: String? = null,
     val uploading: Boolean = true,
     val uploaded: QeroAttachment? = null,
     val error: String? = null

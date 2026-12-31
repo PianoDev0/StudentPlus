@@ -1,6 +1,7 @@
 package cz.jonas.bakaplus.ui.screens.chat
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -23,6 +24,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -132,6 +134,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.onSizeChanged
@@ -142,7 +145,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -2454,14 +2459,15 @@ private fun QeroThreadView(
     val pendingAttachments = qero.pendingAttachmentsByChat[chatId].orEmpty()
     val readyAttachments = remember(pendingAttachments) { pendingAttachments.mapNotNull { it.uploaded } }
     val isUploadingAttachment = pendingAttachments.any { it.uploading }
+    var uploadOriginalQuality by remember(chatId) { mutableStateOf(false) }
     val mediaPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
-            manager.uploadAttachment(chatId, context, uri)
+            manager.uploadAttachment(chatId, context, uri, originalQuality = uploadOriginalQuality)
         }
     }
     val attachmentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            manager.uploadAttachment(chatId, context, uri)
+            manager.uploadAttachment(chatId, context, uri, originalQuality = uploadOriginalQuality)
         }
     }
     val hasMore = qero.hasMoreByChat[chatId] == true
@@ -2478,6 +2484,7 @@ private fun QeroThreadView(
     var editTarget by remember(chatId) { mutableStateOf<QeroMessage?>(null) }
     var actionMessage by remember(chatId) { mutableStateOf<QeroMessage?>(null) }
     var showAttachMenu by remember(chatId) { mutableStateOf(false) }
+    var previewPendingId by remember(chatId) { mutableStateOf<String?>(null) }
     var playingAttachment by remember(chatId) { mutableStateOf<QeroAttachment?>(null) }
     var riskyConfirmAttachment by remember(chatId) { mutableStateOf<QeroAttachment?>(null) }
     var contextMenuState by remember(chatId) { mutableStateOf<ContextMenuState?>(null) }
@@ -2485,7 +2492,7 @@ private fun QeroThreadView(
     var showOverflowMenu by remember(chatId) { mutableStateOf(false) }
     var isJumpingToMessage by remember(chatId) { mutableStateOf(false) }
     var highlightedMessageId by remember(chatId) { mutableStateOf<String?>(null) }
-    val anyThreadModalOpen = actionMessage != null || showAttachMenu || contextMenuState != null || showChannelBar || showOverflowMenu || playingAttachment != null || riskyConfirmAttachment != null
+    val anyThreadModalOpen = actionMessage != null || showAttachMenu || previewPendingId != null || contextMenuState != null || showChannelBar || showOverflowMenu || playingAttachment != null || riskyConfirmAttachment != null
     LaunchedEffect(anyThreadModalOpen) {
         if (anyThreadModalOpen) {
             focusManager.clearFocus(force = true)
@@ -4013,61 +4020,148 @@ private fun QeroThreadView(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(start = 10.dp, end = 10.dp, top = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         items(pendingAttachments, key = { it.localId }) { att ->
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(12.dp))
-                                    .border(1.dp, barBorder, RoundedCornerShape(12.dp))
-                                    .padding(horizontal = 9.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                if (att.uploading) {
-                                    CircularProgressIndicator(
-                                        strokeWidth = 2.dp,
-                                        color = sem.accentBlue,
-                                        modifier = Modifier.size(14.dp)
+                            val isImage = QeroAttachmentCompressor.isInlineImageMime(att.contentType) && att.localUri != null
+                            if (isImage) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(68.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(MiuixTheme.colorScheme.surfaceContainer)
+                                        .border(1.dp, barBorder, RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            haptic("tick")
+                                            previewPendingId = att.localId
+                                        }
+                                ) {
+                                    LocalUriImage(
+                                        uriString = att.localUri!!,
+                                        contentDescription = att.fileName,
+                                        maxDimPx = 256,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
                                     )
-                                } else {
-                                    Icon(
-                                        imageVector = if (QeroAttachmentCompressor.isInlineImageMime(att.contentType)) Icons.Rounded.Image else Icons.Rounded.Description,
-                                        contentDescription = null,
-                                        tint = sem.accentBlue,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                                Column {
-                                    Text(
-                                        text = att.fileName,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.widthIn(max = 140.dp)
-                                    )
-                                    val sizeLabel = buildString {
-                                        if (att.sizeBytes > 0L) append(QeroAttachmentCompressor.formatSize(att.sizeBytes))
-                                        if (att.wasCompressed) append(" · zmenšeno")
+                                    if (att.uploading) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(Color.Black.copy(alpha = 0.48f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            CircularProgressIndicator(
+                                                strokeWidth = 2.dp,
+                                                color = Color.White,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    } else {
+                                        val isOrig = att.originalQuality && !att.wasCompressed &&
+                                            QeroAttachmentCompressor.isCompressibleImageMime(att.contentType)
+                                        val badgeText = when {
+                                            isOrig -> "ORIG"
+                                            att.sizeBytes > 0L -> QeroAttachmentCompressor.formatSize(att.sizeBytes)
+                                            else -> ""
+                                        }
+                                        if (badgeText.isNotEmpty()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomStart)
+                                                    .padding(4.dp)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(
+                                                        if (isOrig) sem.accentBlue.copy(alpha = 0.90f)
+                                                        else Color.Black.copy(alpha = 0.68f)
+                                                    )
+                                                    .padding(horizontal = 4.dp, vertical = 1.5.dp)
+                                            ) {
+                                                Text(
+                                                    text = badgeText,
+                                                    fontSize = 8.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
                                     }
-                                    if (sizeLabel.isNotBlank()) {
-                                        Text(
-                                            text = sizeLabel,
-                                            fontSize = 9.5.sp,
-                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(4.dp)
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.68f))
+                                            .clickable {
+                                                if (previewPendingId == att.localId) previewPendingId = null
+                                                manager.removePendingAttachment(chatId, att.localId)
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Odebrat",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(12.dp)
                                         )
                                     }
                                 }
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Odebrat",
-                                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            } else {
+                                Row(
                                     modifier = Modifier
-                                        .size(15.dp)
-                                        .clickable { manager.removePendingAttachment(chatId, att.localId) }
-                                )
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(12.dp))
+                                        .border(1.dp, barBorder, RoundedCornerShape(12.dp))
+                                        .padding(horizontal = 9.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (att.uploading) {
+                                        CircularProgressIndicator(
+                                            strokeWidth = 2.dp,
+                                            color = sem.accentBlue,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = if (QeroAttachmentCompressor.isInlineImageMime(att.contentType)) Icons.Rounded.Image else Icons.Rounded.Description,
+                                            contentDescription = null,
+                                            tint = sem.accentBlue,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                    Column {
+                                        Text(
+                                            text = att.fileName,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.widthIn(max = 140.dp)
+                                        )
+                                        val sizeLabel = buildString {
+                                            if (att.sizeBytes > 0L) append(QeroAttachmentCompressor.formatSize(att.sizeBytes))
+                                            if (att.wasCompressed) append(" · zmenšeno")
+                                        }
+                                        if (sizeLabel.isNotBlank()) {
+                                            Text(
+                                                text = sizeLabel,
+                                                fontSize = 9.5.sp,
+                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                            )
+                                        }
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Odebrat",
+                                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        modifier = Modifier
+                                            .size(15.dp)
+                                            .clickable { manager.removePendingAttachment(chatId, att.localId) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -4338,7 +4432,44 @@ private fun QeroThreadView(
                 showAttachMenu = false
                 attachmentPicker.launch(arrayOf("*/*"))
             }
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 2.dp),
+                color = barBorder
+            )
+            QeroToggleRow("Originální kvalita obrázků (do 15 MB)", uploadOriginalQuality) {
+                uploadOriginalQuality = it
+            }
+            Text(
+                text = if (uploadOriginalQuality) {
+                    "Odešle původní rozlišení i metadata (včetně EXIF). Limit je 15 MB."
+                } else {
+                    "Velké obrázky se automaticky zmenší (max 1920 px) a zbaví EXIF dat. Kvalitu jde přepnout i v náhledu před odesláním."
+                },
+                fontSize = 11.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.padding(horizontal = 2.dp)
+            )
         }
+    }
+
+    val previewPending = previewPendingId?.let { id -> pendingAttachments.firstOrNull { it.localId == id } }
+    LaunchedEffect(previewPendingId, pendingAttachments) {
+        if (previewPendingId != null && previewPending == null) {
+            previewPendingId = null
+        }
+    }
+    if (previewPending != null && previewPending.localUri != null) {
+        QeroPendingImagePreviewDialog(
+            attachment = previewPending,
+            onToggleOriginalQuality = { wantOriginal ->
+                manager.setPendingAttachmentQuality(chatId, previewPending.localId, context, wantOriginal)
+            },
+            onRemove = {
+                previewPendingId = null
+                manager.removePendingAttachment(chatId, previewPending.localId)
+            },
+            onDismiss = { previewPendingId = null }
+        )
     }
 
     StudentContextMenuSheet(
@@ -5579,6 +5710,258 @@ private fun QeroToggleRow(
                     .size(18.dp)
                     .background(Color.White, CircleShape)
             )
+        }
+    }
+}
+
+@Composable
+private fun LocalUriImage(
+    uriString: String,
+    contentDescription: String?,
+    maxDimPx: Int,
+    contentScale: ContentScale,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var bitmap by remember(uriString, maxDimPx) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(uriString, maxDimPx) {
+        val loaded = withContext(Dispatchers.IO) {
+            QeroAttachmentCompressor.decodeLocalPreview(context, Uri.parse(uriString), maxDimPx)
+        }
+        bitmap = loaded
+    }
+    val bmp = bitmap
+    if (bmp != null) {
+        Image(
+            bitmap = bmp.asImageBitmap(),
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            modifier = modifier
+        )
+    } else {
+        Box(
+            modifier = modifier,
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Image,
+                contentDescription = null,
+                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.6f),
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun QeroPendingImagePreviewDialog(
+    attachment: QeroPendingAttachment,
+    onToggleOriginalQuality: (Boolean) -> Unit,
+    onRemove: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sem = LocalStudentColors.current
+    val uriString = attachment.localUri ?: return
+    val isCompressible = QeroAttachmentCompressor.isCompressibleImageMime(attachment.contentType)
+    val origTooLarge = attachment.originalSizeBytes > QeroAttachmentCompressor.MAX_UPLOAD_BYTES
+    val sizeSummary = buildString {
+        if (attachment.uploading) {
+            append("Nahrávám…")
+        } else {
+            if (attachment.sizeBytes > 0L) append(QeroAttachmentCompressor.formatSize(attachment.sizeBytes))
+            when {
+                attachment.wasCompressed && attachment.originalSizeBytes > attachment.sizeBytes -> {
+                    append(" · zmenšeno z ")
+                    append(QeroAttachmentCompressor.formatSize(attachment.originalSizeBytes))
+                }
+                attachment.originalQuality && isCompressible -> {
+                    append(" · originální kvalita")
+                }
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.95f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = 72.dp, bottom = 148.dp, start = 12.dp, end = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                LocalUriImage(
+                    uriString = uriString,
+                    contentDescription = attachment.fileName,
+                    maxDimPx = 1600,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                )
+                if (attachment.uploading) {
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.65f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
+            }
+
+            // Top bar
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Zavřít", tint = Color.White, modifier = Modifier.size(20.dp))
+                }
+                Text(
+                    text = attachment.fileName,
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFEF4444).copy(alpha = 0.24f))
+                        .clickable(onClick = onRemove),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Delete, contentDescription = "Odebrat", tint = Color(0xFFFCA5A5), modifier = Modifier.size(18.dp))
+                }
+            }
+
+            // Bottom quality control card
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xFF17171C))
+                    .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
+                    .padding(14.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    ),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (sizeSummary.isNotBlank()) {
+                    Text(
+                        text = sizeSummary,
+                        color = Color.White.copy(alpha = 0.90f),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                if (isCompressible) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val compressedSelected = !attachment.originalQuality
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (compressedSelected) sem.accentBlue else Color.Transparent)
+                                .clickable(enabled = !attachment.uploading && !compressedSelected) {
+                                    onToggleOriginalQuality(false)
+                                }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Zmenšený",
+                                color = if (compressedSelected) Color.White else Color.White.copy(alpha = 0.72f),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        val origSelected = attachment.originalQuality
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (origSelected) sem.accentBlue else Color.Transparent)
+                                .clickable(enabled = !attachment.uploading && !origSelected && !origTooLarge) {
+                                    onToggleOriginalQuality(true)
+                                }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Originál (do 15 MB)",
+                                color = when {
+                                    origSelected -> Color.White
+                                    origTooLarge -> Color.White.copy(alpha = 0.32f)
+                                    else -> Color.White.copy(alpha = 0.72f)
+                                },
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    Text(
+                        text = when {
+                            origTooLarge -> "Originál má ${QeroAttachmentCompressor.formatSize(attachment.originalSizeBytes)} a přesahuje limit 15 MB."
+                            attachment.originalQuality -> "Zachová původní rozlišení i metadata (včetně EXIF)."
+                            else -> "Automaticky zmenší na max 1920 px a odstraní EXIF data."
+                        },
+                        color = Color.White.copy(alpha = 0.56f),
+                        fontSize = 11.sp
+                    )
+                }
+            }
         }
     }
 }

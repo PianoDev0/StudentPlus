@@ -37,25 +37,26 @@ object QeroAttachmentCompressor {
     )
     private val COMPRESSIBLE_IMAGE_MIMES = setOf("image/jpeg", "image/jpg", "image/png", "image/webp")
 
-    fun prepareForUpload(context: Context, uri: Uri, maxBytes: Long = MAX_UPLOAD_BYTES): Result<PreparedAttachment> =
+    fun prepareForUpload(
+        context: Context,
+        uri: Uri,
+        maxBytes: Long = MAX_UPLOAD_BYTES,
+        originalQuality: Boolean = false
+    ): Result<PreparedAttachment> =
         runCatching {
             val resolver = context.contentResolver
-            val rawName = resolveDisplayName(context, uri)
-            val ext = rawName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-            val isRisky = ext in RISKY_EXTENSIONS
-
-            val rawMime = if (isRisky) {
-                "application/octet-stream"
-            } else {
-                resolver.getType(uri)?.lowercase(Locale.ROOT)?.substringBefore(';')?.trim()
-                    ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)?.lowercase(Locale.ROOT)
-                    ?: "application/octet-stream"
-            }
+            val (rawName, rawMime) = peekMeta(context, uri)
 
             val declaredSize = resolveSize(context, uri)
             val isCompressibleImage = rawMime in COMPRESSIBLE_IMAGE_MIMES
-            if (!isCompressibleImage && declaredSize > maxBytes) {
-                error("Soubor je moc velký (max ${maxBytes / (1024 * 1024)} MB).")
+            if ((originalQuality || !isCompressibleImage) && declaredSize > maxBytes) {
+                error(
+                    if (originalQuality && isCompressibleImage) {
+                        "Originální obrázek je moc velký (max ${maxBytes / (1024 * 1024)} MB)."
+                    } else {
+                        "Soubor je moc velký (max ${maxBytes / (1024 * 1024)} MB)."
+                    }
+                )
             }
             if (declaredSize > MAX_RAW_READ_BYTES) {
                 error("Soubor je příliš velký pro zpracování v aplikaci.")
@@ -68,7 +69,7 @@ object QeroAttachmentCompressor {
             }
 
             val origSize = originalBytes.size.toLong()
-            if (isCompressibleImage) {
+            if (isCompressibleImage && !originalQuality) {
                 val compressed = compressImageBytes(originalBytes)
                 if (compressed != null && compressed.size < originalBytes.size) {
                     if (compressed.size.toLong() > maxBytes) {
@@ -86,7 +87,13 @@ object QeroAttachmentCompressor {
             }
 
             if (origSize > maxBytes) {
-                error("Soubor je moc velký (max ${maxBytes / (1024 * 1024)} MB).")
+                error(
+                    if (originalQuality && isCompressibleImage) {
+                        "Originální obrázek je moc velký (max ${maxBytes / (1024 * 1024)} MB)."
+                    } else {
+                        "Soubor je moc velký (max ${maxBytes / (1024 * 1024)} MB)."
+                    }
+                )
             }
 
             PreparedAttachment(
@@ -97,6 +104,42 @@ object QeroAttachmentCompressor {
                 wasCompressed = false
             )
         }
+
+    fun peekMeta(context: Context, uri: Uri): Pair<String, String> {
+        val rawName = resolveDisplayName(context, uri)
+        val ext = rawName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        val isRisky = ext in RISKY_EXTENSIONS
+        val rawMime = if (isRisky) {
+            "application/octet-stream"
+        } else {
+            context.contentResolver.getType(uri)?.lowercase(Locale.ROOT)?.substringBefore(';')?.trim()
+                ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)?.lowercase(Locale.ROOT)
+                ?: "application/octet-stream"
+        }
+        return rawName to rawMime
+    }
+
+    fun decodeLocalPreview(context: Context, uri: Uri, maxDimPx: Int): Bitmap? = runCatching {
+        val source = ImageDecoder.createSource(context.contentResolver, uri)
+        ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val w = info.size.width
+            val h = info.size.height
+            val longest = maxOf(w, h)
+            if (longest > maxDimPx && w > 0 && h > 0) {
+                val scale = maxDimPx.toFloat() / longest.toFloat()
+                decoder.setTargetSize(
+                    (w * scale).toInt().coerceAtLeast(1),
+                    (h * scale).toInt().coerceAtLeast(1)
+                )
+            }
+        }
+    }.getOrNull()
+
+    fun isCompressibleImageMime(contentType: String?): Boolean {
+        val clean = contentType?.lowercase(Locale.ROOT)?.substringBefore(';')?.trim().orEmpty()
+        return clean in COMPRESSIBLE_IMAGE_MIMES
+    }
 
     private fun compressImageBytes(bytes: ByteArray): ByteArray? = runCatching {
         val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
@@ -159,7 +202,7 @@ object QeroAttachmentCompressor {
 
     fun isInlineImageMime(contentType: String?): Boolean {
         val clean = contentType?.lowercase(Locale.ROOT)?.substringBefore(';')?.trim().orEmpty()
-        return clean == "image/jpeg" || clean == "image/png" || clean == "image/webp" || clean == "image/gif"
+        return clean == "image/jpeg" || clean == "image/jpg" || clean == "image/png" || clean == "image/webp" || clean == "image/gif"
     }
 
     fun isVideoMime(contentType: String?, fileName: String? = null): Boolean {

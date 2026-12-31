@@ -12,6 +12,7 @@ import cz.jonas.bakaplus.data.network.BffApiClient
 import cz.jonas.bakaplus.data.network.NetworkException
 import cz.jonas.bakaplus.data.network.NetworkMonitor
 import cz.jonas.bakaplus.data.repository.SettingsRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -111,6 +112,7 @@ class QeroManager(
     private val stopTypingJobs = ConcurrentHashMap<String, Job>()
     private val remoteTypingResetJobs = ConcurrentHashMap<String, Job>()
     private val activeTypingChats = ConcurrentHashMap.newKeySet<String>()
+    private val pendingUploadJobs = ConcurrentHashMap<String, Job>()
 
     private val stomp = QeroStompClient(
         httpClient = httpClient,
@@ -1254,7 +1256,12 @@ class QeroManager(
         }
     }
 
-    fun uploadAttachment(chatId: String, context: Context, uri: Uri) {
+    fun uploadAttachment(
+        chatId: String,
+        context: Context,
+        uri: Uri,
+        originalQuality: Boolean = false
+    ) {
         val tok = currentToken
         if (tok.isBlank()) {
             onToast("Nejsi přihlášen k Qero.", true)
@@ -1271,23 +1278,94 @@ class QeroManager(
             return
         }
 
+        val (initialName, initialMime) = runCatching { QeroAttachmentCompressor.peekMeta(context, uri) }
+            .getOrDefault("Zpracovávám…" to "application/octet-stream")
         val localId = "att-${System.nanoTime()}"
         val placeholder = QeroPendingAttachment(
             localId = localId,
-            fileName = "Zpracovávám…",
-            contentType = "application/octet-stream",
+            fileName = initialName,
+            contentType = initialMime,
             sizeBytes = 0L,
+            originalQuality = originalQuality,
+            localUri = uri.toString(),
             uploading = true
         )
         _state.update { s ->
             val cur = s.pendingAttachmentsByChat[chatId].orEmpty()
             s.copy(pendingAttachmentsByChat = s.pendingAttachmentsByChat + (chatId to (cur + placeholder)))
         }
+        launchPendingUpload(
+            chatId = chatId,
+            localId = localId,
+            context = context,
+            uri = uri,
+            originalQuality = originalQuality,
+            fallback = null
+        )
+    }
 
-        scope.launch {
+    fun setPendingAttachmentQuality(
+        chatId: String,
+        localId: String,
+        context: Context,
+        originalQuality: Boolean
+    ) {
+        val current = _state.value.pendingAttachmentsByChat[chatId].orEmpty()
+            .firstOrNull { it.localId == localId } ?: return
+        if (current.originalQuality == originalQuality) return
+        val uriStr = current.localUri ?: return
+        if (originalQuality && current.originalSizeBytes > QeroAttachmentCompressor.MAX_UPLOAD_BYTES) {
+            onToast("Originální obrázek přesahuje limit 15 MB.", true)
+            return
+        }
+        if (!networkMonitor.checkOnlineNow()) {
+            _state.update { it.copy(isOffline = true) }
+            onToast("Jsi offline — kvalitu nelze změnit.", true)
+            return
+        }
+        val uri = Uri.parse(uriStr)
+        pendingUploadJobs.remove(localId)?.cancel()
+        _state.update { s ->
+            val updated = s.pendingAttachmentsByChat[chatId].orEmpty().map {
+                if (it.localId == localId) {
+                    it.copy(
+                        originalQuality = originalQuality,
+                        wasCompressed = false,
+                        uploading = true,
+                        uploaded = null,
+                        error = null
+                    )
+                } else it
+            }
+            s.copy(pendingAttachmentsByChat = s.pendingAttachmentsByChat + (chatId to updated))
+        }
+        launchPendingUpload(
+            chatId = chatId,
+            localId = localId,
+            context = context,
+            uri = uri,
+            originalQuality = originalQuality,
+            fallback = current
+        )
+    }
+
+    private fun launchPendingUpload(
+        chatId: String,
+        localId: String,
+        context: Context,
+        uri: Uri,
+        originalQuality: Boolean,
+        fallback: QeroPendingAttachment?
+    ) {
+        val tok = currentToken
+        val job = scope.launch {
             try {
                 val prepared = withContext(Dispatchers.IO) {
-                    QeroAttachmentCompressor.prepareForUpload(context, uri).getOrThrow()
+                    QeroAttachmentCompressor.prepareForUpload(
+                        context = context,
+                        uri = uri,
+                        originalQuality = originalQuality
+                    ).getOrThrow()
                 }
                 _state.update { s ->
                     val updated = s.pendingAttachmentsByChat[chatId].orEmpty().map {
@@ -1296,7 +1374,9 @@ class QeroManager(
                                 fileName = prepared.fileName,
                                 contentType = prepared.mimeType,
                                 sizeBytes = prepared.bytes.size.toLong(),
-                                wasCompressed = prepared.wasCompressed
+                                originalSizeBytes = prepared.originalSizeBytes,
+                                wasCompressed = prepared.wasCompressed,
+                                originalQuality = originalQuality
                             )
                         } else it
                     }
@@ -1317,9 +1397,9 @@ class QeroManager(
                         .build()
                     try {
                         qeroHttpClient.newBuilder()
-                            .writeTimeout(45, TimeUnit.SECONDS)
+                            .writeTimeout(60, TimeUnit.SECONDS)
                             .readTimeout(45, TimeUnit.SECONDS)
-                            .callTimeout(60, TimeUnit.SECONDS)
+                            .callTimeout(90, TimeUnit.SECONDS)
                             .build()
                             .newCall(req).execute().use { resp ->
                                 val raw = resp.body.string()
@@ -1348,6 +1428,7 @@ class QeroManager(
                                 uploading = false,
                                 uploaded = uploaded,
                                 sizeBytes = uploaded.sizeBytes,
+                                originalSizeBytes = prepared.originalSizeBytes,
                                 fileName = uploaded.fileName,
                                 contentType = uploaded.contentType
                             )
@@ -1355,14 +1436,29 @@ class QeroManager(
                     }
                     s.copy(pendingAttachmentsByChat = s.pendingAttachmentsByChat + (chatId to updated))
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                removePendingAttachment(chatId, localId)
+                if (fallback != null) {
+                    _state.update { s ->
+                        val updated = s.pendingAttachmentsByChat[chatId].orEmpty().map {
+                            if (it.localId == localId) fallback else it
+                        }
+                        s.copy(pendingAttachmentsByChat = s.pendingAttachmentsByChat + (chatId to updated))
+                    }
+                } else {
+                    removePendingAttachment(chatId, localId)
+                }
                 onToast(e.message ?: "Nahrání souboru selhalo.", true)
+            } finally {
+                pendingUploadJobs.remove(localId)
             }
         }
+        pendingUploadJobs[localId] = job
     }
 
     fun removePendingAttachment(chatId: String, localId: String) {
+        pendingUploadJobs.remove(localId)?.cancel()
         _state.update { s ->
             val next = s.pendingAttachmentsByChat[chatId].orEmpty().filterNot { it.localId == localId }
             s.copy(pendingAttachmentsByChat = s.pendingAttachmentsByChat + (chatId to next))
