@@ -429,6 +429,13 @@ object QeroAttachmentCompressor {
         return clean == "image/jpeg" || clean == "image/jpg" || clean == "image/png" || clean == "image/webp" || clean == "image/gif"
     }
 
+    fun isGifMime(contentType: String?, fileName: String? = null): Boolean {
+        val clean = contentType?.lowercase(Locale.ROOT)?.substringBefore(';')?.trim().orEmpty()
+        if (clean == "image/gif") return true
+        val ext = fileName?.substringAfterLast('.', "")?.lowercase(Locale.ROOT).orEmpty()
+        return ext == "gif"
+    }
+
     fun isVideoMime(contentType: String?, fileName: String? = null): Boolean {
         val clean = contentType?.lowercase(Locale.ROOT)?.substringBefore(';')?.trim().orEmpty()
         if (clean == "video/mp4" || clean == "video/webm") return true

@@ -446,6 +446,7 @@ class QeroManager(
 
     fun onAppBackgrounded() {
         isAppInForeground = false
+        cz.jonas.bakaplus.notifications.QeroNotificationHelper.isAppInForeground = false
         backgroundDisconnectJob?.cancel()
         backgroundDisconnectJob = null
         cancelAutoReconnect()
@@ -455,6 +456,7 @@ class QeroManager(
 
     fun onAppResumed() {
         isAppInForeground = true
+        cz.jonas.bakaplus.notifications.QeroNotificationHelper.isAppInForeground = true
         backgroundDisconnectJob?.cancel()
         backgroundDisconnectJob = null
         val online = networkMonitor.checkOnlineNow()
@@ -2369,7 +2371,7 @@ class QeroManager(
                         val nextUnread = if (!exists && !notif.read) s.unreadNotificationsCount + 1 else s.unreadNotificationsCount
                         s.copy(notifications = nextList, unreadNotificationsCount = nextUnread)
                     }
-                    if (!notif.read && notif.type.equals("MESSAGE", ignoreCase = true)) {
+                    if (!isAppInForeground && !notif.read && notif.type.equals("MESSAGE", ignoreCase = true)) {
                         onIncomingNotification(notif)
                     }
                 }

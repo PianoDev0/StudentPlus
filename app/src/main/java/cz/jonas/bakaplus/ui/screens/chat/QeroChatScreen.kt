@@ -693,22 +693,35 @@ fun QeroChatScreen(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                RemoteImage(
-                    url = url,
-                    contentDescription = title,
-                    contentScale = ContentScale.Fit,
-                    maxDimPx = 2048,
-                    authToken = manager.getCurrentAuthToken(),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 12.dp, vertical = 72.dp)
-                        .graphicsLayer {
-                            scaleX = zoom
-                            scaleY = zoom
-                            translationX = panX
-                            translationY = panY
-                        }
-                )
+                val isFullscreenGif = url.substringBefore('?').endsWith(".gif", ignoreCase = true) ||
+                    title.endsWith(".gif", ignoreCase = true)
+                val viewerMod = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp, vertical = 72.dp)
+                    .graphicsLayer {
+                        scaleX = zoom
+                        scaleY = zoom
+                        translationX = panX
+                        translationY = panY
+                    }
+                if (isFullscreenGif) {
+                    QeroAnimatedGifImage(
+                        urlOrUri = url,
+                        contentDescription = title,
+                        contentScale = ContentScale.Fit,
+                        authToken = manager.getCurrentAuthToken(),
+                        modifier = viewerMod
+                    )
+                } else {
+                    RemoteImage(
+                        url = url,
+                        contentDescription = title,
+                        contentScale = ContentScale.Fit,
+                        maxDimPx = 2048,
+                        authToken = manager.getCurrentAuthToken(),
+                        modifier = viewerMod
+                    )
+                }
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -2525,6 +2538,7 @@ private fun QeroThreadView(
     var editTarget by remember(chatId) { mutableStateOf<QeroMessage?>(null) }
     var actionMessage by remember(chatId) { mutableStateOf<QeroMessage?>(null) }
     var showAttachMenu by remember(chatId) { mutableStateOf(false) }
+    var showGifPicker by remember(chatId) { mutableStateOf(false) }
     var previewPendingId by remember(chatId) { mutableStateOf<String?>(null) }
     var playingAttachment by remember(chatId) { mutableStateOf<QeroAttachment?>(null) }
     var riskyConfirmAttachment by remember(chatId) { mutableStateOf<QeroAttachment?>(null) }
@@ -2534,7 +2548,7 @@ private fun QeroThreadView(
     var showOverflowMenu by remember(chatId) { mutableStateOf(false) }
     var isJumpingToMessage by remember(chatId) { mutableStateOf(false) }
     var highlightedMessageId by remember(chatId) { mutableStateOf<String?>(null) }
-    val anyThreadModalOpen = actionMessage != null || showAttachMenu || previewPendingId != null || contextMenuState != null || showChannelBar || showOverflowMenu || playingAttachment != null || riskyConfirmAttachment != null || inspectingReactions != null
+    val anyThreadModalOpen = actionMessage != null || showAttachMenu || showGifPicker || previewPendingId != null || contextMenuState != null || showChannelBar || showOverflowMenu || playingAttachment != null || riskyConfirmAttachment != null || inspectingReactions != null
     LaunchedEffect(anyThreadModalOpen) {
         if (anyThreadModalOpen) {
             focusManager.clearFocus(force = true)
@@ -3337,6 +3351,42 @@ private fun QeroThreadView(
                                                     )
                                                 }
                                             }
+                                        } else if (QeroAttachmentCompressor.isGifMime(att.contentType, att.fileName)) {
+                                            QeroAnimatedGifImage(
+                                                urlOrUri = attUrl,
+                                                contentDescription = att.fileName,
+                                                authToken = manager.getCurrentAuthToken(),
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize(),
+                                                fallback = {
+                                                    RemoteImage(
+                                                        url = thumbUrl,
+                                                        contentDescription = att.fileName,
+                                                        contentScale = ContentScale.Crop,
+                                                        maxDimPx = 640,
+                                                        authToken = manager.getCurrentAuthToken(),
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                }
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomStart)
+                                                    .padding(
+                                                        start = 8.dp,
+                                                        bottom = if (isLastMediaOnly && msg.reactions.isNotEmpty()) 14.dp else 8.dp
+                                                    )
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(Color.Black.copy(alpha = 0.62f))
+                                                    .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                                            ) {
+                                                Text(
+                                                    text = "GIF",
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Black,
+                                                    color = Color.White
+                                                )
+                                            }
                                         } else {
                                             RemoteImage(
                                                 url = thumbUrl,
@@ -3764,6 +3814,30 @@ private fun QeroThreadView(
                             tint = MiuixTheme.colorScheme.onSurface,
                             modifier = Modifier.size(22.dp)
                         )
+                        val otherUnreadCount = qero.chats
+                            .filter { it.id != chatId }
+                            .sumOf { it.unread.coerceAtLeast(0) }
+                        if (otherUnreadCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = (-1).dp, y = 2.dp)
+                                    .heightIn(min = 16.dp)
+                                    .widthIn(min = 16.dp)
+                                    .background(Color(0xFFF43F5E), CircleShape)
+                                    .border(1.5.dp, barBg, CircleShape)
+                                    .padding(horizontal = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (otherUnreadCount > 99) "99+" else otherUnreadCount.toString(),
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = Color.White,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                 }
                 if (contact != null) {
@@ -4234,14 +4308,24 @@ private fun QeroThreadView(
                                             previewPendingId = att.localId
                                         }
                                 ) {
-                                    LocalUriImage(
-                                        uriString = att.localUri,
-                                        contentDescription = att.fileName,
-                                        maxDimPx = 256,
-                                        contentScale = ContentScale.Crop,
-                                        isVideo = isVideo,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
+                                    val isPendingGif = QeroAttachmentCompressor.isGifMime(att.contentType, att.fileName)
+                                    if (isPendingGif) {
+                                        QeroAnimatedGifImage(
+                                            urlOrUri = att.localUri,
+                                            contentDescription = att.fileName,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        LocalUriImage(
+                                            uriString = att.localUri,
+                                            contentDescription = att.fileName,
+                                            maxDimPx = 256,
+                                            contentScale = ContentScale.Crop,
+                                            isVideo = isVideo,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
                                     if (isVideo && !att.uploading) {
                                         Box(
                                             modifier = Modifier
@@ -4655,10 +4739,22 @@ private fun QeroThreadView(
         onOpenNativeGallery = {
             mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
         },
+        onOpenGifPicker = {
+            showGifPicker = true
+        },
         onOpenNativeFilePicker = {
             attachmentPicker.launch(arrayOf("*/*"))
         },
         onDismiss = { showAttachMenu = false }
+    )
+
+    QeroGifPickerSheet(
+        show = showGifPicker,
+        onPickGifUri = { uri ->
+            manager.uploadAttachment(chatId, context, uri, originalQuality = true)
+        },
+        onNotify = onNotify,
+        onDismiss = { showGifPicker = false }
     )
 
     val previewPending = previewPendingId?.let { id -> pendingAttachments.firstOrNull { it.localId == id } }

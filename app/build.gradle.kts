@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose.compiler)
@@ -22,6 +24,16 @@ android {
         versionName = "3.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        val localProps = Properties()
+        val localPropsFile = rootProject.file("local.properties")
+        if (localPropsFile.exists()) {
+            localPropsFile.inputStream().use { localProps.load(it) }
+        }
+        val giphyKey = (System.getenv("GIPHY_API_KEY") ?: localProps.getProperty("GIPHY_API_KEY") ?: "").replace("\"", "")
+        val tenorKey = (System.getenv("TENOR_API_KEY") ?: localProps.getProperty("TENOR_API_KEY") ?: "").replace("\"", "")
+        buildConfigField("String", "GIPHY_API_KEY", "\"$giphyKey\"")
+        buildConfigField("String", "TENOR_API_KEY", "\"$tenorKey\"")
     }
 
     buildFeatures {

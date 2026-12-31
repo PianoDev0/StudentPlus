@@ -34,6 +34,7 @@ class StudentFirebaseMessagingService : FirebaseMessagingService() {
                 if (currentHour >= 22 || currentHour < 6) return
             }
         } else {
+            if (QeroNotificationHelper.isAppInForeground) return
             val qeroChatId = remoteMessage.data["chatId"]?.trim().orEmpty()
             if (qeroChatId.isNotBlank() && QeroNotificationHelper.isChatMuted(this, qeroChatId)) return
         }

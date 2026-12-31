@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.GifBox
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -195,6 +196,7 @@ fun QeroInAppMediaPickerSheet(
     onOriginalQualityChange: (Boolean) -> Unit,
     onPickMediaUris: (List<Uri>) -> Unit,
     onTakePhoto: () -> Unit,
+    onOpenGifPicker: () -> Unit = {},
     onOpenNativeGallery: () -> Unit,
     onOpenNativeFilePicker: () -> Unit,
     onDismiss: () -> Unit
@@ -278,48 +280,83 @@ fun QeroInAppMediaPickerSheet(
                 }
             }
 
-            // Prominent file picker row above the media grid
+            // Prominent file picker + GIF button row above the media grid
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MiuixTheme.colorScheme.surfaceContainer)
-                    .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
-                    .clickable {
-                        haptic("tick")
-                        onDismiss()
-                        onOpenNativeFilePicker()
-                    }
-                    .padding(horizontal = 12.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
+                Row(
                     modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(sem.accentBlue.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MiuixTheme.colorScheme.surfaceContainer)
+                        .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
+                        .clickable {
+                            haptic("tick")
+                            onDismiss()
+                            onOpenNativeFilePicker()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(sem.accentBlue.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Description,
+                            contentDescription = null,
+                            tint = sem.accentBlue,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Odeslat soubor",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "PDF, dokumenty, média (max 15 MB)",
+                            fontSize = 10.5.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MiuixTheme.colorScheme.surfaceContainer)
+                        .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
+                        .clickable {
+                            haptic("tick")
+                            onDismiss()
+                            onOpenGifPicker()
+                        }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Description,
-                        contentDescription = null,
+                        imageVector = Icons.Rounded.GifBox,
+                        contentDescription = "GIF",
                         tint = sem.accentBlue,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Odeslat soubor",
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = "PDF, dokumenty, archivy i média (max 15 MB)",
-                        fontSize = 11.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        text = "GIF",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Black,
+                        color = sem.accentBlue
                     )
                 }
             }

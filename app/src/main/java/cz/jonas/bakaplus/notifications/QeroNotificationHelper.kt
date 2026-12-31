@@ -51,6 +51,9 @@ object QeroNotificationHelper {
     const val PREF_CHAT_AVATARS = "qero_chat_avatars"
     private const val AVATAR_SIZE_PX = 128
 
+    @Volatile
+    var isAppInForeground: Boolean = false
+
     private val FALLBACK_AVATAR_COLORS = intArrayOf(
         0xFF2563EB.toInt(),
         0xFF7C3AED.toInt(),
