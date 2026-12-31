@@ -1,9 +1,19 @@
 package cz.jonas.bakaplus.data.edupage
 
 import android.os.Build
+import android.util.Base64
+import cz.jonas.bakaplus.data.model.AbsenceDetailsResponse
+import cz.jonas.bakaplus.data.model.DashboardDataResponse
+import cz.jonas.bakaplus.data.model.HistoryLessonEntry
+import cz.jonas.bakaplus.data.model.HistorySubjectGroup
 import cz.jonas.bakaplus.data.model.KomensMessage
+import cz.jonas.bakaplus.data.model.KomensMessageTypeRaw
 import cz.jonas.bakaplus.data.model.LinkChoice
+import cz.jonas.bakaplus.data.model.StravaParsedData
 import cz.jonas.bakaplus.data.model.TimetableDay
+import java.io.InputStream
+import java.net.URLDecoder
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -41,8 +51,13 @@ class EdupageDirectClient(
         .build()
 
     private val refreshLocks = ConcurrentHashMap<String, Mutex>()
-    private data class CachedDbi(val data: EdupageTimetableMapper.DbiCacheData, val fetchedAtMs: Long)
+    private data class CachedDbi(
+        val data: EdupageTimetableMapper.DbiCacheData,
+        val subjects: Map<String, EdupageTimetableMapper.SubjectEntry>,
+        val fetchedAtMs: Long
+    )
     private val dbiCache = ConcurrentHashMap<String, CachedDbi>()
+    private val homeworkMetaCache = ConcurrentHashMap<String, EdupageDashboardMapper.HomeworkActionMeta>()
 
     fun hasSession(accountId: String): Boolean {
         val sess = sessionStore.get(accountId) ?: return false
@@ -253,7 +268,7 @@ class EdupageDirectClient(
             }
             val syncTables = syncTables(accountId, session, tablesReq)
             val dbi = cachedDbi ?: EdupageTimetableMapper.extractDbi(syncTables).also {
-                dbiCache[yearKey] = CachedDbi(it, System.currentTimeMillis())
+                dbiCache[yearKey] = CachedDbi(it, it.subjects, System.currentTimeMillis())
             }
             val perm = EdupageTimetableMapper.mapPermanentTimetable(syncTables, session, dbi)
             if (perm != null) return@runCatching perm
@@ -268,9 +283,380 @@ class EdupageDirectClient(
         }
         val syncTables = syncTables(accountId, session, tablesReq)
         val dbi = cachedDbi ?: EdupageTimetableMapper.extractDbi(syncTables).also {
-            dbiCache[yearKey] = CachedDbi(it, System.currentTimeMillis())
+            dbiCache[yearKey] = CachedDbi(it, it.subjects, System.currentTimeMillis())
         }
         EdupageTimetableMapper.mapDailyPlan(syncTables, weekDates, dbi)
+    }
+
+    suspend fun fetchDashboard(accountId: String): Result<DashboardDataResponse> = runCatching {
+        val session = getValidSession(accountId)
+            ?: throw IllegalStateException("Přímá EduPage relace není dostupná.")
+        val year = currentSchoolYear()
+        val yearKey = "${session.baseUrl}|$year"
+        val now = System.currentTimeMillis()
+        val cached = dbiCache[yearKey]?.takeIf { now - it.fetchedAtMs < DBI_CACHE_TTL_MS }
+
+        val weekDates = EdupageTimetableMapper.getWeekDates(LocalDate.now().toString())
+        val workMonths = schoolYearMonthKeys(year)
+        val gradeKeys = currentYearGradeKeys(year)
+        val candidateNumId = EdupageDashboardMapper.extractNumericId(
+            if (session.typ == "Rodic" && !session.loggedChild.isNullOrBlank()) session.loggedChild else session.userid
+        )
+        val attKey = candidateNumId.takeIf { it.isNotBlank() }?.let { "$it@$year" }
+
+        val tablesReq = JSONObject()
+            .put("DailyPlan", JSONObject().put("keys", org.json.JSONArray(weekDates)))
+            .put("StudentGrades", JSONObject().put("keys", org.json.JSONArray(gradeKeys)).put("lastsync", "0"))
+            .put("Homework", JSONObject().put("keys", org.json.JSONArray().put("%")))
+            .put("Works", JSONObject().put("keys", org.json.JSONArray(workMonths)))
+            .put("Timeline", JSONObject().put("keys", org.json.JSONArray().put("%")).put("lastsync", "0"))
+            .put("TimelineUserProps", JSONObject().put("keys", org.json.JSONArray().put("")))
+        if (cached == null) {
+            tablesReq.put("TtDbi", JSONObject().put("keys", org.json.JSONArray().put("")))
+            tablesReq.put("Dbi", JSONObject().put("keys", org.json.JSONArray().put("")))
+        }
+        if (attKey != null) {
+            tablesReq.put("StudentAttendance", JSONObject().put("keys", org.json.JSONArray().put(attKey)))
+            tablesReq.put("StudentAbsenceNotes", JSONObject().put("keys", org.json.JSONArray().put(attKey)))
+        }
+
+        val syncTables = syncTables(accountId, session, tablesReq)
+        val activeSession = sessionStore.get(accountId) ?: session
+        val dbi = cached?.data ?: EdupageTimetableMapper.extractDbi(syncTables)
+        val user = EdupageDashboardMapper.resolveUser(dbi, activeSession)
+
+        if (attKey == null && user.numericId.isNotBlank()) {
+            runCatching {
+                val extraKey = "${user.numericId}@$year"
+                val extra = syncTables(
+                    accountId,
+                    activeSession,
+                    JSONObject()
+                        .put("StudentAttendance", JSONObject().put("keys", org.json.JSONArray().put(extraKey)))
+                        .put("StudentAbsenceNotes", JSONObject().put("keys", org.json.JSONArray().put(extraKey)))
+                )
+                extra.optJSONObject("StudentAttendance")?.let { syncTables.put("StudentAttendance", it) }
+                extra.optJSONObject("StudentAbsenceNotes")?.let { syncTables.put("StudentAbsenceNotes", it) }
+            }
+        }
+
+        val subjects = EdupageDashboardMapper.enrichSubjectsDict(syncTables, cached?.subjects ?: dbi.subjects)
+        dbiCache[yearKey] = CachedDbi(dbi, subjects, System.currentTimeMillis())
+
+        val readIds = sessionStore.getReadMessageIds(accountId)
+        EdupageDashboardMapper.mapDashboard(
+            tablesRoot = syncTables,
+            dbi = dbi,
+            subjects = subjects,
+            session = activeSession,
+            user = user,
+            schoolYear = year,
+            readMessageIds = readIds,
+            onHomeworkMeta = { hwId, meta -> homeworkMetaCache["$accountId:$hwId"] = meta }
+        )
+    }
+
+    suspend fun fetchAbsenceDetails(accountId: String): Result<AbsenceDetailsResponse> = runCatching {
+        val dash = fetchDashboard(accountId).getOrThrow()
+        EdupageDashboardMapper.toAbsenceDetailsResponse(dash.absence ?: cz.jonas.bakaplus.data.model.AbsenceData())
+    }
+
+    suspend fun setHomeworkDone(accountId: String, homeworkId: String, done: Boolean): Result<Unit> = runCatching {
+        val session = getValidSession(accountId)
+            ?: throw IllegalStateException("Přímá EduPage relace není dostupná.")
+        val cleanId = homeworkId.trim()
+        val meta = homeworkMetaCache["$accountId:$cleanId"]
+        val flagVal = if (done) "set" else "unset"
+        val actionObj = JSONObject()
+            .put("type", "homeworkflag")
+            .put("homeworkid", cleanId)
+            .put("flag", "done")
+            .put("action", flagVal)
+            .put("value", flagVal)
+            .put("typUlohy", meta?.typ ?: "etesthw|hw")
+            .put("date", meta?.date?.ifBlank { LocalDate.now().toString() } ?: LocalDate.now().toString())
+        if (!meta?.superId.isNullOrBlank()) {
+            actionObj.put("superid", meta.superId)
+        } else if (cleanId.startsWith("superid:")) {
+            cleanId.removePrefix("superid:").toLongOrNull()?.let { actionObj.put("superid", it) }
+        }
+        if (!meta?.hwkId.isNullOrBlank()) {
+            actionObj.put("hwkid", meta.hwkId)
+        }
+        val randId = UUID.randomUUID().toString().replace("-", "").take(10).uppercase()
+        val actions = JSONObject().put(
+            "homeworkflag_$randId",
+            actionObj.put("randid", randId).put("key", "homeworkflag_$randId").put("timestamp", System.currentTimeMillis())
+        )
+        syncTables(accountId, session, JSONObject(), actionsObj = actions)
+        Unit
+    }
+
+    suspend fun setHomeworksDoneBulk(accountId: String, homeworkIds: List<String>, done: Boolean): Result<Int> = runCatching {
+        var failed = 0
+        homeworkIds.distinct().forEachIndexed { idx, id ->
+            if (setHomeworkDone(accountId, id, done).isFailure) failed++
+            if (idx < homeworkIds.lastIndex) delay(250L)
+        }
+        failed
+    }
+
+    suspend fun markMessageRead(accountId: String, messageId: String): Result<Unit> = runCatching {
+        val cleanId = messageId.trim()
+        sessionStore.addReadMessageId(accountId, cleanId)
+        val session = getValidSession(accountId) ?: return@runCatching Unit
+        postTimelineAction(
+            accountId = accountId,
+            session = session,
+            akcia = "setUserProp",
+            params = mapOf("groupid" to cleanId, "prop" to "done", "val" to "1")
+        )
+        Unit
+    }
+
+    suspend fun markMessagesReadBulk(accountId: String, messageIds: List<String>): Result<Int> = runCatching {
+        var failed = 0
+        messageIds.distinct().forEachIndexed { idx, id ->
+            if (markMessageRead(accountId, id).isFailure) failed++
+            if (idx < messageIds.lastIndex) delay(250L)
+        }
+        failed
+    }
+
+    suspend fun confirmMessage(accountId: String, messageId: String): Result<Unit> = runCatching {
+        val cleanId = messageId.trim()
+        markMessageRead(accountId, cleanId)
+        val session = getValidSession(accountId) ?: return@runCatching Unit
+        postTimelineAction(
+            accountId = accountId,
+            session = session,
+            akcia = "createConfirmation",
+            params = mapOf("groupid" to cleanId, "confirmType" to "receipt", "val" to "1")
+        )
+        Unit
+    }
+
+    suspend fun confirmMessagesBulk(accountId: String, messageIds: List<String>): Result<Int> = runCatching {
+        var failed = 0
+        messageIds.distinct().forEachIndexed { idx, id ->
+            if (confirmMessage(accountId, id).isFailure) failed++
+            if (idx < messageIds.lastIndex) delay(250L)
+        }
+        failed
+    }
+
+    suspend fun fetchKomensMessageTypes(accountId: String): Result<List<KomensMessageTypeRaw>> = runCatching {
+        val session = getValidSession(accountId)
+            ?: throw IllegalStateException("Přímá EduPage relace není dostupná.")
+        val yearKey = "${session.baseUrl}|${currentSchoolYear()}"
+        val cached = dbiCache[yearKey]?.takeIf { System.currentTimeMillis() - it.fetchedAtMs < DBI_CACHE_TTL_MS }
+        val dbi = cached?.data ?: run {
+            val tables = syncTables(
+                accountId,
+                session,
+                JSONObject()
+                    .put("TtDbi", JSONObject().put("keys", org.json.JSONArray().put("")))
+                    .put("Dbi", JSONObject().put("keys", org.json.JSONArray().put("")))
+            )
+            EdupageTimetableMapper.extractDbi(tables).also {
+                dbiCache[yearKey] = CachedDbi(it, it.subjects, System.currentTimeMillis())
+            }
+        }
+        val activeSession = sessionStore.get(accountId) ?: session
+        val user = EdupageDashboardMapper.resolveUser(dbi, activeSession)
+        EdupageDashboardMapper.mapMessageTypes(dbi, user, activeSession)
+    }
+
+    suspend fun sendKomensMessage(
+        accountId: String,
+        title: String,
+        text: String,
+        recipients: List<String>
+    ): Result<Unit> = runCatching {
+        val session = getValidSession(accountId)
+            ?: throw IllegalStateException("Přímá EduPage relace není dostupná.")
+        val fullText = if (title.isNotBlank()) "${title.trim()}\n\n${text.trim()}" else text.trim()
+        val randId = UUID.randomUUID().toString().replace("-", "").take(10).uppercase()
+        val actionObj = JSONObject()
+            .put("type", "sprava")
+            .put("text", fullText)
+            .put("receipt", "0")
+            .put("selectedUser", recipients.joinToString(";"))
+            .put("hasAttachment", false)
+            .put("randid", randId)
+            .put("key", "sprava_$randId")
+            .put("timestamp", System.currentTimeMillis())
+        syncTables(accountId, session, JSONObject(), actionsObj = JSONObject().put("sprava_$randId", actionObj))
+        Unit
+    }
+
+    suspend fun submitAbsenceExcuse(
+        accountId: String,
+        dateFrom: String,
+        dateTo: String,
+        text: String,
+        periodFrom: Int?,
+        periodTo: Int?
+    ): Result<Unit> = runCatching {
+        val session = getValidSession(accountId)
+            ?: throw IllegalStateException("Přímá EduPage relace není dostupná.")
+        if (session.typ != "Rodic") {
+            throw IllegalStateException("Omluvenky může odesílat pouze rodičovský účet.")
+        }
+        val numericId = EdupageDashboardMapper.extractNumericId(
+            session.loggedChild?.takeIf { it.isNotBlank() } ?: session.userid
+        )
+        val randId = UUID.randomUUID().toString().replace("-", "").take(10).uppercase()
+        val actionObj = JSONObject()
+            .put("type", "ospravedlnenka")
+            .put("datumOd", dateFrom.substringBefore('T'))
+            .put("datumDo", dateTo.ifBlank { dateFrom }.substringBefore('T'))
+            .put("studentid", numericId)
+            .put("text", text.ifBlank { "Omluvenka" })
+            .put("studentabsent_typeid", "")
+            .put("periodfrom", periodFrom?.toString().orEmpty())
+            .put("periodto", periodTo?.toString().orEmpty())
+            .put("randid", randId)
+            .put("key", "ospravedlnenka_$randId")
+            .put("timestamp", System.currentTimeMillis())
+        syncTables(accountId, session, JSONObject(), actionsObj = JSONObject().put("ospravedlnenka_$randId", actionObj))
+        Unit
+    }
+
+    suspend fun <T> downloadAttachment(
+        accountId: String,
+        attachmentId: String,
+        reader: (contentType: String?, contentDisposition: String?, stream: InputStream) -> T
+    ): Result<T> = runCatching {
+        val session = getValidSession(accountId)
+            ?: throw IllegalStateException("Přímá EduPage relace není dostupná.")
+        val baseUrl = session.baseUrl.ifBlank { "https://${session.edupage}.edupage.org" }.trimEnd('/')
+        val raw = attachmentId.trim()
+        val decoded = if (raw.startsWith("http") || raw.startsWith("/")) {
+            raw
+        } else {
+            runCatching {
+                val cand = String(Base64.decode(raw, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING), Charsets.UTF_8)
+                if (cand.startsWith("/") || cand.startsWith("http")) cand else URLDecoder.decode(raw, "UTF-8")
+            }.getOrElse { URLDecoder.decode(raw, "UTF-8") }
+        }
+        val url = if (decoded.startsWith("http")) decoded else "$baseUrl${if (decoded.startsWith("/")) "" else "/"}$decoded"
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url(url)
+                .get()
+                .header("User-Agent", MOBILE_USER_AGENT)
+                .header("Cookie", "ESID=${session.esid}")
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw IllegalStateException("Chyba stažení přílohy (HTTP ${resp.code})")
+                reader(resp.header("Content-Type"), resp.header("Content-Disposition"), resp.body.byteStream())
+            }
+        }
+    }
+
+    suspend fun fetchCanteenMenu(accountId: String): Result<StravaParsedData> = runCatching {
+        val session = getValidSession(accountId)
+            ?: throw IllegalStateException("Přímá EduPage relace není dostupná.")
+        val baseUrl = session.baseUrl.ifBlank { "https://${session.edupage}.edupage.org" }.trimEnd('/')
+        val curHtml = fetchHtmlPage("$baseUrl/menu/", session.esid).orEmpty()
+        val nextMonday = EdupageCanteenMapper.nextMondayIso()
+        val nextHtml = fetchHtmlPage("$baseUrl/menu/?week=$nextMonday", session.esid).orEmpty()
+        EdupageCanteenMapper.parseCanteenHtmlWeeks(listOf(curHtml, nextHtml), session.edupage)
+    }
+
+    suspend fun orderCanteenMeal(
+        accountId: String,
+        edupageMetaJson: String,
+        targetPocet: Int
+    ): Result<Unit> = runCatching {
+        val session = getValidSession(accountId)
+            ?: throw IllegalStateException("Přímá EduPage relace není dostupná.")
+        val meta = JSONObject(edupageMetaJson)
+        val baseUrl = session.baseUrl.ifBlank { "https://${session.edupage}.edupage.org" }.trimEnd('/')
+        val sub = meta.optString("edupage").ifBlank { session.edupage }
+        val prevStav = meta.optString("stav").trim()
+        val prevObj = meta.optString("obj").trim()
+        val menuLetter = meta.optString("menuLetter").ifBlank { "A" }
+        val jid = meta.optString("jid")
+        val mysqlDate = meta.optString("mysqlDate")
+        val isCancel = targetPocet == 0
+        val actionName = when {
+            isCancel -> "odhlas_do"
+            prevObj.isNotBlank() && !prevObj.equals(menuLetter, ignoreCase = true) -> "zmena_menu"
+            else -> "prihlas_do"
+        }
+        val jidVal = if (isCancel) {
+            "${if (prevStav.isNotBlank() && !prevStav.endsWith("X")) prevStav else "O"}X"
+        } else {
+            menuLetter.ifBlank { prevObj.ifBlank { "A" } }
+        }
+        val udaje = JSONObject()
+            .put("edupage", sub)
+            .put("stravnikUser", meta.optString("stravnikUser").ifBlank { session.userid })
+            .put("mysqlDate", mysqlDate)
+            .put("jids", JSONObject().put(jid, jidVal))
+            .put("view", "pc_listok")
+            .put("akcia", actionName)
+        meta.optString("stravnikid").takeIf { it.isNotBlank() }?.let { udaje.put("stravnikid", it) }
+
+        val form = FormBody.Builder()
+            .add("akcia", "ulozJedlaStravnika")
+            .add("jedlaStravnika", udaje.toString())
+            .add("options", JSONObject().put("modified_from", "web").toString())
+            .build()
+        val raw = withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("$baseUrl/menu/")
+                .post(form)
+                .header("User-Agent", MOBILE_USER_AGENT)
+                .header("X-Requested-With", "XMLHttpRequest")
+                .header("Referer", "$baseUrl/menu/")
+                .header("Cookie", "ESID=${session.esid}")
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw IllegalStateException("Chyba objednávky (HTTP ${resp.code})")
+                resp.body.string()
+            }
+        }
+        val parsed = runCatching { JSONObject(raw) }.getOrNull()
+        val err = parsed?.optString("error").orEmpty().trim()
+        if (err.isNotBlank()) throw IllegalStateException(err)
+        Unit
+    }
+
+    suspend fun fetchHistory(accountId: String): Result<List<HistorySubjectGroup>> = runCatching {
+        val session = getValidSession(accountId)
+            ?: throw IllegalStateException("Přímá EduPage relace není dostupná.")
+        val year = currentSchoolYear()
+        val yearKey = "${session.baseUrl}|$year"
+        val cached = dbiCache[yearKey]?.takeIf { System.currentTimeMillis() - it.fetchedAtMs < DBI_CACHE_TTL_MS }
+        val dates = (0..3).flatMap { w ->
+            EdupageTimetableMapper.getWeekDates(LocalDate.now().minusWeeks(w.toLong()).toString())
+        }.distinct().sorted()
+        val tablesReq = JSONObject()
+            .put("DailyPlan", JSONObject().put("keys", org.json.JSONArray(dates)))
+        if (cached == null) {
+            tablesReq.put("TtDbi", JSONObject().put("keys", org.json.JSONArray().put("")))
+            tablesReq.put("Dbi", JSONObject().put("keys", org.json.JSONArray().put("")))
+        }
+        val syncTables = syncTables(accountId, session, tablesReq)
+        val dbi = cached?.data ?: EdupageTimetableMapper.extractDbi(syncTables)
+        val subjects = cached?.subjects ?: dbi.subjects
+        val ttDays = EdupageTimetableMapper.mapDailyPlan(syncTables, dates, dbi)
+        val bySubject = LinkedHashMap<String, MutableList<HistoryLessonEntry>>()
+        for (d in ttDays) {
+            val dStr = d.date.orEmpty()
+            for (h in d.hours) {
+                if (h.theme.isBlank()) continue
+                val subName = h.subjectName.ifBlank { h.subject }.ifBlank { subjects[h.subject]?.name.orEmpty() }
+                if (subName.isBlank()) continue
+                bySubject.getOrPut(subName) { ArrayList() }.add(HistoryLessonEntry(date = dStr, theme = h.theme))
+            }
+        }
+        bySubject.entries
+            .sortedBy { it.key.lowercase() }
+            .map { (sub, list) -> HistorySubjectGroup(subject = sub, entries = list.sortedByDescending { it.date }) }
     }
 
     suspend fun fetchNoticeboard(accountId: String): Result<List<KomensMessage>> = runCatching {
@@ -394,11 +780,43 @@ class EdupageDirectClient(
         }
     }
 
+    private suspend fun postTimelineAction(
+        accountId: String,
+        session: EdupageDirectSession,
+        akcia: String,
+        params: Map<String, String>
+    ) = withContext(Dispatchers.IO) {
+        val baseUrl = session.baseUrl.ifBlank { "https://${session.edupage}.edupage.org" }.trimEnd('/')
+        val form = FormBody.Builder().apply { params.forEach { (k, v) -> add(k, v) } }.build()
+        val req = Request.Builder()
+            .url("$baseUrl/timeline/?akcia=${enc(akcia)}")
+            .post(form)
+            .header("User-Agent", MOBILE_USER_AGENT)
+            .header("X-Requested-With", "XMLHttpRequest")
+            .header("Referer", "$baseUrl/timeline/")
+            .header("Cookie", "ESID=${session.esid}")
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw IllegalStateException("EduPage timeline HTTP ${resp.code}")
+        }
+    }
+
+    private fun schoolYearMonthKeys(year: Int): List<String> {
+        val out = ArrayList<String>(10)
+        for (m in 9..12) out.add(String.format("%04d-%02d", year, m))
+        for (m in 1..6) out.add(String.format("%04d-%02d", year + 1, m))
+        return out
+    }
+
+    private fun currentYearGradeKeys(year: Int): List<String> =
+        listOf("%", "$year#P1", "$year#P2", "$year#V1", "$year#V2")
+
     private suspend fun syncTables(
         accountId: String,
         initialSession: EdupageDirectSession,
         tablesReq: JSONObject,
-        retryOnAuth: Boolean = true
+        retryOnAuth: Boolean = true,
+        actionsObj: JSONObject? = null
     ): JSONObject = withContext(Dispatchers.IO) {
         val baseUrl = initialSession.baseUrl.ifBlank { "https://${initialSession.edupage}.edupage.org" }.trimEnd('/')
         val qs = buildString {
@@ -409,7 +827,7 @@ class EdupageDirectClient(
         }
         val bodyBuilder = FormBody.Builder()
             .add("tables", tablesReq.toString())
-            .add("actions", "[]")
+            .add("actions", if (actionsObj != null && actionsObj.length() > 0) actionsObj.toString() else "[]")
             .add("version", EDUPAGE_APP_VERSION)
             .add("nativeVersion", EDUPAGE_NATIVE_VERSION)
             .add("device_name", initialSession.deviceName)
@@ -449,10 +867,27 @@ class EdupageDirectClient(
             if (retryOnAuth) {
                 val refreshed = refreshSession(accountId, initialSession)
                 if (refreshed != null) {
-                    return@withContext syncTables(accountId, refreshed, tablesReq, retryOnAuth = false)
+                    return@withContext syncTables(accountId, refreshed, tablesReq, retryOnAuth = false, actionsObj = actionsObj)
                 }
             }
             throw IllegalStateException("Přímá EduPage relace vypršela.")
+        }
+        if (actionsObj != null && actionsObj.length() > 0) {
+            val err = parsed.optString("error").ifBlank { parsed.optString("message") }
+            if (parsed.optString("status") == "error" || (parsed.has("error") && err.isNotBlank() && err != "null")) {
+                throw IllegalStateException(err.ifBlank { "EduPage akci odmítlo." })
+            }
+            val actResults = parsed.optJSONObject("actions")
+            if (actResults != null) {
+                val keys = actResults.keys()
+                while (keys.hasNext()) {
+                    val resObj = actResults.optJSONObject(keys.next()) ?: continue
+                    val actErr = resObj.optString("error").ifBlank { resObj.optString("message") }
+                    if (resObj.optString("status") == "error" || (resObj.has("error") && actErr.isNotBlank() && actErr != "null")) {
+                        throw IllegalStateException(actErr.ifBlank { "EduPage akci odmítlo." })
+                    }
+                }
+            }
         }
         parsed.optJSONObject("tables") ?: JSONObject()
     }

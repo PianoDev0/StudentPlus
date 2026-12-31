@@ -81,6 +81,20 @@ class EdupageSessionStore(context: Context) {
         return prefs.getLong("mig_ts_${accountId.hashCode()}", 0L)
     }
 
+    fun getReadMessageIds(accountId: String): Set<String> {
+        if (accountId.isBlank()) return emptySet()
+        return prefs.getStringSet("read_ids_${accountId.hashCode()}", emptySet())?.toSet() ?: emptySet()
+    }
+
+    fun addReadMessageId(accountId: String, messageId: String) {
+        if (accountId.isBlank() || messageId.isBlank()) return
+        val key = "read_ids_${accountId.hashCode()}"
+        val next = (prefs.getStringSet(key, emptySet())?.toMutableSet() ?: mutableSetOf()).apply {
+            add(messageId)
+        }
+        prefs.edit().putStringSet(key, next).apply()
+    }
+
     private fun keyFor(accountId: String): String = "sess_${accountId}"
 
     private fun getOrCreateKey(): SecretKey {

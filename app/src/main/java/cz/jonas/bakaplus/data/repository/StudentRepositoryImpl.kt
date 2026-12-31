@@ -427,7 +427,22 @@ class StudentRepositoryImpl(
         }
     }
 
+    private suspend fun isEdupageDirectAccount(token: String, accountId: String): Boolean {
+        val direct = edupageDirect ?: return false
+        val isEdu = accountId.contains(".edupage.org", ignoreCase = true) || direct.hasSession(accountId)
+        if (!isEdu) return false
+        if (!direct.hasSession(accountId)) {
+            ensureEdupageDirectMigrated(token, accountId)
+        }
+        return true
+    }
+
     override suspend fun fetchDashboard(token: String, accountId: String): Result<DashboardDataResponse> = runCatching {
+        if (isEdupageDirectAccount(token, accountId)) {
+            val parsed = edupageDirect!!.fetchDashboard(accountId).getOrThrow()
+            saveCachedDashboard(accountId, parsed)
+            return@runCatching parsed
+        }
         val raw = api.getString("/api/dashboard-data", token = token, accountId = accountId, callTimeoutSeconds = 15L)
         val parsed = withContext(Dispatchers.Default) {
             json.decodeFromString(DashboardDataResponse.serializer(), raw)
@@ -455,25 +470,16 @@ class StudentRepositoryImpl(
     ): Result<List<TimetableDay>> = runCatching {
         val cacheKey = if (type == "permanent") "permanent" else (date ?: "actual")
 
-        // Coalesce on any in-flight B->A migration and immediately fetch directly from the phone IP
-        // instead of hitting the backend BFF while the server IP may be rate-limited/timed out.
-        if (edupageDirect != null) {
-            if (!edupageDirect.hasSession(accountId) && accountId.contains(".edupage.org", ignoreCase = true)) {
-                ensureEdupageDirectMigrated(token, accountId)
-            }
-            if (edupageDirect.hasSession(accountId)) {
-                val directResult = edupageDirect.fetchTimetable(accountId, type, date)
-                if (directResult.isSuccess) {
-                    val parsed = directResult.getOrThrow()
-                    withContext(Dispatchers.IO) {
-                        runCatching {
-                            val encoded = json.encodeToString(ListSerializer(TimetableDay.serializer()), parsed)
-                            cache.write("tt_${accountId}_$cacheKey", encoded)
-                        }
-                    }
-                    return@runCatching parsed
+        // All EduPage timetable traffic goes strictly from phone IP -> EduPage (never via VPS).
+        if (isEdupageDirectAccount(token, accountId)) {
+            val parsed = edupageDirect!!.fetchTimetable(accountId, type, date).getOrThrow()
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val encoded = json.encodeToString(ListSerializer(TimetableDay.serializer()), parsed)
+                    cache.write("tt_${accountId}_$cacheKey", encoded)
                 }
             }
+            return@runCatching parsed
         }
 
         val path = buildString {
@@ -498,6 +504,10 @@ class StudentRepositoryImpl(
         homeworkId: String,
         done: Boolean
     ): Result<Unit> = runCatching {
+        if (isEdupageDirectAccount(token, accountId)) {
+            edupageDirect!!.setHomeworkDone(accountId, homeworkId, done).getOrThrow()
+            return@runCatching Unit
+        }
         val encoded = URLEncoder.encode(homeworkId, "UTF-8")
         val body = JSONObject().put("state", done).toString()
         api.putJson("/api/homeworks/$encoded/done", body, token = token, accountId = accountId)
@@ -510,6 +520,9 @@ class StudentRepositoryImpl(
         homeworkIds: List<String>,
         done: Boolean
     ): Result<Int> = runCatching {
+        if (isEdupageDirectAccount(token, accountId)) {
+            return@runCatching edupageDirect!!.setHomeworksDoneBulk(accountId, homeworkIds, done).getOrThrow()
+        }
         val idsArray = org.json.JSONArray().apply { homeworkIds.forEach { put(it) } }
         val body = JSONObject().put("ids", idsArray).put("state", done).toString()
         val raw = api.putJson("/api/homeworks/done-bulk", body, token = token, accountId = accountId, callTimeoutSeconds = 45L)
@@ -517,6 +530,10 @@ class StudentRepositoryImpl(
     }
 
     override suspend fun markMessageRead(token: String, accountId: String, messageId: String): Result<Unit> = runCatching {
+        if (isEdupageDirectAccount(token, accountId)) {
+            edupageDirect!!.markMessageRead(accountId, messageId).getOrThrow()
+            return@runCatching Unit
+        }
         val encoded = URLEncoder.encode(messageId, "UTF-8")
         api.putJson("/api/messages/$encoded/read", "{}", token = token, accountId = accountId)
         Unit
@@ -527,6 +544,9 @@ class StudentRepositoryImpl(
         accountId: String,
         messageIds: List<String>
     ): Result<Int> = runCatching {
+        if (isEdupageDirectAccount(token, accountId)) {
+            return@runCatching edupageDirect!!.markMessagesReadBulk(accountId, messageIds).getOrThrow()
+        }
         val idsArray = org.json.JSONArray().apply { messageIds.forEach { put(it) } }
         val body = JSONObject().put("ids", idsArray).toString()
         val raw = api.putJson("/api/messages/read-bulk", body, token = token, accountId = accountId, callTimeoutSeconds = 45L)
@@ -534,6 +554,10 @@ class StudentRepositoryImpl(
     }
 
     override suspend fun confirmMessage(token: String, accountId: String, messageId: String): Result<Unit> = runCatching {
+        if (isEdupageDirectAccount(token, accountId)) {
+            edupageDirect!!.confirmMessage(accountId, messageId).getOrThrow()
+            return@runCatching Unit
+        }
         val encoded = URLEncoder.encode(messageId, "UTF-8")
         api.putJson("/api/messages/$encoded/confirm", "{}", token = token, accountId = accountId)
         Unit
@@ -544,6 +568,9 @@ class StudentRepositoryImpl(
         accountId: String,
         messageIds: List<String>
     ): Result<Int> = runCatching {
+        if (isEdupageDirectAccount(token, accountId)) {
+            return@runCatching edupageDirect!!.confirmMessagesBulk(accountId, messageIds).getOrThrow()
+        }
         val idsArray = org.json.JSONArray().apply { messageIds.forEach { put(it) } }
         val body = JSONObject().put("ids", idsArray).toString()
         val raw = api.putJson("/api/messages/confirm-bulk", body, token = token, accountId = accountId, callTimeoutSeconds = 45L)
@@ -551,16 +578,8 @@ class StudentRepositoryImpl(
     }
 
     override suspend fun fetchNoticeboard(token: String, accountId: String): Result<List<KomensMessage>> = runCatching {
-        if (edupageDirect != null) {
-            if (!edupageDirect.hasSession(accountId) && accountId.contains(".edupage.org", ignoreCase = true)) {
-                ensureEdupageDirectMigrated(token, accountId)
-            }
-            if (edupageDirect.hasSession(accountId)) {
-                val directResult = edupageDirect.fetchNoticeboard(accountId)
-                if (directResult.isSuccess) {
-                    return@runCatching directResult.getOrThrow()
-                }
-            }
+        if (isEdupageDirectAccount(token, accountId)) {
+            return@runCatching edupageDirect!!.fetchNoticeboard(accountId).getOrThrow()
         }
         val raw = api.getString("/api/komens/noticeboard", token = token, accountId = accountId).trim()
         withContext(Dispatchers.Default) {
@@ -578,6 +597,9 @@ class StudentRepositoryImpl(
     }
 
     override suspend fun fetchKomensMessageTypes(token: String, accountId: String): Result<List<KomensMessageTypeRaw>> = runCatching {
+        if (isEdupageDirectAccount(token, accountId)) {
+            return@runCatching edupageDirect!!.fetchKomensMessageTypes(accountId).getOrThrow()
+        }
         val raw = api.getString("/api/komens/message-types", token = token, accountId = accountId).trim()
         withContext(Dispatchers.Default) {
             if (raw.startsWith("[")) {
@@ -630,6 +652,10 @@ class StudentRepositoryImpl(
         recipientType: String,
         recipients: List<String>
     ): Result<Unit> = runCatching {
+        if (isEdupageDirectAccount(token, accountId)) {
+            edupageDirect!!.sendKomensMessage(accountId, title, text, recipients).getOrThrow()
+            return@runCatching Unit
+        }
         val arr = JSONArray()
         recipients.forEach { if (it.isNotBlank()) arr.put(it.trim()) }
         val body = JSONObject()
@@ -651,12 +677,7 @@ class StudentRepositoryImpl(
         suggestedName: String,
         suggestedMime: String
     ): Result<DownloadedAttachment> = runCatching {
-        val encoded = Uri.encode(attachmentId)
-        api.downloadStream(
-            path = "/api/komens/attachment/$encoded",
-            token = token,
-            accountId = accountId
-        ) { contentType, contentDisposition, stream ->
+        val writer: (String?, String?, java.io.InputStream) -> DownloadedAttachment = { contentType, contentDisposition, stream ->
             val rawName = suggestedName.trim().ifBlank {
                 parseContentDispositionFilename(contentDisposition) ?: "priloha"
             }
@@ -709,6 +730,16 @@ class StudentRepositoryImpl(
                 throw e
             }
         }
+        if (isEdupageDirectAccount(token, accountId)) {
+            return@runCatching edupageDirect!!.downloadAttachment(accountId, attachmentId, writer).getOrThrow()
+        }
+        val encoded = Uri.encode(attachmentId)
+        api.downloadStream(
+            path = "/api/komens/attachment/$encoded",
+            token = token,
+            accountId = accountId,
+            consumer = writer
+        )
     }
 
     private fun parseContentDispositionFilename(header: String?): String? {
@@ -726,6 +757,9 @@ class StudentRepositoryImpl(
     }
 
     override suspend fun fetchAbsenceDetails(token: String, accountId: String): Result<AbsenceDetailsResponse> = runCatching {
+        if (isEdupageDirectAccount(token, accountId)) {
+            return@runCatching edupageDirect!!.fetchAbsenceDetails(accountId).getOrThrow()
+        }
         api.get("/api/absence/details", AbsenceDetailsResponse.serializer(), token = token, accountId = accountId)
     }
 
@@ -810,6 +844,9 @@ class StudentRepositoryImpl(
         preferEdupage: Boolean
     ): Result<StravaParsedData> = runCatching {
         if (preferEdupage) {
+            if (isEdupageDirectAccount(token, accountId)) {
+                return@runCatching edupageDirect!!.fetchCanteenMenu(accountId).getOrThrow()
+            }
             val rawEdu = api.getString("/api/strava/edupage/menu", token = token, accountId = accountId)
             return@runCatching withContext(Dispatchers.Default) { parseStravaOrEdupageJson(rawEdu, isEdupage = true) }
         }
@@ -848,6 +885,10 @@ class StudentRepositoryImpl(
         edupageMetaJson: String,
         targetPocet: Int
     ): Result<Unit> = runCatching {
+        if (isEdupageDirectAccount(token, accountId)) {
+            edupageDirect!!.orderCanteenMeal(accountId, edupageMetaJson, targetPocet).getOrThrow()
+            return@runCatching Unit
+        }
         val meta = JSONObject(edupageMetaJson)
         val prevStav = meta.optString("stav", "")
         val prevObj = meta.optString("obj", "")
@@ -872,6 +913,10 @@ class StudentRepositoryImpl(
     }
 
     override fun streamHistory(token: String, accountId: String): Flow<HistorySubjectGroup> = channelFlow {
+        if (isEdupageDirectAccount(token, accountId)) {
+            edupageDirect!!.fetchHistory(accountId).getOrThrow().forEach { send(it) }
+            return@channelFlow
+        }
         api.streamLines("/api/themes", token = token, accountId = accountId) { line ->
             val group = parseHistoryLine(line)
             if (group != null) send(group)
@@ -879,6 +924,9 @@ class StudentRepositoryImpl(
     }
 
     override suspend fun fetchHistory(token: String, accountId: String): Result<List<HistorySubjectGroup>> = runCatching {
+        if (isEdupageDirectAccount(token, accountId)) {
+            return@runCatching edupageDirect!!.fetchHistory(accountId).getOrThrow()
+        }
         val groups = mutableListOf<HistorySubjectGroup>()
         api.streamLines("/api/themes", token = token, accountId = accountId) { line ->
             parseHistoryLine(line)?.let { groups.add(it) }
@@ -919,6 +967,10 @@ class StudentRepositoryImpl(
         periodFrom: Int?,
         periodTo: Int?
     ): Result<Unit> = runCatching {
+        if (isEdupageDirectAccount(token, accountId)) {
+            edupageDirect!!.submitAbsenceExcuse(accountId, dateFrom, dateTo, text, periodFrom, periodTo).getOrThrow()
+            return@runCatching Unit
+        }
         val bodyObj = JSONObject()
             .put("DateFrom", dateFrom)
             .put("DateTo", dateTo)
