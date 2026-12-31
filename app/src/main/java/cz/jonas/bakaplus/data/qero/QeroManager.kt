@@ -138,7 +138,7 @@ class QeroManager(
             }
             if (wsState == QeroWsState.CONNECTED) {
                 cancelAutoReconnect()
-            } else if (wsState == QeroWsState.DISCONNECTED && _state.value.isAuthenticated) {
+            } else if (wsState == QeroWsState.DISCONNECTED && _state.value.isAuthenticated && isAppInForeground) {
                 scheduleAutoReconnect()
             }
         },
@@ -393,6 +393,7 @@ class QeroManager(
     }
 
     private fun scheduleAutoReconnect() {
+        if (!isAppInForeground) return
         if (autoReconnectJob?.isActive == true) return
         autoReconnectJob = scope.launch {
             val backoffs = longArrayOf(5_000L, 10_000L, 20_000L, 30_000L)
@@ -446,14 +447,10 @@ class QeroManager(
     fun onAppBackgrounded() {
         isAppInForeground = false
         backgroundDisconnectJob?.cancel()
-        backgroundDisconnectJob = scope.launch {
-            // Brief grace period so quick app switches / pickers do not flap WebSocket
-            delay(4_000L)
-            if (!isAppInForeground) {
-                cancelAutoReconnect()
-                stomp.disconnect()
-            }
-        }
+        backgroundDisconnectJob = null
+        cancelAutoReconnect()
+        // Disconnect immediately so the server stops routing only via WebSocket and sends FCM pushes right away
+        stomp.disconnect()
     }
 
     fun onAppResumed() {
@@ -517,9 +514,11 @@ class QeroManager(
         offlineDebounceJob = null
         _state.update { it.copy(isOffline = false) }
         if (_state.value.isAuthenticated) {
-            stomp.resumeIfOnline()
-            if (_state.value.wsState == QeroWsState.DISCONNECTED) {
-                connectWs()
+            if (isAppInForeground) {
+                stomp.resumeIfOnline()
+                if (_state.value.wsState == QeroWsState.DISCONNECTED) {
+                    connectWs()
+                }
             }
         } else {
             if (pendingOnlineSync || _state.value.connectionError) {
@@ -2217,7 +2216,7 @@ class QeroManager(
     }
 
     private fun connectWs(forceReconnect: Boolean = false) {
-        if (currentToken.isBlank()) return
+        if (currentToken.isBlank() || !isAppInForeground) return
         if (forceReconnect) stomp.disconnect()
         val wsUrl = normalizeQeroHost(_state.value.apiHost)
             .replace(Regex("^http", RegexOption.IGNORE_CASE), "ws") + "/qero-websocket"
