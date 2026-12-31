@@ -1,16 +1,20 @@
-**Student+ v3.3.0:**
+**Student+ v3.4.0:**
 
 **Přidáno:**
-- Nastavitelná spodní lišta s drag-and-drop řazením, živým náhledem a cloud syncem
-- Skrývání stránek v Menu a jejich připínání do spodní lišty podržením dlaždice
+- Qero Chat – in-app výběr fotek a videí s dlaždicí pro vyfocení, odesláním souboru a fallbackem na systémovou galerii
+- Qero Chat – automatická komprese videí (720p H.264) a fotek (možnost poslat fotku v originální kvalitě do 15 MB), přehrávač streamů s náhledy videí a stahováním
+- Qero Chat – GIF picker a automatické přehrávání GIFů
+- Qero Chat – reakce pod bublinou zprávy s náhledem kdo reagoval po podržení, swipe doleva pro úpravu vlastní zprávy, přeposílání/sdílení/stahování příloh a řazení kontaktů podle poslední zprávy
+- Qero Chat – seskupené konverzační notifikace s profilovkou, rychlou odpovědí a akcí Přečteno, ztlumení konkrétního uživatele a odznak nepřečtených na šipce zpět
+- Úkoly a Komens – hromadné akce v ⋮ menu v hlavičce a přehledový řádek s počty položek
 
 **Vylepšeno:**
-- Výběr výchozí obrazovky podle záložek ve spodní liště
-- Lepší kontrast tmavého motivu na IPS displejích
-- Minimalistické přihlášení do jídelny bez zbytečného načítání
-- Čistší popisek Jídelny v Menu a přidaný popisek u nastavení Blur
+- Nové rozložení Qero hubu s horním panelem Qero účtu, oddělenou kartou kontaktu a kanálů, spodní ukotvenou lištou Lidé (vybraný kontakt jako squircle) a animovanými přechody
+- Qero Chat je nově výchozí v záložce Menu
 
 **Opraveno:**
-- Respektování výchozí obrazovky při spuštění i přepnutí účtu
-- Zbytečné přenačítání spojů při přepínání týdne rozvrhu
-- Probliknutí přihlášení Qero chatu při startu
+- Ukládání přečtených/potvrzených zpráv v Komens a stavu úkolů do lokální cache
+- Falešný offline stav po návratu do aplikace
+- Počítání úkolů pouze z aktuálního školního roku
+- Větší pole pro psaní zpráv v chatu
+- Ukotvení na spodek vlákna a odskakování scrollu při načítání zpráv v chatu
