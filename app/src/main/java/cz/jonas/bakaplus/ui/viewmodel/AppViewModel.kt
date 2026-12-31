@@ -399,15 +399,17 @@ class AppViewModel(
                 val notifId = cz.jonas.bakaplus.notifications.QeroNotificationHelper.notificationIdForChat(chatId)
                 val ts = cz.jonas.bakaplus.data.qero.QeroManager.parseQeroTimestampMs(notif.createdAt)
                     .takeIf { it > 0L } ?: System.currentTimeMillis()
-                cz.jonas.bakaplus.notifications.QeroNotificationHelper.showChatMessageNotification(
-                    context = studentApp,
-                    chatId = chatId,
-                    messageId = notif.messageId.orEmpty(),
-                    rawTitle = notif.title,
-                    body = notif.body.orEmpty(),
-                    timestampMs = ts,
-                    pendingIntent = cz.jonas.bakaplus.notifications.QeroNotificationHelper.buildContentPendingIntent(studentApp, chatId, notifId)
-                )
+                viewModelScope.launch(Dispatchers.IO) {
+                    cz.jonas.bakaplus.notifications.QeroNotificationHelper.showChatMessageNotification(
+                        context = studentApp,
+                        chatId = chatId,
+                        messageId = notif.messageId.orEmpty(),
+                        rawTitle = notif.title,
+                        body = notif.body.orEmpty(),
+                        timestampMs = ts,
+                        pendingIntent = cz.jonas.bakaplus.notifications.QeroNotificationHelper.buildContentPendingIntent(studentApp, chatId, notifId)
+                    )
+                }
             }
         }
     )

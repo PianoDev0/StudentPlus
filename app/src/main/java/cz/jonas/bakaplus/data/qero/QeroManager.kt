@@ -2228,9 +2228,11 @@ class QeroManager(
                     "chat_created" -> {
                         val chat = obj["chat"]?.let { runCatching { json.decodeFromJsonElement(QeroChat.serializer(), it) }.getOrNull() } ?: return
                         _state.update { s ->
-                            if (s.chats.any { it.id == chat.id }) s else s.copy(chats = s.chats + chat)
+                            val next = s.chats.map { if (it.id == chat.id) it else it }
+                            if (s.chats.any { it.id == chat.id }) s else s.copy(chats = next + chat)
                         }
                         syncMutedChatIds(_state.value.chats)
+                        syncChatAvatarCache(_state.value.contacts, _state.value.chats)
                         syncStompSubscriptions()
                     }
                     "chat_updated" -> {
@@ -2444,6 +2446,7 @@ class QeroManager(
             val nextSelected = ensureSelectedContact(list, s.chats, s.selectedContactId)
             s.copy(contacts = list, selectedContactId = nextSelected)
         }
+        syncChatAvatarCache(list, _state.value.chats)
         return list
     }
 
@@ -2476,6 +2479,7 @@ class QeroManager(
             )
         }
         syncMutedChatIds(list)
+        syncChatAvatarCache(_state.value.contacts, list)
         backfillLatestMessageTimestamps(list)
         return list
     }
@@ -2569,6 +2573,19 @@ class QeroManager(
             mutedContacts,
             mutedChats
         )
+    }
+
+    private fun syncChatAvatarCache(contacts: List<QeroContact>, chats: List<QeroChat>) {
+        if (chats.isEmpty()) return
+        val avatarByContact = contacts.associate { c ->
+            c.id to (if (c.deleted) "" else c.avatarUrl.orEmpty().trim())
+        }
+        val chatAvatarMap = HashMap<String, String>(chats.size)
+        for (ch in chats) {
+            val url = avatarByContact[ch.contactId].orEmpty()
+            if (url.isNotBlank()) chatAvatarMap[ch.id] = url
+        }
+        cz.jonas.bakaplus.notifications.QeroNotificationHelper.saveChatAvatarMap(settings.prefs, chatAvatarMap)
     }
 
     private fun markLocalChatNotificationsRead(chatId: String) {

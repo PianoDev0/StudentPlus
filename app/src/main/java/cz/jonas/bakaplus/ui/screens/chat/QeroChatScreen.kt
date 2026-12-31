@@ -2520,12 +2520,13 @@ private fun QeroThreadView(
     var previewPendingId by remember(chatId) { mutableStateOf<String?>(null) }
     var playingAttachment by remember(chatId) { mutableStateOf<QeroAttachment?>(null) }
     var riskyConfirmAttachment by remember(chatId) { mutableStateOf<QeroAttachment?>(null) }
+    var inspectingReactions by remember(chatId) { mutableStateOf<Pair<QeroMessage, String>?>(null) }
     var contextMenuState by remember(chatId) { mutableStateOf<ContextMenuState?>(null) }
     var showChannelBar by remember(chatId) { mutableStateOf(false) }
     var showOverflowMenu by remember(chatId) { mutableStateOf(false) }
     var isJumpingToMessage by remember(chatId) { mutableStateOf(false) }
     var highlightedMessageId by remember(chatId) { mutableStateOf<String?>(null) }
-    val anyThreadModalOpen = actionMessage != null || showAttachMenu || previewPendingId != null || contextMenuState != null || showChannelBar || showOverflowMenu || playingAttachment != null || riskyConfirmAttachment != null
+    val anyThreadModalOpen = actionMessage != null || showAttachMenu || previewPendingId != null || contextMenuState != null || showChannelBar || showOverflowMenu || playingAttachment != null || riskyConfirmAttachment != null || inspectingReactions != null
     LaunchedEffect(anyThreadModalOpen) {
         if (anyThreadModalOpen) {
             focusManager.clearFocus(force = true)
@@ -3621,10 +3622,17 @@ private fun QeroThreadView(
                                                     .clip(RoundedCornerShape(999.dp))
                                                     .background(pillBg, RoundedCornerShape(999.dp))
                                                     .border(1.dp, pillBorder, RoundedCornerShape(999.dp))
-                                                    .clickable(enabled = !isPending) {
-                                                        haptic("tick")
-                                                        manager.toggleReaction(chatId, msg.id, reaction.emoji)
-                                                    }
+                                                    .combinedClickable(
+                                                        enabled = !isPending,
+                                                        onClick = {
+                                                            haptic("tick")
+                                                            manager.toggleReaction(chatId, msg.id, reaction.emoji)
+                                                        },
+                                                        onLongClick = {
+                                                            haptic("medium")
+                                                            inspectingReactions = msg to reaction.emoji
+                                                        }
+                                                    )
                                                     .padding(horizontal = 7.dp, vertical = 2.5.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -4669,6 +4677,174 @@ private fun QeroThreadView(
             },
             onDismiss = { playingAttachment = null }
         )
+    }
+
+    OverlayBottomSheet(
+        show = inspectingReactions != null,
+        backgroundColor = sem.sheetBackground,
+        onDismissRequest = { inspectingReactions = null }
+    ) {
+        val req = inspectingReactions ?: return@OverlayBottomSheet
+        val liveMsg = messages.firstOrNull { it.id == req.first.id } ?: req.first
+        val reactions = liveMsg.reactions
+        LaunchedEffect(reactions.isEmpty()) {
+            if (reactions.isEmpty()) inspectingReactions = null
+        }
+        val selectedEmoji = req.second.takeIf { sel -> sel == "__all__" || reactions.any { it.emoji == sel } }
+            ?: reactions.firstOrNull()?.emoji.orEmpty()
+        val totalCount = reactions.sumOf { it.count.coerceAtLeast(it.userIds.size) }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("Reakce na zprávu", fontSize = 16.sp, fontWeight = FontWeight.Black)
+            if (reactions.isNotEmpty()) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    item(key = "all") {
+                        val active = selectedEmoji == "__all__"
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    if (active) sem.accentBlue.copy(alpha = 0.22f)
+                                    else MiuixTheme.colorScheme.surfaceContainerHigh
+                                )
+                                .border(
+                                    1.dp,
+                                    if (active) sem.accentBlue.copy(alpha = 0.65f) else Color.Transparent,
+                                    RoundedCornerShape(999.dp)
+                                )
+                                .clickable {
+                                    haptic("tick")
+                                    inspectingReactions = liveMsg to "__all__"
+                                }
+                                .padding(horizontal = 11.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "Vše · $totalCount",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (active) sem.accentBlue else MiuixTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                    items(reactions, key = { it.emoji }) { r ->
+                        val active = selectedEmoji == r.emoji
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    if (active) sem.accentBlue.copy(alpha = 0.22f)
+                                    else MiuixTheme.colorScheme.surfaceContainerHigh
+                                )
+                                .border(
+                                    1.dp,
+                                    if (active) sem.accentBlue.copy(alpha = 0.65f) else Color.Transparent,
+                                    RoundedCornerShape(999.dp)
+                                )
+                                .clickable {
+                                    haptic("tick")
+                                    inspectingReactions = liveMsg to r.emoji
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(r.emoji, fontSize = 13.sp)
+                            Text(
+                                text = r.count.toString(),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (active) sem.accentBlue else MiuixTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+
+            val rowsToShow = remember(reactions, selectedEmoji, myId, qero.contacts, qero.user) {
+                val filtered = if (selectedEmoji == "__all__") reactions else reactions.filter { it.emoji == selectedEmoji }
+                filtered.flatMap { r ->
+                    val ids = r.userIds.distinct().ifEmpty {
+                        if (r.reactedByMe && myId.isNotBlank()) listOf(myId) else emptyList()
+                    }
+                    if (ids.isNotEmpty()) {
+                        ids.map { uid -> Triple(r.emoji, uid, r.count) }
+                    } else {
+                        listOf(Triple(r.emoji, "", r.count))
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 280.dp)
+                    .verticalScroll(rememberScrollState(), overscrollEffect = null),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                rowsToShow.forEachIndexed { idx, (emoji, uid, count) ->
+                    val isMe = uid.isNotBlank() && uid == myId
+                    val c = if (!isMe && uid.isNotBlank()) qero.contacts.firstOrNull { it.id == uid } else null
+                    val displayName = when {
+                        isMe -> "Ty"
+                        c != null -> if (c.deleted) "Smazaný uživatel" else c.name
+                        uid.isBlank() -> if (count == 1) "1 uživatel" else "$count uživatelů"
+                        else -> contact?.name ?: "Uživatel"
+                    }
+                    val avatarUrl = when {
+                        isMe -> qero.user?.avatarUrl
+                        c != null && !c.deleted -> c.avatarUrl
+                        uid.isNotBlank() && contact?.id == uid && !contact.deleted -> contact.avatarUrl
+                        else -> null
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MiuixTheme.colorScheme.surfaceContainer)
+                            .border(1.dp, barBorder, RoundedCornerShape(12.dp))
+                            .clickable(enabled = isMe) {
+                                haptic("tick")
+                                manager.toggleReaction(chatId, liveMsg.id, emoji)
+                            }
+                            .padding(horizontal = 11.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        QeroAvatar(
+                            name = displayName,
+                            avatarUrl = avatarUrl,
+                            size = 32.dp,
+                            tint = sem.accentBlue
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = displayName,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (isMe) {
+                                Text(
+                                    text = "Klepnutím odebereš svou reakci",
+                                    fontSize = 10.5.sp,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                )
+                            }
+                        }
+                        Text(emoji, fontSize = 18.sp)
+                    }
+                }
+            }
+        }
     }
 
     OverlayBottomSheet(

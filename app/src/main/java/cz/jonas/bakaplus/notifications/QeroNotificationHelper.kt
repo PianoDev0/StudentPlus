@@ -4,12 +4,31 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
 import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
+import androidx.core.graphics.drawable.IconCompat
 import cz.jonas.bakaplus.R
+import cz.jonas.bakaplus.StudentNativeApp
+import cz.jonas.bakaplus.data.qero.DEFAULT_QERO_HOST
 import cz.jonas.bakaplus.ui.MainActivity
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 /**
  * Builds and updates stacked MessagingStyle conversation notifications for Qero Chat,
@@ -29,6 +48,126 @@ object QeroNotificationHelper {
     private const val QERO_ACCENT_COLOR = 0xFF2563EB.toInt()
     const val PREF_MUTED_CONTACTS = "qero_muted_contact_ids"
     const val PREF_MUTED_CHATS = "qero_muted_chat_ids"
+    const val PREF_CHAT_AVATARS = "qero_chat_avatars"
+    private const val AVATAR_SIZE_PX = 128
+
+    private val FALLBACK_AVATAR_COLORS = intArrayOf(
+        0xFF2563EB.toInt(),
+        0xFF7C3AED.toInt(),
+        0xFF0EA5E9.toInt(),
+        0xFF10B981.toInt(),
+        0xFFF59E0B.toInt(),
+        0xFFEC4899.toInt()
+    )
+
+    fun saveChatAvatarMap(prefs: android.content.SharedPreferences, map: Map<String, String>) {
+        val obj = JSONObject()
+        for ((k, v) in map) {
+            if (k.isNotBlank() && v.isNotBlank()) obj.put(k, v)
+        }
+        prefs.edit().putString(PREF_CHAT_AVATARS, obj.toString()).apply()
+    }
+
+    private fun lookupChatAvatarUrl(context: Context, chatId: String): String? {
+        if (chatId.isBlank()) return null
+        val prefs = context.applicationContext.getSharedPreferences("BakaPlusPrefs", Context.MODE_PRIVATE)
+        val raw = prefs.getString(PREF_CHAT_AVATARS, null)?.takeIf { it.isNotBlank() } ?: return null
+        val url = runCatching { JSONObject(raw).optString(chatId).trim() }.getOrNull().orEmpty()
+        if (url.isBlank()) return null
+        if (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)) {
+            return url
+        }
+        val uid = prefs.getString("activeUserId", "").orEmpty().trim()
+        val host = (if (uid.isNotEmpty()) prefs.getString("qero_host_$uid", null) else null)
+            ?: prefs.getString("qero_host", null)
+            ?: DEFAULT_QERO_HOST
+        val cleanHost = host.trim().trimEnd('/').removeSuffix("/v1").trimEnd('/')
+        return if (url.startsWith("/")) "$cleanHost$url" else "$cleanHost/$url"
+    }
+
+    private fun avatarCacheFile(context: Context, url: String): File {
+        val digest = MessageDigest.getInstance("SHA-256").digest(url.toByteArray(Charsets.UTF_8))
+        val hash = digest.take(16).joinToString("") { "%02x".format(it) }
+        val dir = File(context.cacheDir, "qero_notif_avatars").apply { mkdirs() }
+        return File(dir, "$hash.png")
+    }
+
+    private fun cropToCircle(src: Bitmap, sizePx: Int = AVATAR_SIZE_PX): Bitmap {
+        val side = minOf(src.width, src.height).coerceAtLeast(1)
+        val left = (src.width - side) / 2
+        val top = (src.height - side) / 2
+        val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val r = sizePx / 2f
+        canvas.drawARGB(0, 0, 0, 0)
+        canvas.drawCircle(r, r, r, paint)
+        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+        canvas.drawBitmap(src, Rect(left, top, left + side, top + side), Rect(0, 0, sizePx, sizePx), paint)
+        return out
+    }
+
+    private fun buildInitialAvatar(senderName: String): Bitmap {
+        val size = AVATAR_SIZE_PX
+        val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val bgColor = FALLBACK_AVATAR_COLORS[abs(senderName.hashCode()) % FALLBACK_AVATAR_COLORS.size]
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bgColor }
+        canvas.drawCircle(size / 2f, size / 2f, size / 2f, bgPaint)
+
+        val initial = senderName.trim().firstOrNull()?.uppercase() ?: "Q"
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = size * 0.46f
+            isFakeBoldText = true
+            textAlign = Paint.Align.CENTER
+        }
+        val baseline = size / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
+        canvas.drawText(initial, size / 2f, baseline, textPaint)
+        return out
+    }
+
+    private fun resolveAvatarBitmap(
+        context: Context,
+        chatId: String,
+        senderName: String,
+        allowNetwork: Boolean
+    ): Bitmap {
+        val url = lookupChatAvatarUrl(context, chatId)
+        if (!url.isNullOrBlank()) {
+            val file = avatarCacheFile(context, url)
+            if (file.exists() && file.length() > 0L) {
+                runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()?.let { return it }
+            }
+            if (allowNetwork) {
+                val downloaded = runCatching {
+                    val base = (context.applicationContext as? StudentNativeApp)?.httpClient ?: OkHttpClient()
+                    val client = base.newBuilder()
+                        .connectTimeout(3, TimeUnit.SECONDS)
+                        .readTimeout(4, TimeUnit.SECONDS)
+                        .callTimeout(5, TimeUnit.SECONDS)
+                        .build()
+                    val req = Request.Builder().url(url).get().build()
+                    client.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@use null
+                        val bytes = resp.body.bytes()
+                        if (bytes.isEmpty()) return@use null
+                        val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@use null
+                        val circled = cropToCircle(raw, AVATAR_SIZE_PX)
+                        if (circled !== raw) raw.recycle()
+                        FileOutputStream(file).use { it.write(circled.let { bmp ->
+                            val stream = java.io.ByteArrayOutputStream()
+                            bmp.compress(Bitmap.CompressFormat.PNG, 95, stream)
+                            stream.toByteArray()
+                        }) }
+                        circled
+                    }
+                }.getOrNull()
+                if (downloaded != null) return downloaded
+            }
+        }
+        return buildInitialAvatar(senderName)
+    }
 
     fun notificationIdForChat(chatId: String): Int = ("qero_chat_$chatId").hashCode()
 
@@ -146,7 +285,8 @@ object QeroNotificationHelper {
         timestampMs: Long,
         seenIds: List<String>,
         pendingIntent: PendingIntent,
-        onlyAlertOnce: Boolean
+        onlyAlertOnce: Boolean,
+        largeIcon: Bitmap? = null
     ) {
         val notifId = notificationIdForChat(chatId)
         val (_, conversationTitle) = parseConversationTitle(rawTitle)
@@ -157,7 +297,7 @@ object QeroNotificationHelper {
                 putStringArrayList(EXTRA_MSG_IDS, ArrayList(seenIds))
             }
         }
-        val notification = NotificationCompat.Builder(context, NotificationChannels.QERO)
+        val builder = NotificationCompat.Builder(context, NotificationChannels.QERO)
             .setSmallIcon(R.drawable.ic_stat_name)
             .setColor(QERO_ACCENT_COLOR)
             .setContentTitle(conversationTitle)
@@ -174,9 +314,10 @@ object QeroNotificationHelper {
             .addAction(buildMarkReadAction(context, chatId))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setExtras(extras)
-            .build()
-
-        nm.notify(notifId, notification)
+        if (largeIcon != null) {
+            builder.setLargeIcon(largeIcon)
+        }
+        nm.notify(notifId, builder.build())
     }
 
     fun showChatMessageNotification(
@@ -202,8 +343,13 @@ object QeroNotificationHelper {
         }
 
         val (senderName, conversationTitle) = parseConversationTitle(rawTitle)
+        val avatarBitmap = resolveAvatarBitmap(context, chatId, senderName, allowNetwork = true)
         val selfPerson = Person.Builder().setName("Já").build()
-        val senderPerson = Person.Builder().setName(senderName).setKey(senderName).build()
+        val senderPerson = Person.Builder()
+            .setName(senderName)
+            .setKey(senderName)
+            .setIcon(IconCompat.createWithBitmap(avatarBitmap))
+            .build()
 
         val previousStyle = existingNotif?.let {
             runCatching { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) }.getOrNull()
@@ -236,7 +382,8 @@ object QeroNotificationHelper {
             timestampMs = timestampMs,
             seenIds = seenIds,
             pendingIntent = pendingIntent,
-            onlyAlertOnce = false
+            onlyAlertOnce = false,
+            largeIcon = avatarBitmap
         )
     }
 
@@ -258,7 +405,8 @@ object QeroNotificationHelper {
         val rawTitle = existingNotif?.extras?.getString(EXTRA_RAW_TITLE)?.takeIf { it.isNotBlank() }
             ?: fallbackRawTitle.ifBlank { "Qero Chat" }
         val seenIds = existingNotif?.extras?.getStringArrayList(EXTRA_MSG_IDS).orEmpty()
-        val (_, conversationTitle) = parseConversationTitle(rawTitle)
+        val (senderName, conversationTitle) = parseConversationTitle(rawTitle)
+        val avatarBitmap = resolveAvatarBitmap(context, chatId, senderName, allowNetwork = false)
 
         val selfPerson = Person.Builder().setName("Já").build()
         val previousStyle = existingNotif?.let {
@@ -284,7 +432,8 @@ object QeroNotificationHelper {
             timestampMs = timestampMs,
             seenIds = seenIds,
             pendingIntent = buildContentPendingIntent(context, chatId, notifId),
-            onlyAlertOnce = true
+            onlyAlertOnce = true,
+            largeIcon = avatarBitmap
         )
     }
 
@@ -307,6 +456,8 @@ object QeroNotificationHelper {
         val rawTitle = existingNotif.extras?.getString(EXTRA_RAW_TITLE)?.takeIf { it.isNotBlank() }
             ?: fallbackRawTitle.ifBlank { "Qero Chat" }
         val seenIds = existingNotif.extras?.getStringArrayList(EXTRA_MSG_IDS).orEmpty()
+        val (senderName, _) = parseConversationTitle(rawTitle)
+        val avatarBitmap = resolveAvatarBitmap(context, chatId, senderName, allowNetwork = false)
         val latest = style.messages.lastOrNull()
         val latestText = latest?.text?.toString().orEmpty()
         val latestTs = latest?.timestamp ?: System.currentTimeMillis()
@@ -321,7 +472,8 @@ object QeroNotificationHelper {
             timestampMs = latestTs,
             seenIds = seenIds,
             pendingIntent = buildContentPendingIntent(context, chatId, notifId),
-            onlyAlertOnce = true
+            onlyAlertOnce = true,
+            largeIcon = avatarBitmap
         )
     }
 
