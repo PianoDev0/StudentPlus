@@ -6275,7 +6275,7 @@ private fun QeroPendingImagePreviewDialog(
     val sem = LocalStudentColors.current
     val uriString = attachment.localUri ?: return
     val isCompressible = QeroAttachmentCompressor.isCompressibleImageMime(attachment.contentType)
-    val origTooLarge = attachment.originalSizeBytes > QeroAttachmentCompressor.MAX_UPLOAD_BYTES
+    val origTooLarge = attachment.originalSizeBytes > QeroAttachmentCompressor.MAX_IMAGE_ORIGINAL_BYTES
     val sizeSummary = buildString {
         if (attachment.uploading) {
             append("Nahrávám…")

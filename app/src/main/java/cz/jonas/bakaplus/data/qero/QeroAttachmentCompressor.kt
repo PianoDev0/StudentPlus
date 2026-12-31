@@ -3,32 +3,67 @@ package cz.jonas.bakaplus.data.qero
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
+import androidx.annotation.OptIn
+import androidx.media3.common.Effect
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.Presentation
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.Effects
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.nio.ByteBuffer
 import java.util.Locale
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 data class PreparedAttachment(
-    val bytes: ByteArray,
+    val bytes: ByteArray? = null,
+    val file: File? = null,
     val fileName: String,
     val mimeType: String,
+    val sizeBytes: Long,
     val originalSizeBytes: Long,
-    val wasCompressed: Boolean
-)
+    val wasCompressed: Boolean,
+    val isTempFile: Boolean = false
+) {
+    fun deleteTempFile() {
+        if (isTempFile) {
+            runCatching { file?.delete() }
+        }
+    }
+}
 
 /**
- * Reads a picked document/image URI on the client, compresses large raster images
- * (downscaling to max 1920px, JPEG quality 82, stripping EXIF/GPS metadata),
- * and validates size/type limits before uploading.
+ * Prepares picked images, videos, and files on the client:
+ * - Compresses large raster images (max 1920px, JPEG q82, strips EXIF) unless originalQuality is enabled.
+ * - Compresses videos (> 6 MB or non-MP4) using hardware-accelerated Media3 Transformer (max 720p, H.264/AAC).
+ * - Streams videos from disk to avoid high memory usage during upload.
  */
 object QeroAttachmentCompressor {
 
-    const val MAX_UPLOAD_BYTES: Long = 15L * 1024L * 1024L
+    const val MAX_UPLOAD_BYTES: Long = 50L * 1024L * 1024L
+    const val MAX_IMAGE_ORIGINAL_BYTES: Long = 15L * 1024L * 1024L
     private const val MAX_IMAGE_DIM_PX = 1920
     private const val JPEG_QUALITY = 82
-    private const val MAX_RAW_READ_BYTES = 45L * 1024L * 1024L
+    private const val MAX_RAW_READ_BYTES = 55L * 1024L * 1024L
+    private const val VIDEO_COMPRESS_THRESHOLD_BYTES = 6L * 1024L * 1024L
+    private const val VIDEO_MAX_SHORT_SIDE_PX = 720
+    private const val VIDEO_TARGET_BITRATE_BPS = 1_800_000
 
     private val RISKY_EXTENSIONS = setOf(
         "html", "htm", "svg", "xml", "js", "mjs", "cjs",
@@ -37,73 +72,234 @@ object QeroAttachmentCompressor {
     )
     private val COMPRESSIBLE_IMAGE_MIMES = setOf("image/jpeg", "image/jpg", "image/png", "image/webp")
 
-    fun prepareForUpload(
+    suspend fun prepareForUpload(
         context: Context,
         uri: Uri,
         maxBytes: Long = MAX_UPLOAD_BYTES,
         originalQuality: Boolean = false
-    ): Result<PreparedAttachment> =
-        runCatching {
-            val resolver = context.contentResolver
-            val (rawName, rawMime) = peekMeta(context, uri)
+    ): Result<PreparedAttachment> = runCatching {
+        val (rawName, rawMime) = withContext(Dispatchers.IO) { peekMeta(context, uri) }
+        val declaredSize = withContext(Dispatchers.IO) { resolveSize(context, uri) }
 
-            val declaredSize = resolveSize(context, uri)
-            val isCompressibleImage = rawMime in COMPRESSIBLE_IMAGE_MIMES
-            if ((originalQuality || !isCompressibleImage) && declaredSize > maxBytes) {
-                error(
-                    if (originalQuality && isCompressibleImage) {
-                        "Originální obrázek je moc velký (max ${maxBytes / (1024 * 1024)} MB)."
-                    } else {
-                        "Soubor je moc velký (max ${maxBytes / (1024 * 1024)} MB)."
-                    }
+        val isVideo = isVideoMime(rawMime, rawName) && !isRiskyFile(rawName)
+        if (isVideo) {
+            return@runCatching prepareVideoForUpload(
+                context = context,
+                uri = uri,
+                rawName = rawName,
+                rawMime = rawMime,
+                declaredSize = declaredSize,
+                maxBytes = maxBytes
+            )
+        }
+
+        val isCompressibleImage = rawMime in COMPRESSIBLE_IMAGE_MIMES
+        val effectiveLimit = if (originalQuality && isCompressibleImage) {
+            minOf(maxBytes, MAX_IMAGE_ORIGINAL_BYTES)
+        } else {
+            maxBytes
+        }
+        if ((originalQuality || !isCompressibleImage) && declaredSize > effectiveLimit) {
+            error(
+                if (originalQuality && isCompressibleImage) {
+                    "Originální obrázek je moc velký (max ${effectiveLimit / (1024 * 1024)} MB)."
+                } else {
+                    "Soubor je moc velký (max ${effectiveLimit / (1024 * 1024)} MB)."
+                }
+            )
+        }
+        if (declaredSize > MAX_RAW_READ_BYTES) {
+            error("Soubor je příliš velký pro zpracování v aplikaci.")
+        }
+
+        val originalBytes = withContext(Dispatchers.IO) {
+            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        } ?: error("Soubor se nepodařilo přečíst.")
+        if (originalBytes.isEmpty()) {
+            error("Vybraný soubor je prázdný.")
+        }
+
+        val origSize = originalBytes.size.toLong()
+        if (isCompressibleImage && !originalQuality) {
+            val compressed = withContext(Dispatchers.IO) { compressImageBytes(originalBytes) }
+            if (compressed != null && compressed.size < originalBytes.size) {
+                if (compressed.size.toLong() > maxBytes) {
+                    error("Obrázek je i po zmenšení moc velký (max ${maxBytes / (1024 * 1024)} MB).")
+                }
+                val baseName = rawName.substringBeforeLast('.', rawName).ifBlank { "obrazek" }
+                return@runCatching PreparedAttachment(
+                    bytes = compressed,
+                    fileName = "$baseName.jpg",
+                    mimeType = "image/jpeg",
+                    sizeBytes = compressed.size.toLong(),
+                    originalSizeBytes = origSize,
+                    wasCompressed = true
                 )
             }
-            if (declaredSize > MAX_RAW_READ_BYTES) {
-                error("Soubor je příliš velký pro zpracování v aplikaci.")
-            }
+        }
 
-            val originalBytes = resolver.openInputStream(uri)?.use { it.readBytes() }
-                ?: error("Soubor se nepodařilo přečíst.")
-            if (originalBytes.isEmpty()) {
-                error("Vybraný soubor je prázdný.")
-            }
+        if (origSize > effectiveLimit) {
+            error(
+                if (originalQuality && isCompressibleImage) {
+                    "Originální obrázek je moc velký (max ${effectiveLimit / (1024 * 1024)} MB)."
+                } else {
+                    "Soubor je moc velký (max ${effectiveLimit / (1024 * 1024)} MB)."
+                }
+            )
+        }
 
-            val origSize = originalBytes.size.toLong()
-            if (isCompressibleImage && !originalQuality) {
-                val compressed = compressImageBytes(originalBytes)
-                if (compressed != null && compressed.size < originalBytes.size) {
-                    if (compressed.size.toLong() > maxBytes) {
-                        error("Obrázek je i po zmenšení moc velký (max ${maxBytes / (1024 * 1024)} MB).")
+        PreparedAttachment(
+            bytes = originalBytes,
+            fileName = rawName,
+            mimeType = if (rawMime == "image/jpg") "image/jpeg" else rawMime,
+            sizeBytes = origSize,
+            originalSizeBytes = origSize,
+            wasCompressed = false
+        )
+    }
+
+    private suspend fun prepareVideoForUpload(
+        context: Context,
+        uri: Uri,
+        rawName: String,
+        rawMime: String,
+        declaredSize: Long,
+        maxBytes: Long
+    ): PreparedAttachment {
+        val uploadDir = File(context.cacheDir, "qero_upload_tmp").apply { mkdirs() }
+        val baseName = rawName.substringBeforeLast('.', rawName).ifBlank { "video" }
+        val isMp4 = rawMime == "video/mp4" || rawName.lowercase(Locale.ROOT).endsWith(".mp4")
+        val shouldCompress = !isMp4 || declaredSize <= 0L || declaredSize > VIDEO_COMPRESS_THRESHOLD_BYTES
+
+        if (shouldCompress) {
+            val outFile = File(uploadDir, "cmp_${System.nanoTime()}.mp4")
+            val compressedOk = runCatching {
+                compressVideoWithTransformer(context, uri, outFile)
+            }.isSuccess && outFile.exists() && outFile.length() > 0L
+
+            if (compressedOk) {
+                val compressedSize = outFile.length()
+                val smallerOrFits = declaredSize <= 0L || compressedSize < declaredSize || declaredSize > maxBytes
+                if (smallerOrFits) {
+                    if (compressedSize > maxBytes) {
+                        outFile.delete()
+                        error("Video je i po kompresi moc velké (max ${maxBytes / (1024 * 1024)} MB).")
                     }
-                    val baseName = rawName.substringBeforeLast('.', rawName).ifBlank { "obrazek" }
-                    return@runCatching PreparedAttachment(
-                        bytes = compressed,
-                        fileName = "$baseName.jpg",
-                        mimeType = "image/jpeg",
-                        originalSizeBytes = origSize,
-                        wasCompressed = true
+                    return PreparedAttachment(
+                        file = outFile,
+                        fileName = "$baseName.mp4",
+                        mimeType = "video/mp4",
+                        sizeBytes = compressedSize,
+                        originalSizeBytes = if (declaredSize > 0L) declaredSize else compressedSize,
+                        wasCompressed = declaredSize <= 0L || compressedSize < declaredSize,
+                        isTempFile = true
                     )
                 }
             }
-
-            if (origSize > maxBytes) {
-                error(
-                    if (originalQuality && isCompressibleImage) {
-                        "Originální obrázek je moc velký (max ${maxBytes / (1024 * 1024)} MB)."
-                    } else {
-                        "Soubor je moc velký (max ${maxBytes / (1024 * 1024)} MB)."
-                    }
-                )
-            }
-
-            PreparedAttachment(
-                bytes = originalBytes,
-                fileName = rawName,
-                mimeType = if (rawMime == "image/jpg") "image/jpeg" else rawMime,
-                originalSizeBytes = origSize,
-                wasCompressed = false
-            )
+            runCatching { outFile.delete() }
         }
+
+        // Fallback or small MP4: copy stream directly to temp file without loading into RAM
+        if (declaredSize > maxBytes) {
+            error("Video je moc velké a komprese selhala (max ${maxBytes / (1024 * 1024)} MB).")
+        }
+        val rawCopy = withContext(Dispatchers.IO) {
+            val ext = rawName.substringAfterLast('.', "").lowercase(Locale.ROOT).ifBlank { "mp4" }
+            val temp = File(uploadDir, "raw_${System.nanoTime()}.$ext")
+            try {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    temp.outputStream().use { output -> input.copyTo(output, bufferSize = 32 * 1024) }
+                } ?: error("Video se nepodařilo přečíst.")
+                temp
+            } catch (e: Exception) {
+                temp.delete()
+                throw e
+            }
+        }
+        val actualSize = rawCopy.length()
+        if (actualSize <= 0L) {
+            rawCopy.delete()
+            error("Vybrané video je prázdné.")
+        }
+        if (actualSize > maxBytes) {
+            rawCopy.delete()
+            error("Video je moc velké (max ${maxBytes / (1024 * 1024)} MB).")
+        }
+        return PreparedAttachment(
+            file = rawCopy,
+            fileName = rawName,
+            mimeType = if (rawMime.startsWith("video/")) rawMime else "video/mp4",
+            sizeBytes = actualSize,
+            originalSizeBytes = actualSize,
+            wasCompressed = false,
+            isTempFile = true
+        )
+    }
+
+    @OptIn(UnstableApi::class)
+    private suspend fun compressVideoWithTransformer(
+        context: Context,
+        uri: Uri,
+        outputFile: File
+    ) {
+        val shortSide = withContext(Dispatchers.IO) {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, uri)
+                val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                if (w > 0 && h > 0) minOf(w, h) else 0
+            } catch (_: Exception) {
+                0
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }
+
+        val videoEffects: List<Effect> = if (shortSide > VIDEO_MAX_SHORT_SIDE_PX) {
+            listOf(Presentation.createForShortSide(VIDEO_MAX_SHORT_SIDE_PX))
+        } else {
+            emptyList()
+        }
+
+        withContext(Dispatchers.Main) {
+            suspendCancellableCoroutine<Unit> { cont ->
+                val encoderFactory = DefaultEncoderFactory.Builder(context)
+                    .setRequestedVideoEncoderSettings(
+                        VideoEncoderSettings.Builder()
+                            .setBitrate(VIDEO_TARGET_BITRATE_BPS)
+                            .build()
+                    )
+                    .build()
+                val transformer = Transformer.Builder(context)
+                    .setVideoMimeType(MimeTypes.VIDEO_H264)
+                    .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                    .setEncoderFactory(encoderFactory)
+                    .addListener(object : Transformer.Listener {
+                        override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                            if (cont.isActive) cont.resume(Unit)
+                        }
+
+                        override fun onError(
+                            composition: Composition,
+                            exportResult: ExportResult,
+                            exportException: ExportException
+                        ) {
+                            if (cont.isActive) cont.resumeWithException(exportException)
+                        }
+                    })
+                    .build()
+                val edited = EditedMediaItem.Builder(MediaItem.fromUri(uri))
+                    .setEffects(Effects(emptyList(), videoEffects))
+                    .build()
+                cont.invokeOnCancellation {
+                    transformer.cancel()
+                    runCatching { outputFile.delete() }
+                }
+                transformer.start(edited, outputFile.absolutePath)
+            }
+        }
+    }
 
     fun peekMeta(context: Context, uri: Uri): Pair<String, String> {
         val rawName = resolveDisplayName(context, uri)

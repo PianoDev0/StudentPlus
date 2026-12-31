@@ -41,6 +41,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.IOException
@@ -1339,7 +1340,7 @@ class QeroManager(
             .firstOrNull { it.localId == localId } ?: return
         if (current.originalQuality == originalQuality) return
         val uriStr = current.localUri ?: return
-        if (originalQuality && current.originalSizeBytes > QeroAttachmentCompressor.MAX_UPLOAD_BYTES) {
+        if (originalQuality && current.originalSizeBytes > QeroAttachmentCompressor.MAX_IMAGE_ORIGINAL_BYTES) {
             onToast("Originální obrázek přesahuje limit 15 MB.", true)
             return
         }
@@ -1384,23 +1385,23 @@ class QeroManager(
     ) {
         val tok = currentToken
         val job = scope.launch {
+            var prepared: PreparedAttachment? = null
             try {
-                val prepared = withContext(Dispatchers.IO) {
-                    QeroAttachmentCompressor.prepareForUpload(
-                        context = context,
-                        uri = uri,
-                        originalQuality = originalQuality
-                    ).getOrThrow()
-                }
+                prepared = QeroAttachmentCompressor.prepareForUpload(
+                    context = context,
+                    uri = uri,
+                    originalQuality = originalQuality
+                ).getOrThrow()
+                val readyPrepared = prepared
                 _state.update { s ->
                     val updated = s.pendingAttachmentsByChat[chatId].orEmpty().map {
                         if (it.localId == localId) {
                             it.copy(
-                                fileName = prepared.fileName,
-                                contentType = prepared.mimeType,
-                                sizeBytes = prepared.bytes.size.toLong(),
-                                originalSizeBytes = prepared.originalSizeBytes,
-                                wasCompressed = prepared.wasCompressed,
+                                fileName = readyPrepared.fileName,
+                                contentType = readyPrepared.mimeType,
+                                sizeBytes = readyPrepared.sizeBytes,
+                                originalSizeBytes = readyPrepared.originalSizeBytes,
+                                wasCompressed = readyPrepared.wasCompressed,
                                 originalQuality = originalQuality
                             )
                         } else it
@@ -1410,10 +1411,12 @@ class QeroManager(
 
                 val uploaded = withContext(Dispatchers.IO) {
                     val host = normalizeQeroHost(_state.value.apiHost)
-                    val mediaType = prepared.mimeType.ifBlank { "application/octet-stream" }.toMediaType()
+                    val mediaType = readyPrepared.mimeType.ifBlank { "application/octet-stream" }.toMediaType()
+                    val partBody = readyPrepared.file?.asRequestBody(mediaType)
+                        ?: (readyPrepared.bytes ?: ByteArray(0)).toRequestBody(mediaType)
                     val body = MultipartBody.Builder()
                         .setType(MultipartBody.FORM)
-                        .addFormDataPart("file", prepared.fileName, prepared.bytes.toRequestBody(mediaType))
+                        .addFormDataPart("file", readyPrepared.fileName, partBody)
                         .build()
                     val req = Request.Builder()
                         .url("$host/v1/conversations/$chatId/attachments")
@@ -1422,9 +1425,9 @@ class QeroManager(
                         .build()
                     try {
                         qeroHttpClient.newBuilder()
-                            .writeTimeout(60, TimeUnit.SECONDS)
-                            .readTimeout(45, TimeUnit.SECONDS)
-                            .callTimeout(90, TimeUnit.SECONDS)
+                            .writeTimeout(180, TimeUnit.SECONDS)
+                            .readTimeout(60, TimeUnit.SECONDS)
+                            .callTimeout(240, TimeUnit.SECONDS)
                             .build()
                             .newCall(req).execute().use { resp ->
                                 val raw = resp.body.string()
@@ -1453,7 +1456,7 @@ class QeroManager(
                                 uploading = false,
                                 uploaded = uploaded,
                                 sizeBytes = uploaded.sizeBytes,
-                                originalSizeBytes = prepared.originalSizeBytes,
+                                originalSizeBytes = readyPrepared.originalSizeBytes,
                                 fileName = uploaded.fileName,
                                 contentType = uploaded.contentType
                             )
@@ -1476,6 +1479,7 @@ class QeroManager(
                 }
                 onToast(e.message ?: "Nahrání souboru selhalo.", true)
             } finally {
+                prepared?.deleteTempFile()
                 pendingUploadJobs.remove(localId)
             }
         }
