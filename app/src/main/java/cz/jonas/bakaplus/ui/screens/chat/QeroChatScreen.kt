@@ -2441,6 +2441,8 @@ private fun QeroThreadView(
     val density = LocalDensity.current
     val replyTriggerPx = remember(density) { with(density) { 58.dp.toPx() } }
     val replyMaxPx = remember(density) { with(density) { 86.dp.toPx() } }
+    val editTriggerPx = remember(density) { with(density) { 92.dp.toPx() } }
+    val editMaxPx = remember(density) { with(density) { 116.dp.toPx() } }
     val replyIconStartPx = remember(density) { with(density) { 18.dp.toPx() } }
     val composerFocusRequester = remember { FocusRequester() }
     val chat = qero.activeChat ?: return
@@ -2921,8 +2923,10 @@ private fun QeroThreadView(
 
                         val isPending = msg.id.startsWith("pending-")
                         val canSwipeReply = !isPending && contact?.isDisabled != true
+                        val canSwipeEdit = canSwipeReply && isMine && msg.text.isNotBlank()
                         val swipeOffset = remember(msg.id) { Animatable(0f) }
                         val swipeArmed = remember(msg.id) { mutableStateOf(false) }
+                        val editSwipeArmed = remember(msg.id) { mutableStateOf(false) }
 
                         val isTargetSelected = replyTarget?.id == msg.id || editTarget?.id == msg.id
                         val isHighlighted = highlightedMessageId == msg.id
@@ -2951,14 +2955,15 @@ private fun QeroThreadView(
                                         drawRect(color = bar, size = Size(3.dp.toPx(), size.height))
                                     }
                                 }
-                                .pointerInput(msg.id, canSwipeReply) {
+                                .pointerInput(msg.id, canSwipeReply, canSwipeEdit) {
                                     if (!canSwipeReply) return@pointerInput
                                     detectHorizontalDragGestures(
                                         onHorizontalDrag = { change, dragAmount ->
                                             val cur = swipeOffset.value
-                                            if (dragAmount > 0f || cur > 0f) {
+                                            val rawNext = cur + dragAmount
+                                            if (rawNext > 0f || cur > 0f) {
+                                                // Swipe right -> Reply
                                                 change.consume()
-                                                val rawNext = cur + dragAmount
                                                 val damped = when {
                                                     rawNext <= 0f -> 0f
                                                     rawNext <= replyTriggerPx -> rawNext
@@ -2974,15 +2979,45 @@ private fun QeroThreadView(
                                                 } else if (!crossed && swipeArmed.value) {
                                                     swipeArmed.value = false
                                                 }
+                                                editSwipeArmed.value = false
                                                 scope.launch { swipeOffset.snapTo(damped) }
+                                            } else if (canSwipeEdit && (rawNext < 0f || cur < 0f)) {
+                                                // Longer swipe left -> Edit own message
+                                                change.consume()
+                                                val mag = -rawNext
+                                                val dampedMag = when {
+                                                    mag <= 0f -> 0f
+                                                    mag <= editTriggerPx -> mag
+                                                    else -> {
+                                                        val over = mag - editTriggerPx
+                                                        (editTriggerPx + over * 0.24f).coerceAtMost(editMaxPx)
+                                                    }
+                                                }
+                                                val crossed = dampedMag >= editTriggerPx
+                                                if (crossed && !editSwipeArmed.value) {
+                                                    editSwipeArmed.value = true
+                                                    haptic("tick")
+                                                } else if (!crossed && editSwipeArmed.value) {
+                                                    editSwipeArmed.value = false
+                                                }
+                                                swipeArmed.value = false
+                                                scope.launch { swipeOffset.snapTo(-dampedMag) }
                                             }
                                         },
                                         onDragEnd = {
                                             val shouldReply = swipeOffset.value >= replyTriggerPx
+                                            val shouldEdit = canSwipeEdit && swipeOffset.value <= -editTriggerPx
                                             swipeArmed.value = false
+                                            editSwipeArmed.value = false
                                             if (shouldReply) {
                                                 replyTarget = msg
                                                 editTarget = null
+                                                runCatching { composerFocusRequester.requestFocus() }
+                                                keyboardController?.show()
+                                            } else if (shouldEdit) {
+                                                editTarget = msg
+                                                replyTarget = null
+                                                draft = msg.text
                                                 runCatching { composerFocusRequester.requestFocus() }
                                                 keyboardController?.show()
                                             }
@@ -2998,6 +3033,7 @@ private fun QeroThreadView(
                                         },
                                         onDragCancel = {
                                             swipeArmed.value = false
+                                            editSwipeArmed.value = false
                                             scope.launch {
                                                 swipeOffset.animateTo(
                                                     targetValue = 0f,
@@ -3040,6 +3076,39 @@ private fun QeroThreadView(
                                         imageVector = Icons.AutoMirrored.Rounded.Reply,
                                         contentDescription = "Odpovědět",
                                         tint = if (swipeArmed.value) Color.White else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            if (canSwipeEdit) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterEnd)
+                                        .padding(end = 14.dp)
+                                        .size(32.dp)
+                                        .graphicsLayer {
+                                            val progress = (-swipeOffset.value / editTriggerPx).coerceIn(0f, 1.18f)
+                                            alpha = progress.coerceIn(0f, 1f)
+                                            val s = (0.55f + progress * 0.45f).coerceAtMost(1.12f)
+                                            scaleX = s
+                                            scaleY = s
+                                            translationX = (1f - progress.coerceIn(0f, 1f)) * replyIconStartPx
+                                        }
+                                        .background(
+                                            if (editSwipeArmed.value) sem.accentBlue else MiuixTheme.colorScheme.surfaceContainerHigh,
+                                            CircleShape
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (editSwipeArmed.value) sem.accentBlue else barBorder,
+                                            CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = "Upravit",
+                                        tint = if (editSwipeArmed.value) Color.White else MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
