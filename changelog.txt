@@ -1,8 +1,9 @@
-**Student+ v3.4.2:**
+**Student+ v3.4.3:**
 
 **Vylepšeno:**
-- Viditelné živé rozmazání pod horními lištami napříč aplikací i v Qero hubu
+- Plynulý přechod pružinou mezi všemi záložkami i podzáložkami
+- Hlavičky a spodní přepínače jezdí při swipu přímo se stránkou
+- Přednačtení záložek na pozadí pro plynulý skok z Přehledu do Menu
 
 **Opraveno:**
-- Automatické obnovení EduPage relace při jejím vypršení
-- Nechtěné přeskočení na Qero při swipu mezi podzáložkami (např. směrem na Výpis známek)
+- Odpolední bloky v EduPage se už neoznačují jako 0. hodina
