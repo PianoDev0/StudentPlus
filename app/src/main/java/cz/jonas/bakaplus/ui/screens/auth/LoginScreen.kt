@@ -1267,7 +1267,7 @@ fun LoginScreen(
                                     color = primaryColor.copy(alpha = 0.8f),
                                     textDecoration = TextDecoration.Underline,
                                     modifier = Modifier.clickable {
-                                        runCatching { uriHandler.openUri("https://baka.hyperlandia.cz/terms") }
+                                        runCatching { uriHandler.openUri("https://studentplus.cz/terms") }
                                     }
                                 )
                                 Text(

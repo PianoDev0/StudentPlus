@@ -306,7 +306,7 @@ class BffApiClient(
         if (path.startsWith("http")) path else "$baseUrl${if (path.startsWith("/")) path else "/$path"}"
 
     companion object {
-        const val DEFAULT_BASE_URL = "https://bakaapi.hyperlandia.cz"
+        const val DEFAULT_BASE_URL = "https://api.studentplus.cz"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }
 }

@@ -1712,7 +1712,7 @@ private fun QeroTurnstileWidget(
                 if (state.first != html) {
                     view.tag = Pair(html, resetNonce)
                     view.loadDataWithBaseURL(
-                        "https://baka.hyperlandia.cz/",
+                        "https://studentplus.cz/",
                         html,
                         "text/html",
                         "UTF-8",

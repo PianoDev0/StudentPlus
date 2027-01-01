@@ -1,10 +1,4 @@
-**Student+ v3.4.3:**
+**Student+ v3.4.4:**
 
-**Vylepšeno:**
-- Plynulý přechod pružinou mezi všemi záložkami i podzáložkami
-- Hlavičky a spodní přepínače jezdí při swipu přímo se stránkou
-- Přednačtení záložek na pozadí pro plynulý skok z Přehledu do Menu
-
-**Opraveno:**
-- Odpolední bloky v EduPage se už neoznačují jako 0. hodina
-- Rozvrh už nevypadá jako šachovnice, pokud jsou stejné hodiny v jiný čas
+**Změněno:**
+Aplikace přesměrována na nové api

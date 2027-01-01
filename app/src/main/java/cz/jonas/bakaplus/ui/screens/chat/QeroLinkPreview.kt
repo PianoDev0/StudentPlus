@@ -438,7 +438,7 @@ private fun QeroYoutubePlayerDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val playerOrigin = "https://baka.hyperlandia.cz"
+    val playerOrigin = "https://studentplus.cz"
     val embedUrl = remember(videoId) {
         "https://www.youtube-nocookie.com/embed/$videoId?autoplay=1&playsinline=1&rel=0&modestbranding=1&origin=$playerOrigin"
     }

@@ -21,7 +21,7 @@ Nyní **kompletně přepsan**á do **nativního jazyka Kotlin**.
 ---
 ##  Stažení
 
-Nejnovější verzi pro **Android (.apk)** si můžete stáhnout z **[Webu](https://baka.hyperlandia.cz/download)**.
+Nejnovější verzi pro **Android (.apk)** si můžete stáhnout z **[Webu](https://studentplus.cz/)**.
 
 ---
 ## Licence
