@@ -60,25 +60,46 @@ class StudentRepositoryImpl(
     private val edupageMigrationLocks = ConcurrentHashMap<String, Mutex>()
 
     override suspend fun getSchools(): Result<List<SchoolInfo>> = runCatching {
+        val cacheTtlMs = 24L * 60L * 60L * 1000L
+        val now = System.currentTimeMillis()
+        val cachedAt = runCatching { cache.read("schools_ts")?.toLongOrNull() }.getOrNull() ?: 0L
         val raw = runCatching { cache.read("schools") }.getOrNull()
-        if (!raw.isNullOrBlank()) {
-            val cached = withContext(Dispatchers.Default) {
-                runCatching { json.decodeFromString(ListSerializer(SchoolInfo.serializer()), raw) }.getOrNull()
+        val cached = if (!raw.isNullOrBlank()) {
+            withContext(Dispatchers.Default) {
+                runCatching {
+                    json.decodeFromString(ListSerializer(SchoolInfo.serializer()), raw)
+                        .map { if (it.id.isBlank()) it.copy(id = it.url) else it }
+                }.getOrNull()
             }
-            // Never trust an empty/corrupt cache (server may have returned [] while its index was still building)
-            if (!cached.isNullOrEmpty() && cached.any { it.name.isNotBlank() }) return@runCatching cached
+        } else null
+
+        val hasValidCache = !cached.isNullOrEmpty() && cached.any { it.name.isNotBlank() }
+        if (hasValidCache && (now - cachedAt) < cacheTtlMs) {
+            return@runCatching cached!!
         }
-        val remoteRaw = api.getString("/api/schools")
-        val remote = withContext(Dispatchers.Default) {
-            json.decodeFromString(ListSerializer(SchoolInfo.serializer()), remoteRaw)
-        }
-        if (remote.isNotEmpty()) {
-            withContext(Dispatchers.IO) {
-                runCatching { cache.write("schools", remoteRaw) }
+
+        val remoteResult = runCatching {
+            val remoteRaw = api.getString("/api/schools")
+            val remote = withContext(Dispatchers.Default) {
+                json.decodeFromString(ListSerializer(SchoolInfo.serializer()), remoteRaw)
+                    .map { if (it.id.isBlank()) it.copy(id = it.url) else it }
             }
+            if (remote.isNotEmpty() && remote.any { it.name.isNotBlank() }) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        cache.write("schools", remoteRaw)
+                        cache.write("schools_ts", now.toString())
+                    }
+                }
+            }
+            remote
         }
-        remote
+
+        remoteResult.getOrElse { err ->
+            if (hasValidCache) cached!! else throw err
+        }
     }
+
 
     override suspend fun getLegalTerms(): Result<LegalTermsDocument> = runCatching {
         val raw = api.getString("/api/legal/terms")
