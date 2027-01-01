@@ -62,17 +62,22 @@ class StudentRepositoryImpl(
     override suspend fun getSchools(): Result<List<SchoolInfo>> = runCatching {
         val raw = runCatching { cache.read("schools") }.getOrNull()
         if (!raw.isNullOrBlank()) {
-            return@runCatching withContext(Dispatchers.Default) {
-                json.decodeFromString(ListSerializer(SchoolInfo.serializer()), raw)
+            val cached = withContext(Dispatchers.Default) {
+                runCatching { json.decodeFromString(ListSerializer(SchoolInfo.serializer()), raw) }.getOrNull()
             }
+            // Never trust an empty/corrupt cache (server may have returned [] while its index was still building)
+            if (!cached.isNullOrEmpty()) return@runCatching cached
         }
         val remoteRaw = api.getString("/api/schools")
-        withContext(Dispatchers.IO) {
-            runCatching { cache.write("schools", remoteRaw) }
-        }
-        withContext(Dispatchers.Default) {
+        val remote = withContext(Dispatchers.Default) {
             json.decodeFromString(ListSerializer(SchoolInfo.serializer()), remoteRaw)
         }
+        if (remote.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                runCatching { cache.write("schools", remoteRaw) }
+            }
+        }
+        remote
     }
 
     override suspend fun getLegalTerms(): Result<LegalTermsDocument> = runCatching {
