@@ -164,7 +164,7 @@ fun LoginScreen(
         if (q.length < 2) emptyList()
         else uiState.schools.filter {
             matchesSearch(q, it.name, it.city, it.url)
-        }.take(20)
+        }.distinctBy { it.url.trim().trimEnd('/').lowercase().ifBlank { it.name } }.take(20)
     }
 
     val surfaceBg = if (isDark) Color(0xFF121215) else Color.White
