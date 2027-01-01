@@ -81,6 +81,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -228,6 +229,11 @@ fun MainScreen(
         visibleSlots.flatMap { slot ->
             (0 until slot.subTabCount()).map { sub -> NavPageEntry(slot.id, sub) }
         }
+    }
+    val slotRanges = remember(navPages) {
+        navPages.withIndex()
+            .groupBy({ it.value.slotId }, { it.index })
+            .mapValues { (_, idxs) -> idxs.min()..idxs.max() }
     }
     val slotById = remember { NavSlot.entries.associateBy { it.id } }
     val lastSubTabBySlot = remember { mutableStateMapOf<String, Int>() }
@@ -392,11 +398,12 @@ fun MainScreen(
             snapAnimationSpec = PagerNavigationSpringSpec
         )
         val beyondPageCount = rememberStagedBeyondPageCount(
-            maxBeyond = 2,
+            maxBeyond = (navPages.size - 1).coerceAtLeast(2),
+            stepDelayMs = 110L,
             paused = mainPagerState.isNavigating || pagerState.isScrollInProgress
         )
         mainPagerState.precomposedBeyondCount = beyondPageCount
-        val minDeliberateVelocityPx = remember(density) { with(density) { 220.dp.toPx() } }
+        val minDeliberateVelocityPx = remember(density) { with(density) { 140.dp.toPx() } }
         val deliberateFling = remember(baseFling, pagerState, minDeliberateVelocityPx) {
             object : TargetedFlingBehavior {
                 override suspend fun ScrollScope.performFling(
@@ -404,7 +411,7 @@ fun MainScreen(
                     onRemainingDistanceUpdated: (Float) -> Unit
                 ): Float {
                     val frac = abs(pagerState.currentPageOffsetFraction)
-                    val effectiveVel = if (abs(initialVelocity) < minDeliberateVelocityPx && frac < 0.22f) {
+                    val effectiveVel = if (abs(initialVelocity) < minDeliberateVelocityPx && frac < 0.18f) {
                         0f
                     } else {
                         initialVelocity
@@ -723,6 +730,11 @@ fun MainScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
+                            .clipToBounds()
+                    ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
                             .trackActiveTouches { delta ->
                                 activeTouchCount = (activeTouchCount + delta).coerceAtLeast(0)
                                 if (delta > 0) {
@@ -922,78 +934,122 @@ fun MainScreen(
                             }
                         }
                     }
-                }
-                // Stationary per-slot chrome (SubNavPillBar + blurred search headers + sheets)
-                // stays rock-solid while swiping between sub-tabs of the same main tab.
+                // Per-slot chrome (SubNavPillBar + blurred search headers) stays 100% stationary
+                // when swiping sub-tabs inside the same main tab, and slides 1:1 with the page
+                // when crossing between different main tabs.
                 val needsSchoolLinkOverlay = uiState.isBootstrapped &&
                     !uiState.isLoading &&
                     !uiState.isGuest &&
                     uiState.linkedAccounts.isEmpty()
-                if (!isInMenuSubview) {
-                    val chromeStartPad = if (windowLayout.isExpandedWidth) 77.dp else 0.dp
-                    Box(modifier = Modifier.fillMaxSize().padding(start = chromeStartPad)) {
-                        when (activeSlot) {
-                            NavSlot.MARKS -> if (!needsSchoolLinkOverlay) {
-                                MarksTabChrome(
-                                    state = marksTabState,
-                                    activeSubTab = activeEntry.subTab,
-                                    onSelectSubTab = { sub -> onSelectSubTab(NavSlot.MARKS, sub) },
-                                    uiState = uiState,
-                                    bottomPadding = contentBottomPad,
-                                    onSetCustomWeight = viewModel::setCustomMarkWeight,
-                                    onTogglePrivacyBlur = viewModel::togglePrivacyBlurPeek,
-                                    onConsumeDeepLink = viewModel::consumeDeepLink,
-                                    onToast = viewModel::notifyToast
-                                )
-                            }
-                            NavSlot.HOMEWORKS -> if (!needsSchoolLinkOverlay) {
-                                HomeworksTabChrome(
-                                    state = homeworksTabState,
-                                    activeSubTab = activeEntry.subTab,
-                                    onSelectSubTab = { sub -> onSelectSubTab(NavSlot.HOMEWORKS, sub) },
-                                    uiState = uiState,
-                                    bottomPadding = contentBottomPad,
-                                    blurBackdrop = blurBackdrop
-                                )
-                            }
-                            NavSlot.KOMENS -> if (!needsSchoolLinkOverlay) {
-                                KomensTabChrome(
-                                    state = komensTabState,
-                                    activeSubTab = activeEntry.subTab,
-                                    onSelectSubTab = { sub -> onSelectSubTab(NavSlot.KOMENS, sub) },
-                                    uiState = uiState,
-                                    viewModel = viewModel,
-                                    bottomPadding = contentBottomPad,
-                                    blurBackdrop = blurBackdrop
-                                )
-                            }
-                            NavSlot.ABSENCE -> if (!needsSchoolLinkOverlay) {
-                                AbsenceTabChrome(
-                                    activeSubTab = activeEntry.subTab,
-                                    onSelectSubTab = { sub -> onSelectSubTab(NavSlot.ABSENCE, sub) },
-                                    uiState = uiState,
-                                    viewModel = viewModel,
-                                    bottomPadding = contentBottomPad
-                                )
-                            }
-                            NavSlot.OMLUVENKY -> if (!needsSchoolLinkOverlay) {
-                                OmluvenkyTabChrome(
-                                    activeSubTab = activeEntry.subTab,
-                                    onSelectSubTab = { sub -> onSelectSubTab(NavSlot.OMLUVENKY, sub) },
-                                    uiState = uiState,
-                                    viewModel = viewModel,
-                                    bottomPadding = contentBottomPad
-                                )
-                            }
-                            NavSlot.TRANSIT -> TransitTabChrome(
-                                activeSubTab = activeEntry.subTab,
-                                onSelectSubTab = { sub -> onSelectSubTab(NavSlot.TRANSIT, sub) },
-                                uiState = uiState,
-                                viewModel = viewModel,
-                                bottomPadding = contentBottomPad
-                            )
-                            else -> Unit
+                val visibleChromeSlots by remember(visibleSlots, slotRanges, pagerState) {
+                    derivedStateOf {
+                        val pos = pagerState.currentPage + pagerState.currentPageOffsetFraction
+                        visibleSlots.filter { slot ->
+                            val range = slotRanges[slot.id] ?: return@filter false
+                            slot.subTabCount() > 1 && pos > range.first - 1f && pos < range.last + 1f
                         }
+                    }
+                }
+                if (!isInMenuSubview) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        for (slot in visibleChromeSlots) {
+                            val range = slotRanges[slot.id] ?: continue
+                            key(slot.id) {
+                                val isSlotActive = slot == activeSlot
+                                val slotSlideModifier = Modifier.graphicsLayer {
+                                    val pos = pagerState.currentPage + pagerState.currentPageOffsetFraction
+                                    val offsetPages = when {
+                                        pos < range.first -> range.first - pos
+                                        pos > range.last -> range.last - pos
+                                        else -> 0f
+                                    }
+                                    translationX = offsetPages * size.width
+                                }
+                                val slotSubTab = if (isSlotActive) {
+                                    activeEntry.subTab
+                                } else if (mainPagerState.selectedPage < range.first) {
+                                    0
+                                } else {
+                                    range.last - range.first
+                                }
+                                when (slot) {
+                                    NavSlot.MARKS -> if (!needsSchoolLinkOverlay) {
+                                        MarksTabChrome(
+                                            state = marksTabState,
+                                            activeSubTab = slotSubTab,
+                                            onSelectSubTab = { sub -> onSelectSubTab(NavSlot.MARKS, sub) },
+                                            uiState = uiState,
+                                            bottomPadding = contentBottomPad,
+                                            onSetCustomWeight = viewModel::setCustomMarkWeight,
+                                            onTogglePrivacyBlur = viewModel::togglePrivacyBlurPeek,
+                                            onConsumeDeepLink = viewModel::consumeDeepLink,
+                                            onToast = viewModel::notifyToast,
+                                            chromeModifier = slotSlideModifier,
+                                            isActiveSlot = isSlotActive
+                                        )
+                                    }
+                                    NavSlot.HOMEWORKS -> if (!needsSchoolLinkOverlay) {
+                                        HomeworksTabChrome(
+                                            state = homeworksTabState,
+                                            activeSubTab = slotSubTab,
+                                            onSelectSubTab = { sub -> onSelectSubTab(NavSlot.HOMEWORKS, sub) },
+                                            uiState = uiState,
+                                            bottomPadding = contentBottomPad,
+                                            blurBackdrop = blurBackdrop,
+                                            chromeModifier = slotSlideModifier,
+                                            isActiveSlot = isSlotActive
+                                        )
+                                    }
+                                    NavSlot.KOMENS -> if (!needsSchoolLinkOverlay) {
+                                        KomensTabChrome(
+                                            state = komensTabState,
+                                            activeSubTab = slotSubTab,
+                                            onSelectSubTab = { sub -> onSelectSubTab(NavSlot.KOMENS, sub) },
+                                            uiState = uiState,
+                                            viewModel = viewModel,
+                                            bottomPadding = contentBottomPad,
+                                            blurBackdrop = blurBackdrop,
+                                            chromeModifier = slotSlideModifier,
+                                            isActiveSlot = isSlotActive
+                                        )
+                                    }
+                                    NavSlot.ABSENCE -> if (!needsSchoolLinkOverlay) {
+                                        AbsenceTabChrome(
+                                            activeSubTab = slotSubTab,
+                                            onSelectSubTab = { sub -> onSelectSubTab(NavSlot.ABSENCE, sub) },
+                                            uiState = uiState,
+                                            viewModel = viewModel,
+                                            bottomPadding = contentBottomPad,
+                                            chromeModifier = slotSlideModifier,
+                                            isActiveSlot = isSlotActive
+                                        )
+                                    }
+                                    NavSlot.OMLUVENKY -> if (!needsSchoolLinkOverlay) {
+                                        OmluvenkyTabChrome(
+                                            activeSubTab = slotSubTab,
+                                            onSelectSubTab = { sub -> onSelectSubTab(NavSlot.OMLUVENKY, sub) },
+                                            uiState = uiState,
+                                            viewModel = viewModel,
+                                            bottomPadding = contentBottomPad,
+                                            chromeModifier = slotSlideModifier,
+                                            isActiveSlot = isSlotActive
+                                        )
+                                    }
+                                    NavSlot.TRANSIT -> TransitTabChrome(
+                                        activeSubTab = slotSubTab,
+                                        onSelectSubTab = { sub -> onSelectSubTab(NavSlot.TRANSIT, sub) },
+                                        uiState = uiState,
+                                        viewModel = viewModel,
+                                        bottomPadding = contentBottomPad,
+                                        chromeModifier = slotSlideModifier,
+                                        isActiveSlot = isSlotActive
+                                    )
+                                    else -> Unit
+                                }
+                            }
+                        }
+                    }
+                }
                     }
                 }
                 // Crossfade MainTopBar cleanly so switching to/from Qero never flashes a blank top bar or shifts content

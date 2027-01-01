@@ -540,16 +540,20 @@ fun AbsenceTabChrome(
     onSelectSubTab: (Int) -> Unit,
     uiState: AppUiState,
     viewModel: AppViewModel,
-    bottomPadding: PaddingValues
+    bottomPadding: PaddingValues,
+    chromeModifier: Modifier = Modifier,
+    isActiveSlot: Boolean = true
 ) {
     val absence = uiState.absence
-    LaunchedEffect(Unit) {
-        if (absence != null && absence.dailyDetails.isEmpty()) {
-            viewModel.loadAbsenceDetails()
+    if (isActiveSlot) {
+        LaunchedEffect(Unit) {
+            if (absence != null && absence.dailyDetails.isEmpty()) {
+                viewModel.loadAbsenceDetails()
+            }
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = chromeModifier.fillMaxSize()) {
         SubNavPillBar(
             items = AbsenceSubItems,
             selectedIndex = activeSubTab.coerceIn(0, AbsenceSubItems.lastIndex),

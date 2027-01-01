@@ -440,18 +440,22 @@ fun HomeworksTabChrome(
     onSelectSubTab: (Int) -> Unit,
     uiState: AppUiState,
     bottomPadding: PaddingValues,
-    blurBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop?
+    blurBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop?,
+    chromeModifier: Modifier = Modifier,
+    isActiveSlot: Boolean = true
 ) {
     val sem = LocalStudentColors.current
     val windowLayout = LocalWindowLayout.current
     val topBarInset = LocalTopBarInset.current
     val query = state.query
 
-    LaunchedEffect(uiState.pendingDeepLink) {
-        val link = uiState.pendingDeepLink ?: return@LaunchedEffect
-        if (link.targetTab == "homeworks") {
-            onSelectSubTab(1)
-            if (!link.targetSubject.isNullOrBlank()) state.query = link.targetSubject
+    if (isActiveSlot) {
+        LaunchedEffect(uiState.pendingDeepLink) {
+            val link = uiState.pendingDeepLink ?: return@LaunchedEffect
+            if (link.targetTab == "homeworks") {
+                onSelectSubTab(1)
+                if (!link.targetSubject.isNullOrBlank()) state.query = link.targetSubject
+            }
         }
     }
 
@@ -521,7 +525,7 @@ fun HomeworksTabChrome(
     val headerBgColor = if (blurBackdrop != null) Color.Transparent else MiuixTheme.colorScheme.surface
 
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = chromeModifier.fillMaxSize(),
         contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
     ) {
         Box(
@@ -583,10 +587,12 @@ fun HomeworksTabChrome(
         )
     }
 
-    StudentContextMenuSheet(
-        state = state.contextMenuState,
-        onDismiss = { state.contextMenuState = null }
-    )
+    if (isActiveSlot) {
+        StudentContextMenuSheet(
+            state = state.contextMenuState,
+            onDismiss = { state.contextMenuState = null }
+        )
+    }
 }
 
 @Composable

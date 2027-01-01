@@ -521,7 +521,9 @@ fun KomensTabChrome(
     uiState: AppUiState,
     viewModel: AppViewModel,
     bottomPadding: PaddingValues,
-    blurBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop?
+    blurBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop?,
+    chromeModifier: Modifier = Modifier,
+    isActiveSlot: Boolean = true
 ) {
     val sem = LocalStudentColors.current
     val haptic = LocalHaptic.current
@@ -533,53 +535,55 @@ fun KomensTabChrome(
     val searchQuery = state.searchQuery
     val currentKomensPage = activeSubTab.coerceIn(0, 2)
 
-    LaunchedEffect(Unit) {
-        if (uiState.receivedMessages.isEmpty() && !uiState.isLoading && !uiState.isRefreshing) {
-            viewModel.refreshAll(silent = true)
+    if (isActiveSlot) {
+        LaunchedEffect(Unit) {
+            if (uiState.receivedMessages.isEmpty() && !uiState.isLoading && !uiState.isRefreshing) {
+                viewModel.refreshAll(silent = true)
+            }
+            if (uiState.komensMessageTypes.isEmpty()) {
+                viewModel.loadKomensMessageTypes()
+            }
         }
-        if (uiState.komensMessageTypes.isEmpty()) {
-            viewModel.loadKomensMessageTypes()
-        }
-    }
 
-    LaunchedEffect(currentKomensPage) {
-        if (currentKomensPage == 2 && uiState.noticeboardMessages.isEmpty()) {
-            viewModel.loadNoticeboard(force = true)
+        LaunchedEffect(currentKomensPage) {
+            if (currentKomensPage == 2 && uiState.noticeboardMessages.isEmpty()) {
+                viewModel.loadNoticeboard(force = true)
+            }
         }
-    }
 
-    LaunchedEffect(uiState.pendingDeepLink, uiState.receivedMessages, uiState.noticeboardMessages, uiState.sentMessages) {
-        val link = uiState.pendingDeepLink ?: return@LaunchedEffect
-        if (link.targetTab == "komens") {
-            val msgId = link.messageId
-            if (!msgId.isNullOrBlank()) {
-                val foundReceived = uiState.receivedMessages.firstOrNull { it.raw.id == msgId }
-                val foundNotice = uiState.noticeboardMessages.firstOrNull { it.raw.id == msgId }
-                val foundSent = uiState.sentMessages.firstOrNull { it.raw.id == msgId }
-                when {
-                    foundReceived != null -> {
-                        onSelectSubTab(0)
-                        state.selectedMessage = foundReceived
-                        viewModel.markMessageRead(foundReceived)
-                        viewModel.consumeDeepLink()
+        LaunchedEffect(uiState.pendingDeepLink, uiState.receivedMessages, uiState.noticeboardMessages, uiState.sentMessages) {
+            val link = uiState.pendingDeepLink ?: return@LaunchedEffect
+            if (link.targetTab == "komens") {
+                val msgId = link.messageId
+                if (!msgId.isNullOrBlank()) {
+                    val foundReceived = uiState.receivedMessages.firstOrNull { it.raw.id == msgId }
+                    val foundNotice = uiState.noticeboardMessages.firstOrNull { it.raw.id == msgId }
+                    val foundSent = uiState.sentMessages.firstOrNull { it.raw.id == msgId }
+                    when {
+                        foundReceived != null -> {
+                            onSelectSubTab(0)
+                            state.selectedMessage = foundReceived
+                            viewModel.markMessageRead(foundReceived)
+                            viewModel.consumeDeepLink()
+                        }
+                        foundNotice != null -> {
+                            onSelectSubTab(2)
+                            state.selectedMessage = foundNotice
+                            viewModel.consumeDeepLink()
+                        }
+                        foundSent != null -> {
+                            onSelectSubTab(1)
+                            state.selectedMessage = foundSent
+                            viewModel.consumeDeepLink()
+                        }
+                        else -> {
+                            onSelectSubTab(0)
+                        }
                     }
-                    foundNotice != null -> {
-                        onSelectSubTab(2)
-                        state.selectedMessage = foundNotice
-                        viewModel.consumeDeepLink()
-                    }
-                    foundSent != null -> {
-                        onSelectSubTab(1)
-                        state.selectedMessage = foundSent
-                        viewModel.consumeDeepLink()
-                    }
-                    else -> {
-                        onSelectSubTab(0)
-                    }
+                } else {
+                    onSelectSubTab(0)
+                    viewModel.consumeDeepLink()
                 }
-            } else {
-                onSelectSubTab(0)
-                viewModel.consumeDeepLink()
             }
         }
     }
@@ -646,7 +650,7 @@ fun KomensTabChrome(
     val headerBgColor = if (blurBackdrop != null) Color.Transparent else MiuixTheme.colorScheme.surface
 
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = chromeModifier.fillMaxSize(),
         contentAlignment = if (windowLayout.isExpandedWidth) Alignment.TopCenter else Alignment.TopStart
     ) {
         Box(
@@ -731,6 +735,8 @@ fun KomensTabChrome(
                 .padding(bottom = bottomPadding.calculateBottomPadding() + 10.dp)
         )
     }
+
+    if (!isActiveSlot) return
 
     // Fullscreen message detail — readable view with text selection and attachments
     val openMsg = state.selectedMessage

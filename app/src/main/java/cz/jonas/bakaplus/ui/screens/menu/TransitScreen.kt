@@ -287,16 +287,20 @@ fun TransitTabChrome(
     onSelectSubTab: (Int) -> Unit,
     uiState: AppUiState,
     viewModel: AppViewModel,
-    bottomPadding: PaddingValues
+    bottomPadding: PaddingValues,
+    chromeModifier: Modifier = Modifier,
+    isActiveSlot: Boolean = true
 ) {
-    LaunchedEffect(uiState.openTransitOnSettings) {
-        if (uiState.openTransitOnSettings) {
-            onSelectSubTab(1)
-            viewModel.consumeTransitSettingsTab()
+    if (isActiveSlot) {
+        LaunchedEffect(uiState.openTransitOnSettings) {
+            if (uiState.openTransitOnSettings) {
+                onSelectSubTab(1)
+                viewModel.consumeTransitSettingsTab()
+            }
         }
-    }
-    LaunchedEffect(Unit) {
-        viewModel.initTransitPlannerIfNeeded()
+        LaunchedEffect(Unit) {
+            viewModel.initTransitPlannerIfNeeded()
+        }
     }
     val missingStops = uiState.transitConfig.fromStop == null || uiState.transitConfig.toStop == null
     val subItems = remember(missingStops) {
@@ -306,7 +310,7 @@ fun TransitTabChrome(
         )
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = chromeModifier.fillMaxSize()) {
         SubNavPillBar(
             items = subItems,
             selectedIndex = activeSubTab.coerceIn(0, subItems.lastIndex),

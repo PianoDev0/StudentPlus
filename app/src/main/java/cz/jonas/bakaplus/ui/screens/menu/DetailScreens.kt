@@ -2819,11 +2819,15 @@ fun OmluvenkyTabChrome(
     onSelectSubTab: (Int) -> Unit,
     uiState: AppUiState,
     viewModel: AppViewModel,
-    bottomPadding: PaddingValues
+    bottomPadding: PaddingValues,
+    chromeModifier: Modifier = Modifier,
+    isActiveSlot: Boolean = true
 ) {
-    LaunchedEffect(Unit) {
-        if (uiState.komensMessageTypes.isEmpty()) {
-            viewModel.loadKomensMessageTypes()
+    if (isActiveSlot) {
+        LaunchedEffect(Unit) {
+            if (uiState.komensMessageTypes.isEmpty()) {
+                viewModel.loadKomensMessageTypes()
+            }
         }
     }
     val sentExcusesCount = remember(uiState.sentMessages) {
@@ -2839,7 +2843,7 @@ fun OmluvenkyTabChrome(
         )
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = chromeModifier.fillMaxSize()) {
         SubNavPillBar(
             items = subItems,
             selectedIndex = activeSubTab.coerceIn(0, subItems.lastIndex),

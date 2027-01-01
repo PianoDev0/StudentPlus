@@ -567,7 +567,9 @@ fun MarksTabChrome(
     onSetCustomWeight: (subjectName: String, mark: MarkItem, weight: Double?) -> Unit = { _, _, _ -> },
     onTogglePrivacyBlur: () -> Unit = {},
     onConsumeDeepLink: () -> Unit = {},
-    onToast: (String, Boolean) -> Unit = { _, _ -> }
+    onToast: (String, Boolean) -> Unit = { _, _ -> },
+    chromeModifier: Modifier = Modifier,
+    isActiveSlot: Boolean = true
 ) {
     val haptic = LocalHaptic.current
     val context = LocalContext.current
@@ -590,35 +592,37 @@ fun MarksTabChrome(
         }
     }
 
-    LaunchedEffect(uiState.pendingDeepLink, uiState.subjects) {
-        val link = uiState.pendingDeepLink ?: return@LaunchedEffect
-        if (link.targetTab == "marks") {
-            val targetSubj = link.targetSubject?.trim()?.lowercase()
-            if (!targetSubj.isNullOrBlank()) {
-                onSelectSubTab(0)
-                val matchIdx = uiState.subjects.indexOfFirst {
-                    it.subjectName.equals(targetSubj, ignoreCase = true) ||
-                        it.subjectAbbrev.equals(targetSubj, ignoreCase = true)
-                }.takeIf { it >= 0 } ?: uiState.subjects.indexOfFirst {
-                    it.subjectName.lowercase().contains(targetSubj) ||
-                        matchesSearch(targetSubj, it.subjectName, it.subjectAbbrev)
-                }
-                if (matchIdx >= 0) {
-                    val match = uiState.subjects[matchIdx]
-                    state.expandedSubject = match.subjectName
-                    state.subjectsListState.animateScrollToItem(matchIdx)
+    if (isActiveSlot) {
+        LaunchedEffect(uiState.pendingDeepLink, uiState.subjects) {
+            val link = uiState.pendingDeepLink ?: return@LaunchedEffect
+            if (link.targetTab == "marks") {
+                val targetSubj = link.targetSubject?.trim()?.lowercase()
+                if (!targetSubj.isNullOrBlank()) {
+                    onSelectSubTab(0)
+                    val matchIdx = uiState.subjects.indexOfFirst {
+                        it.subjectName.equals(targetSubj, ignoreCase = true) ||
+                            it.subjectAbbrev.equals(targetSubj, ignoreCase = true)
+                    }.takeIf { it >= 0 } ?: uiState.subjects.indexOfFirst {
+                        it.subjectName.lowercase().contains(targetSubj) ||
+                            matchesSearch(targetSubj, it.subjectName, it.subjectAbbrev)
+                    }
+                    if (matchIdx >= 0) {
+                        val match = uiState.subjects[matchIdx]
+                        state.expandedSubject = match.subjectName
+                        state.subjectsListState.animateScrollToItem(matchIdx)
+                        onConsumeDeepLink()
+                    } else if (uiState.subjects.isNotEmpty()) {
+                        onConsumeDeepLink()
+                    }
+                } else {
+                    onSelectSubTab(1)
                     onConsumeDeepLink()
-                } else if (uiState.subjects.isNotEmpty()) {
-                    onConsumeDeepLink()
                 }
-            } else {
-                onSelectSubTab(1)
-                onConsumeDeepLink()
             }
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = chromeModifier.fillMaxSize()) {
         SubNavPillBar(
             items = MarksSubItems,
             selectedIndex = activeSubTab.coerceIn(0, MarksSubItems.lastIndex),
@@ -629,33 +633,35 @@ fun MarksTabChrome(
         )
     }
 
-    MarkDetailBottomSheet(
-        data = state.selectedMark,
-        privacyBlur = effectiveBlur,
-        privacyPeekAllowed = uiState.privacyBlur,
-        onTogglePrivacyBlur = onTogglePrivacyBlur,
-        colorMarks = uiState.colorMarks,
-        customWeights = uiState.customWeights,
-        onSetCustomWeight = onSetCustomWeight,
-        onDismiss = { state.selectedMark = null }
-    )
+    if (isActiveSlot) {
+        MarkDetailBottomSheet(
+            data = state.selectedMark,
+            privacyBlur = effectiveBlur,
+            privacyPeekAllowed = uiState.privacyBlur,
+            onTogglePrivacyBlur = onTogglePrivacyBlur,
+            colorMarks = uiState.colorMarks,
+            customWeights = uiState.customWeights,
+            onSetCustomWeight = onSetCustomWeight,
+            onDismiss = { state.selectedMark = null }
+        )
 
-    CertificateDetailBottomSheet(
-        cert = state.selectedCertificate,
-        allCertificates = uiState.certificates,
-        privacyBlur = effectiveBlur,
-        privacyPeekAllowed = uiState.privacyBlur,
-        exportingGrade = state.exportingCertGrade,
-        onTogglePrivacyBlur = onTogglePrivacyBlur,
-        onDownloadYear = exportCertificateYear,
-        colorMarks = uiState.colorMarks,
-        onDismiss = { state.selectedCertificate = null }
-    )
+        CertificateDetailBottomSheet(
+            cert = state.selectedCertificate,
+            allCertificates = uiState.certificates,
+            privacyBlur = effectiveBlur,
+            privacyPeekAllowed = uiState.privacyBlur,
+            exportingGrade = state.exportingCertGrade,
+            onTogglePrivacyBlur = onTogglePrivacyBlur,
+            onDownloadYear = exportCertificateYear,
+            colorMarks = uiState.colorMarks,
+            onDismiss = { state.selectedCertificate = null }
+        )
 
-    StudentContextMenuSheet(
-        state = state.contextMenuState,
-        onDismiss = { state.contextMenuState = null }
-    )
+        StudentContextMenuSheet(
+            state = state.contextMenuState,
+            onDismiss = { state.contextMenuState = null }
+        )
+    }
 }
 
 @Composable

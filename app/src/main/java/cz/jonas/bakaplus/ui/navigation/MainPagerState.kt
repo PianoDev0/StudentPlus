@@ -81,13 +81,9 @@ class MainPagerState(
         navJob = coroutineScope.launch {
             val myJob = coroutineContext.job
             try {
-                val distance = abs(targetIndex - pagerState.currentPage)
-                val coversTarget = distance <= 2 && (distance <= 1 || distance <= precomposedBeyondCount)
-                if (animatePageChanges() && coversTarget) {
+                if (animatePageChanges()) {
                     pagerState.springAnimateToPage(targetIndex)
                 } else {
-                    // Skip uncomposed intermediate tabs (e.g. Marks/Chat when jumping 0 -> 3 right after load)
-                    // so spring animation never stalls compiling multiple heavy screens mid-flight.
                     pagerState.scrollToPage(targetIndex)
                 }
             } finally {
