@@ -7,3 +7,4 @@
 
 **Opraveno:**
 - Odpolední bloky v EduPage se už neoznačují jako 0. hodina
+- Rozvrh už nevypadá jako šachovnice, pokud jsou stejné hodiny v jiný čas

@@ -171,6 +171,7 @@ private data class PrecomputedLessonTile(
     val displaySubject: String,
     val group: String,
     val roomLabel: String,
+    val customTimeLabel: String = "",
     val hasNotice: Boolean,
     val hasTask: Boolean,
     val canceled: Boolean,
@@ -269,7 +270,8 @@ fun TimetablePage(
             val isReditelske = day.description.contains("ředitelské", ignoreCase = true)
 
             val mappedCells = if (isFree) emptyList() else {
-                rawCells.map { group ->
+                rawCells.mapIndexed { colIdx, group ->
+                    val col = grid.columns.getOrNull(colIdx)
                     if (group == null || (group.size == 1 && group[0].isEmpty && group[0].change == null)) {
                         emptyList()
                     } else {
@@ -278,21 +280,29 @@ fun TimetablePage(
                             val changed = hour.change != null && !canceled
                             val recorded = hour.recorded && uiState.showRecordedHighlight
                             val hasNotice = hour.notice.isNotBlank() && hour.notice.trim() != hour.theme.trim()
+                            val bt = shortClock(hour.beginTime)
+                            val et = shortClock(hour.endTime)
+                            val customTimeLabel = if (
+                                !canceled &&
+                                col != null &&
+                                bt.isNotEmpty() &&
+                                col.beginTime.isNotEmpty() &&
+                                (bt != col.beginTime || (et.isNotEmpty() && col.endTime.isNotEmpty() && et != col.endTime))
+                            ) {
+                                if (et.isNotEmpty()) "$bt–$et" else bt
+                            } else ""
                             val hasTask = if (dayHwSubjects == null) false else {
                                 val sName = hour.subjectName.trim().lowercase()
                                 val sShort = hour.subject.trim().lowercase()
                                 dayHwSubjects.any { hwSub ->
                                     (sName.isNotEmpty() && hwSub == sName) ||
-                                        (sShort.isNotEmpty() && hwSub.startsWith(sShort))
+                                            (sShort.isNotEmpty() && hwSub.startsWith(sShort))
                                 }
                             }
                             val bg: Color
                             val borderColor: Color
                             val borderWidthDp: Float
                             val textColor: Color
-                            // In dark mode the outer timetable card is pure AMOLED black, so
-                            // composite translucent status fills over the original #1A1A20 card
-                            // surface to preserve their exact original tint and brightness.
                             when {
                                 canceled -> {
                                     bg = if (!sem.isDark) {
@@ -337,6 +347,7 @@ fun TimetablePage(
                                 displaySubject = getTileSubject(hour, canceled),
                                 group = hour.group,
                                 roomLabel = if (!canceled && hour.room.isNotBlank()) hour.room else " ",
+                                customTimeLabel = customTimeLabel,
                                 hasNotice = hasNotice,
                                 hasTask = hasTask,
                                 canceled = canceled,
@@ -362,15 +373,14 @@ fun TimetablePage(
         }
     }
 
-    // Only show the live red time indicator when today is actually a teaching day with lessons
     val hasTodayRow = remember(precomputedRows) {
         precomputedRows.any { it.isToday && !it.isFreeDay && it.cells.any { g -> g.isNotEmpty() } }
     }
     val effectiveTiles = remember(uiState.widgetsPrefs) { uiState.widgetsPrefs.effectiveLayout() }
     val showTransitBanner = effectiveTiles.any { it.type == cz.jonas.bakaplus.data.repository.DashboardWidgetType.TRANSIT } &&
-        uiState.transitConfig.enabled &&
-        uiState.transitConfig.fromStop != null &&
-        uiState.transitConfig.toStop != null
+            uiState.transitConfig.enabled &&
+            uiState.transitConfig.fromStop != null &&
+            uiState.transitConfig.toStop != null
     val hasAnyWidget = remember(effectiveTiles, showTransitBanner) {
         effectiveTiles.any { it.type != cz.jonas.bakaplus.data.repository.DashboardWidgetType.TRANSIT || showTransitBanner }
     }
@@ -705,10 +715,10 @@ fun TimetablePage(
                     animationSpec = tween(durationMillis = 160),
                     label = "timetableGridPhase"
                 ) { phase ->
-                if (phase == 0) {
-                    TimetableGridSkeleton()
-                } else if (phase == 1) {
-                    val fallbackDayShorts = listOf("Po", "Út", "St", "Čt", "Pá")
+                    if (phase == 0) {
+                        TimetableGridSkeleton()
+                    } else if (phase == 1) {
+                        val fallbackDayShorts = listOf("Po", "Út", "St", "Čt", "Pá")
                         val fallbackDesc = if (uiState.isPermanentTimetable) "Žádný rozvrh" else "Volno"
                         val mondayDate = remember(uiState.weekOffset) {
                             LocalDate.now()
@@ -747,7 +757,6 @@ fun TimetablePage(
                                     )
                                 }
                             } else if (lastNonEmptyHolidayRows.value.isNotEmpty() && (uiState.isLoading || uiState.isTimetableLoading)) {
-                                // Keep the real holiday label during Crossfade fade-out instead of flashing a generic fallback.
                                 lastNonEmptyHolidayRows.value
                             } else {
                                 fallbackDayShorts.mapIndexed { idx, short ->
@@ -781,7 +790,6 @@ fun TimetablePage(
                                 ),
                             horizontalArrangement = Arrangement.spacedBy(gapDp)
                         ) {
-                            // Left day column (matches regular timetable styling)
                             Column(
                                 modifier = Modifier.width(40.dp),
                                 verticalArrangement = Arrangement.spacedBy(gapDp)
@@ -856,7 +864,6 @@ fun TimetablePage(
                                 }
                             }
 
-                            // Right grid section: muted period header and empty days with description (free day style)
                             Column(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(gapDp)
@@ -927,266 +934,263 @@ fun TimetablePage(
                                 }
                             }
                         }
-                } else if (hasGridData) {
-                    val emptyTileBorder = if (sem.isDark) Color.White.copy(alpha = 0.09f) else Color(0xFFCBD5E1)
-                    val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f) }
-                    val totalGridWidth = (cellSizeDp * grid.columns.size) + (gapDp * (grid.columns.size - 1).coerceAtLeast(0))
+                    } else if (hasGridData) {
+                        val emptyTileBorder = if (sem.isDark) Color.White.copy(alpha = 0.09f) else Color(0xFFCBD5E1)
+                        val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f) }
+                        val totalGridWidth = (cellSizeDp * grid.columns.size) + (gapDp * (grid.columns.size - 1).coerceAtLeast(0))
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(
-                                if (needsVerticalScroll) {
-                                    Modifier.clipToBounds().verticalScroll(vScrollState, overscrollEffect = vOverscroll)
-                                } else Modifier
-                            ),
-                        horizontalArrangement = Arrangement.spacedBy(gapDp)
-                    ) {
-                        // Pinned left day column
-                        Column(
-                            modifier = Modifier.width(40.dp),
-                            verticalArrangement = Arrangement.spacedBy(gapDp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (needsVerticalScroll) {
+                                        Modifier.clipToBounds().verticalScroll(vScrollState, overscrollEffect = vOverscroll)
+                                    } else Modifier
+                                ),
+                            horizontalArrangement = Arrangement.spacedBy(gapDp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(headerHeight)
-                                    .background(if (sem.isDark) Color(0xFF232329) else Color(0xFFF1F5F9), RoundedCornerShape(8.dp))
-                                    .border(1.dp, cardBorder.copy(alpha = 0.7f), RoundedCornerShape(8.dp)),
-                                contentAlignment = Alignment.Center
+                            Column(
+                                modifier = Modifier.width(40.dp),
+                                verticalArrangement = Arrangement.spacedBy(gapDp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Schedule,
-                                    contentDescription = null,
-                                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-
-                            precomputedRows.forEach { row ->
-                                val todayBarCol = if (sem.isDark) Color.White else Color(0xFF111827)
-                                val dayBg = when {
-                                    row.isToday && sem.isDark -> Color.White.copy(alpha = 0.12f)
-                                    row.isToday -> Color(0xFF111827).copy(alpha = 0.08f)
-                                    sem.isDark -> MiuixTheme.colorScheme.surfaceContainer
-                                    else -> Color(0xFFF1F5F9)
-                                }
-                                val dayBorder = when {
-                                    row.isToday && sem.isDark -> Color.White.copy(alpha = 0.65f)
-                                    row.isToday -> Color(0xFF111827).copy(alpha = 0.55f)
-                                    else -> cardBorder.copy(alpha = 0.8f)
-                                }
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(cellSizeDp)
-                                        .background(dayBg, RoundedCornerShape(12.dp))
-                                        .border(if (row.isToday) 1.25.dp else 1.dp, dayBorder, RoundedCornerShape(12.dp))
+                                        .height(headerHeight)
+                                        .background(if (sem.isDark) Color(0xFF232329) else Color(0xFFF1F5F9), RoundedCornerShape(8.dp))
+                                        .border(1.dp, cardBorder.copy(alpha = 0.7f), RoundedCornerShape(8.dp)),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    if (row.isToday) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.CenterStart)
-                                                .padding(start = 3.dp, top = 10.dp, bottom = 10.dp)
-                                                .width(3.dp)
-                                                .fillMaxHeight()
-                                                .background(todayBarCol, RoundedCornerShape(99.dp))
-                                        )
+                                    Icon(
+                                        imageVector = Icons.Rounded.Schedule,
+                                        contentDescription = null,
+                                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+
+                                precomputedRows.forEach { row ->
+                                    val todayBarCol = if (sem.isDark) Color.White else Color(0xFF111827)
+                                    val dayBg = when {
+                                        row.isToday && sem.isDark -> Color.White.copy(alpha = 0.12f)
+                                        row.isToday -> Color(0xFF111827).copy(alpha = 0.08f)
+                                        sem.isDark -> MiuixTheme.colorScheme.surfaceContainer
+                                        else -> Color(0xFFF1F5F9)
                                     }
-                                    Column(
-                                        modifier = Modifier.fillMaxSize(),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.Center
+                                    val dayBorder = when {
+                                        row.isToday && sem.isDark -> Color.White.copy(alpha = 0.65f)
+                                        row.isToday -> Color(0xFF111827).copy(alpha = 0.55f)
+                                        else -> cardBorder.copy(alpha = 0.8f)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(cellSizeDp)
+                                            .background(dayBg, RoundedCornerShape(12.dp))
+                                            .border(if (row.isToday) 1.25.dp else 1.dp, dayBorder, RoundedCornerShape(12.dp))
                                     ) {
-                                        Text(
-                                            text = row.dayShort,
-                                            fontSize = 13.sp,
-                                            fontWeight = if (row.isToday) FontWeight.Black else FontWeight.Bold,
-                                            color = if (row.isToday) todayBarCol else MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                        )
-                                        if (row.dayNumLabel.isNotEmpty()) {
-                                            Text(
-                                                text = row.dayNumLabel,
-                                                fontSize = 10.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = if (row.isToday) todayBarCol.copy(alpha = 0.82f) else MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f)
+                                        if (row.isToday) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.CenterStart)
+                                                    .padding(start = 3.dp, top = 10.dp, bottom = 10.dp)
+                                                    .width(3.dp)
+                                                    .fillMaxHeight()
+                                                    .background(todayBarCol, RoundedCornerShape(99.dp))
                                             )
                                         }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Horizontally scrollable right grid — native MiuixOverscrollEffect on fling and drag
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clipToBounds()
-                                .nestedScroll(blockPagerHorizontalSwipe)
-                                .horizontalScroll(hScrollState, overscrollEffect = hOverscroll)
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .width(totalGridWidth)
-                                    .drawWithContent {
-                                        drawContent()
-                                        if (hasTodayRow && grid.columns.isNotEmpty()) {
-                                            val nowM = nowMinutesState.floatValue
-                                            val cellPx = cellSizeDp.toPx()
-                                            val gapPx = gapDp.toPx()
-                                            val lineX = computeTimelineOffsetPx(grid.columns, nowM, cellPx, gapPx)
-                                            if (lineX != null) {
-                                                drawLine(
-                                                    color = Color(0xFFEF4444).copy(alpha = 0.88f),
-                                                    start = Offset(lineX, 6.dp.toPx()),
-                                                    end = Offset(lineX, size.height),
-                                                    strokeWidth = 1.5.dp.toPx(),
-                                                    pathEffect = dashEffect
-                                                )
-                                                drawCircle(
-                                                    color = Color(0xFFEF4444),
-                                                    radius = 3.5.dp.toPx(),
-                                                    center = Offset(lineX, 4.dp.toPx())
-                                                )
-                                            }
-                                        }
-                                    },
-                                verticalArrangement = Arrangement.spacedBy(gapDp)
-                            ) {
-                                // Period header (numbers and times)
-                                Row(horizontalArrangement = Arrangement.spacedBy(gapDp)) {
-                                    val hBg = if (sem.isDark) Color(0xFF232329) else Color(0xFFF1F5F9)
-                                    val hBorder = cardBorder.copy(alpha = 0.7f)
-                                    grid.columns.forEach { col ->
                                         Column(
-                                            modifier = Modifier
-                                                .width(cellSizeDp)
-                                                .height(headerHeight)
-                                                .background(hBg, RoundedCornerShape(8.dp))
-                                                .border(1.dp, hBorder, RoundedCornerShape(8.dp))
-                                                .padding(horizontal = 2.dp),
+                                            modifier = Modifier.fillMaxSize(),
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.Center
                                         ) {
                                             Text(
-                                                text = col.label,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Black,
-                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                                text = row.dayShort,
+                                                fontSize = 13.sp,
+                                                fontWeight = if (row.isToday) FontWeight.Black else FontWeight.Bold,
+                                                color = if (row.isToday) todayBarCol else MiuixTheme.colorScheme.onSurfaceVariantSummary
                                             )
-                                            if (col.timeRangeShort.isNotEmpty()) {
+                                            if (row.dayNumLabel.isNotEmpty()) {
                                                 Text(
-                                                    text = col.timeRangeShort,
-                                                    fontSize = 8.sp,
+                                                    text = row.dayNumLabel,
+                                                    fontSize = 10.5.sp,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.7f),
-                                                    maxLines = 1
+                                                    color = if (row.isToday) todayBarCol.copy(alpha = 0.82f) else MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f)
                                                 )
                                             }
                                         }
                                     }
                                 }
+                            }
 
-                                // Day rows (including holiday / director days inside horizontalScroll)
-                                precomputedRows.forEach { row ->
-                                    if (row.isFreeDay) {
-                                        val todayFg = if (sem.isDark) Color.White else Color(0xFF111827)
-                                        val freeBg = when {
-                                            row.isReditelske && sem.isDark -> Color(0xFF22C55E).copy(alpha = 0.14f).compositeOver(baseCardSurface)
-                                            row.isReditelske -> Color(0xFF22C55E).copy(alpha = 0.14f)
-                                            row.isToday && sem.isDark -> Color.White.copy(alpha = 0.06f)
-                                            row.isToday -> Color(0xFF111827).copy(alpha = 0.05f)
-                                            sem.isDark -> MiuixTheme.colorScheme.surfaceContainerHigh
-                                            else -> Color(0xFFF8FAFC)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clipToBounds()
+                                    .nestedScroll(blockPagerHorizontalSwipe)
+                                    .horizontalScroll(hScrollState, overscrollEffect = hOverscroll)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .width(totalGridWidth)
+                                        .drawWithContent {
+                                            drawContent()
+                                            if (hasTodayRow && grid.columns.isNotEmpty()) {
+                                                val nowM = nowMinutesState.floatValue
+                                                val cellPx = cellSizeDp.toPx()
+                                                val gapPx = gapDp.toPx()
+                                                val lineX = computeTimelineOffsetPx(grid.columns, nowM, cellPx, gapPx)
+                                                if (lineX != null) {
+                                                    drawLine(
+                                                        color = Color(0xFFEF4444).copy(alpha = 0.88f),
+                                                        start = Offset(lineX, 6.dp.toPx()),
+                                                        end = Offset(lineX, size.height),
+                                                        strokeWidth = 1.5.dp.toPx(),
+                                                        pathEffect = dashEffect
+                                                    )
+                                                    drawCircle(
+                                                        color = Color(0xFFEF4444),
+                                                        radius = 3.5.dp.toPx(),
+                                                        center = Offset(lineX, 4.dp.toPx())
+                                                    )
+                                                }
+                                            }
+                                        },
+                                    verticalArrangement = Arrangement.spacedBy(gapDp)
+                                ) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(gapDp)) {
+                                        val hBg = if (sem.isDark) Color(0xFF232329) else Color(0xFFF1F5F9)
+                                        val hBorder = cardBorder.copy(alpha = 0.7f)
+                                        grid.columns.forEach { col ->
+                                            Column(
+                                                modifier = Modifier
+                                                    .width(cellSizeDp)
+                                                    .height(headerHeight)
+                                                    .background(hBg, RoundedCornerShape(8.dp))
+                                                    .border(1.dp, hBorder, RoundedCornerShape(8.dp))
+                                                    .padding(horizontal = 2.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.Center
+                                            ) {
+                                                Text(
+                                                    text = col.label,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Black,
+                                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                                )
+                                                if (col.timeRangeShort.isNotEmpty()) {
+                                                    Text(
+                                                        text = col.timeRangeShort,
+                                                        fontSize = 8.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.7f),
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
                                         }
-                                        val freeBorder = when {
-                                            row.isReditelske -> Color(0xFF22C55E).copy(alpha = 0.4f)
-                                            row.isToday && sem.isDark -> Color.White.copy(alpha = 0.30f)
-                                            row.isToday -> Color(0xFF111827).copy(alpha = 0.28f)
-                                            else -> cardBorder
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .width(totalGridWidth)
-                                                .height(cellSizeDp)
-                                                .background(freeBg, RoundedCornerShape(12.dp))
-                                                .border(if (row.isToday) 1.25.dp else 1.dp, freeBorder, RoundedCornerShape(12.dp)),
-                                            contentAlignment = Alignment.CenterStart
-                                        ) {
-                                            Text(
-                                                text = row.day.description.ifBlank { "Volno" },
-                                                fontSize = 15.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = when {
-                                                    row.isReditelske -> Color(0xFF34D399)
-                                                    row.isToday -> todayFg
-                                                    else -> MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                                },
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.padding(horizontal = 24.dp)
-                                            )
-                                        }
-                                    } else {
-                                        val todayRowBg = if (row.isToday) {
-                                            if (sem.isDark) Color.White.copy(alpha = 0.045f) else Color.Black.copy(alpha = 0.03f)
-                                        } else Color.Transparent
-                                        val rowEmptyBorder = if (row.isToday) {
-                                            if (sem.isDark) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.16f)
-                                        } else emptyTileBorder
-                                        Row(
-                                            modifier = Modifier
-                                                .width(totalGridWidth)
-                                                .then(
-                                                    if (row.isToday) Modifier.background(todayRowBg, RoundedCornerShape(12.dp))
-                                                    else Modifier
-                                                ),
-                                            horizontalArrangement = Arrangement.spacedBy(gapDp)
-                                        ) {
-                                            for (colIdx in grid.columns.indices) {
-                                                val group = row.cells.getOrNull(colIdx).orEmpty()
-                                                if (group.isEmpty()) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(cellSizeDp)
-                                                            .drawBehind {
-                                                                drawRoundRect(
-                                                                    color = rowEmptyBorder,
-                                                                    cornerRadius = CornerRadius(12.dp.toPx()),
-                                                                    style = Stroke(width = 1.dp.toPx())
+                                    }
+
+                                    precomputedRows.forEach { row ->
+                                        if (row.isFreeDay) {
+                                            val todayFg = if (sem.isDark) Color.White else Color(0xFF111827)
+                                            val freeBg = when {
+                                                row.isReditelske && sem.isDark -> Color(0xFF22C55E).copy(alpha = 0.14f).compositeOver(baseCardSurface)
+                                                row.isReditelske -> Color(0xFF22C55E).copy(alpha = 0.14f)
+                                                row.isToday && sem.isDark -> Color.White.copy(alpha = 0.06f)
+                                                row.isToday -> Color(0xFF111827).copy(alpha = 0.05f)
+                                                sem.isDark -> MiuixTheme.colorScheme.surfaceContainerHigh
+                                                else -> Color(0xFFF8FAFC)
+                                            }
+                                            val freeBorder = when {
+                                                row.isReditelske -> Color(0xFF22C55E).copy(alpha = 0.4f)
+                                                row.isToday && sem.isDark -> Color.White.copy(alpha = 0.30f)
+                                                row.isToday -> Color(0xFF111827).copy(alpha = 0.28f)
+                                                else -> cardBorder
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(totalGridWidth)
+                                                    .height(cellSizeDp)
+                                                    .background(freeBg, RoundedCornerShape(12.dp))
+                                                    .border(if (row.isToday) 1.25.dp else 1.dp, freeBorder, RoundedCornerShape(12.dp)),
+                                                contentAlignment = Alignment.CenterStart
+                                            ) {
+                                                Text(
+                                                    text = row.day.description.ifBlank { "Volno" },
+                                                    fontSize = 15.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = when {
+                                                        row.isReditelske -> Color(0xFF34D399)
+                                                        row.isToday -> todayFg
+                                                        else -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                                    },
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.padding(horizontal = 24.dp)
+                                                )
+                                            }
+                                        } else {
+                                            val todayRowBg = if (row.isToday) {
+                                                if (sem.isDark) Color.White.copy(alpha = 0.045f) else Color.Black.copy(alpha = 0.03f)
+                                            } else Color.Transparent
+                                            val rowEmptyBorder = if (row.isToday) {
+                                                if (sem.isDark) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.16f)
+                                            } else emptyTileBorder
+                                            Row(
+                                                modifier = Modifier
+                                                    .width(totalGridWidth)
+                                                    .then(
+                                                        if (row.isToday) Modifier.background(todayRowBg, RoundedCornerShape(12.dp))
+                                                        else Modifier
+                                                    ),
+                                                horizontalArrangement = Arrangement.spacedBy(gapDp)
+                                            ) {
+                                                for (colIdx in grid.columns.indices) {
+                                                    val group = row.cells.getOrNull(colIdx).orEmpty()
+                                                    if (group.isEmpty()) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(cellSizeDp)
+                                                                .drawBehind {
+                                                                    drawRoundRect(
+                                                                        color = rowEmptyBorder,
+                                                                        cornerRadius = CornerRadius(12.dp.toPx()),
+                                                                        style = Stroke(width = 1.dp.toPx())
+                                                                    )
+                                                                }
+                                                        )
+                                                    } else if (group.size == 1) {
+                                                        val tile = group[0]
+                                                        MatrixLessonTileFast(
+                                                            tile = tile,
+                                                            compact = false,
+                                                            modifier = Modifier.size(cellSizeDp),
+                                                            onClick = {
+                                                                haptic("tick")
+                                                                selectedLesson = tile.day to tile.hour
+                                                            },
+                                                            onLongClick = { openLessonContextMenu(tile) }
+                                                        )
+                                                    } else {
+                                                        Column(
+                                                            modifier = Modifier.size(cellSizeDp),
+                                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                                        ) {
+                                                            group.forEach { tile ->
+                                                                MatrixLessonTileFast(
+                                                                    tile = tile,
+                                                                    compact = true,
+                                                                    modifier = Modifier
+                                                                        .weight(1f)
+                                                                        .fillMaxWidth(),
+                                                                    onClick = {
+                                                                        haptic("tick")
+                                                                        selectedLesson = tile.day to tile.hour
+                                                                    },
+                                                                    onLongClick = { openLessonContextMenu(tile) }
                                                                 )
                                                             }
-                                                    )
-                                                } else if (group.size == 1) {
-                                                    val tile = group[0]
-                                                    MatrixLessonTileFast(
-                                                        tile = tile,
-                                                        compact = false,
-                                                        modifier = Modifier.size(cellSizeDp),
-                                                        onClick = {
-                                                            haptic("tick")
-                                                            selectedLesson = tile.day to tile.hour
-                                                        },
-                                                        onLongClick = { openLessonContextMenu(tile) }
-                                                    )
-                                                } else {
-                                                    Column(
-                                                        modifier = Modifier.size(cellSizeDp),
-                                                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                                                    ) {
-                                                        group.forEach { tile ->
-                                                            MatrixLessonTileFast(
-                                                                tile = tile,
-                                                                compact = true,
-                                                                modifier = Modifier
-                                                                    .weight(1f)
-                                                                    .fillMaxWidth(),
-                                                                onClick = {
-                                                                    haptic("tick")
-                                                                    selectedLesson = tile.day to tile.hour
-                                                                },
-                                                                onLongClick = { openLessonContextMenu(tile) }
-                                                            )
                                                         }
                                                     }
                                                 }
@@ -1198,13 +1202,11 @@ fun TimetablePage(
                         }
                     }
                 }
-                }
             }
         }
     }
 
     val nowMinute = rememberCurrentMinute()
-    // Key strictly on real schedule cache version and transit state so switching timetable weeks never flickers or reloads transit.
     val isCurrentWeekFree = remember(uiState.transitScheduleVersion, nowMinute) {
         viewModel.isCurrentWeekAllFree()
     }
@@ -1226,10 +1228,10 @@ fun TimetablePage(
     val recommendedBus = remember(uiState.recommendedTransit, nextBus, uiState.transitScheduleVersion, uiState.transitModeManual, arriveByDeadline, nowMinute) {
         val rec = uiState.recommendedTransit?.takeIf {
             (uiState.transitModeManual || !viewModel.isConnectionOnFreeDay(it)) &&
-                (arriveByDeadline == null || {
-                    val arrTs = viewModel.parseTransitInstant(it.endTime.ifBlank { it.tripEndTime })
-                    arrTs == null || !arrTs.isAfter(arriveByDeadline.plusSeconds(60))
-                }())
+                    (arriveByDeadline == null || {
+                        val arrTs = viewModel.parseTransitInstant(it.endTime.ifBlank { it.tripEndTime })
+                        arrTs == null || !arrTs.isAfter(arriveByDeadline.plusSeconds(60))
+                    }())
         }
         val recIso = rec?.let { it.firstBoardTime.ifBlank { it.startTime } }
         val recTs = recIso?.let { viewModel.parseTransitInstant(it) }
@@ -1272,7 +1274,6 @@ fun TimetablePage(
 
     val topBarInset = LocalTopBarInset.current
     if (windowLayout.isExpandedWidth) {
-        // Landscape / tablet 2-column layout with customizable Control-Center widget panel
         Row(
             modifier = Modifier
                 .fillMaxSize()
@@ -1598,13 +1599,11 @@ fun TimetablePage(
         }
     }
 
-    // Shared context menu sheet for long-press on a lesson or transit widget
     StudentContextMenuSheet(
         state = contextMenuState,
         onDismiss = { contextMenuState = null }
     )
 
-    // Full transit modal 1:1 with TransitCard.svelte
     TransitBottomSheet(
         show = showTransitSheet,
         uiState = uiState,
@@ -1692,7 +1691,6 @@ private fun TransitBottomSheet(
                 .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1740,7 +1738,6 @@ private fun TransitBottomSheet(
                 }
             }
 
-            // Segmented mode pills (Morning / After school / Now)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1844,7 +1841,6 @@ private fun TransitBottomSheet(
                 )
             }
 
-            // IDOS-style bidirectional infinite scroll LazyColumn
             val listState = rememberLazyListState()
             val sheetScope = rememberCoroutineScope()
             val density = androidx.compose.ui.platform.LocalDensity.current
@@ -1857,7 +1853,6 @@ private fun TransitBottomSheet(
             var prevFirstConnKey by remember(uiState.transitMode) { mutableStateOf<String?>(null) }
             var prevConnCount by remember(uiState.transitMode) { mutableIntStateOf(0) }
 
-            // Always reset scroll position to top when sheet opens or mode switches
             LaunchedEffect(uiState.transitMode, show) {
                 if (show) {
                     prevFirstConnKey = null
@@ -1868,7 +1863,6 @@ private fun TransitBottomSheet(
                 }
             }
 
-            // Jump-free scroll anchoring when earlier connections are prepended (floating top pill never shifts indices)
             LaunchedEffect(uiState.transitConnections.size, firstConnKey) {
                 val curSize = uiState.transitConnections.size
                 if (curSize > prevConnCount && prevConnCount > 0 && firstConnKey != prevFirstConnKey && prevFirstConnKey != null) {
@@ -1891,7 +1885,6 @@ private fun TransitBottomSheet(
                 prevFirstConnKey = firstConnKey
             }
 
-            // Automatic infinite scroll DOWN (later connections)
             LaunchedEffect(listState, uiState.transitMode) {
                 snapshotFlow {
                     val info = listState.layoutInfo
@@ -1914,7 +1907,6 @@ private fun TransitBottomSheet(
                     }
             }
 
-            // Automatic infinite scroll UP once earlier history has been entered
             LaunchedEffect(listState, hasEverPrepended, uiState.transitMode) {
                 if (!hasEverPrepended) return@LaunchedEffect
                 snapshotFlow { listState.firstVisibleItemIndex }
@@ -1932,7 +1924,6 @@ private fun TransitBottomSheet(
                     }
             }
 
-            // Seamless pull-up trigger at the top edge (consumes drag so bottom sheet doesn't dismiss accidentally)
             val topInfiniteScrollConnection = remember(topTriggerPx, listState) {
                 object : NestedScrollConnection {
                     override fun onPostScroll(
@@ -2025,8 +2016,8 @@ private fun TransitBottomSheet(
                             val expanded = expandedKey == key
                             val isPinned = activePinned?.key == key
                             val isSlovakConn = uiState.transitIdosUrl.contains("cp.sk", ignoreCase = true) ||
-                                uiState.transitConfig.fromStop?.country.equals("SK", ignoreCase = true) ||
-                                uiState.transitConfig.toStop?.country.equals("SK", ignoreCase = true)
+                                    uiState.transitConfig.fromStop?.country.equals("SK", ignoreCase = true) ||
+                                    uiState.transitConfig.toStop?.country.equals("SK", ignoreCase = true)
                             TransitSheetConnectionCard(
                                 conn = conn,
                                 nowMinute = nowMinute,
@@ -2057,7 +2048,6 @@ private fun TransitBottomSheet(
                     }
                 }
 
-                // Floating top loader pill for earlier connections (never shifts LazyColumn indices)
                 androidx.compose.animation.AnimatedVisibility(
                     visible = uiState.transitLoadingEarlier,
                     enter = fadeIn(),
@@ -2083,7 +2073,6 @@ private fun TransitBottomSheet(
                 }
             }
 
-            // Footer actions (Refresh + Configure stops + icon-only IDOS/cp.sk link)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2410,9 +2399,10 @@ private fun MatrixLessonTileFast(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Box(
+            Column(
                 modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.Center
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
             ) {
                 Text(
                     text = tile.displaySubject,
@@ -2424,6 +2414,18 @@ private fun MatrixLessonTileFast(
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center
                 )
+                if (!compact && tile.customTimeLabel.isNotEmpty()) {
+                    Text(
+                        text = tile.customTimeLabel,
+                        fontSize = 8.5.sp,
+                        lineHeight = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = tile.textColor.copy(alpha = 0.72f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
             if (!compact) {
                 Text(
@@ -2442,9 +2444,35 @@ private fun MatrixLessonTileFast(
 
 internal fun buildTimetableGrid(days: List<TimetableDay>): TimetableGridData {
     if (days.isEmpty()) return TimetableGridData(emptyList(), emptyList())
+
+    val startTimeToCap = HashMap<String, String>()
+    for (day in days) {
+        if (day.isHoliday) continue
+        for (h in day.hours) {
+            if (h.isEmpty) continue
+            val cap = h.caption.trim().removeSuffix(".")
+            val bt = shortClock(h.beginTime)
+            if (cap.isNotEmpty() && cap != "•" && bt.isNotEmpty() && !startTimeToCap.containsKey(bt)) {
+                startTimeToCap[bt] = cap
+            }
+        }
+    }
+    for (day in days) {
+        if (day.isHoliday) continue
+        for (h in day.hours) {
+            val cap = h.caption.trim().removeSuffix(".")
+            val bt = shortClock(h.beginTime)
+            if (cap.isNotEmpty() && cap != "•" && bt.isNotEmpty() && !startTimeToCap.containsKey(bt)) {
+                startTimeToCap[bt] = cap
+            }
+        }
+    }
+
     val colMap = LinkedHashMap<String, PeriodColumn>()
+    val colTimeCounts = HashMap<String, MutableMap<Pair<String, String>, Int>>()
+    val colFallbackTime = HashMap<String, Pair<String, String>>()
     val groupedDays = days.map { day ->
-        val groups = groupDayHours(day.hours)
+        val groups = groupDayHours(day.hours, startTimeToCap)
         day to groups
     }
 
@@ -2452,13 +2480,9 @@ internal fun buildTimetableGrid(days: List<TimetableDay>): TimetableGridData {
         if (day.isHoliday) continue
         groups.forEachIndexed { idx, group ->
             val h = group.firstOrNull() ?: return@forEachIndexed
-            val bt = shortClock(h.beginTime)
-            val et = shortClock(h.endTime)
-            val startMin = parseMin(h.beginTime)
-            val endMin = parseMin(h.endTime)
-            val key = colKeyFor(h, idx)
+            val key = colKeyFor(h, idx, startTimeToCap)
             val rawCap = h.caption.trim()
-            val fallbackCap = rawCap.ifEmpty { h.hour.toString() }
+            val fallbackCap = rawCap.ifEmpty { startTimeToCap[shortClock(h.beginTime)] ?: h.hour.toString() }
             val existing = colMap[key]
             if (existing != null) {
                 if (!h.isEmpty && rawCap.isNotEmpty()) {
@@ -2468,31 +2492,60 @@ internal fun buildTimetableGrid(days: List<TimetableDay>): TimetableGridData {
                 colMap[key] = PeriodColumn(
                     key = key,
                     label = formatPeriodLabel(fallbackCap),
-                    beginTime = bt,
-                    endTime = et,
-                    timeRangeShort = if (bt.isNotEmpty()) "$bt${if (et.isNotEmpty()) "–$et" else ""}" else "",
-                    startMin = startMin,
-                    endMin = endMin,
-                    sortOrder = startMin ?: (10000 + idx)
+                    beginTime = "",
+                    endTime = "",
+                    timeRangeShort = "",
+                    startMin = null,
+                    endMin = null,
+                    sortOrder = 10000 + idx
                 )
+            }
+            group.forEach { item ->
+                val bt = shortClock(item.beginTime)
+                val et = shortClock(item.endTime)
+                if (bt.isNotEmpty()) {
+                    val pair = bt to et
+                    if (!item.isEmpty) {
+                        val counts = colTimeCounts.getOrPut(key) { LinkedHashMap() }
+                        counts[pair] = (counts[pair] ?: 0) + 1
+                    } else if (!colFallbackTime.containsKey(key)) {
+                        colFallbackTime[key] = pair
+                    }
+                }
             }
         }
     }
 
-    val allColumns = colMap.values.sortedBy { it.sortOrder }
+    val allColumns = colMap.values.map { col ->
+        val dominant = colTimeCounts[col.key]?.maxByOrNull { it.value }?.key ?: colFallbackTime[col.key]
+        val bt = dominant?.first.orEmpty()
+        val et = dominant?.second.orEmpty()
+        val startMin = parseMin(bt)
+        val endMin = parseMin(et)
+        val numericCap = col.label.removeSuffix(".").toIntOrNull()
+        col.copy(
+            beginTime = bt,
+            endTime = et,
+            timeRangeShort = if (bt.isNotEmpty()) "$bt${if (et.isNotEmpty()) "–$et" else ""}" else "",
+            startMin = startMin,
+            endMin = endMin,
+            sortOrder = startMin ?: (10000 + (numericCap ?: col.sortOrder))
+        )
+    }.sortedBy { it.sortOrder }
+
     val allColIndexMap = allColumns.mapIndexed { idx, col -> col.key to idx }.toMap()
 
-    // Determine which columns actually contain at least one non-empty lesson across the week.
-    // Drop completely empty leading/trailing columns AND empty columns with no start time
-    // (e.g. EduPage filler slots 7..13 between period 6 and an afternoon club at period 14).
     val hasLessonInCol = BooleanArray(allColumns.size)
+    val usedBeginTimes = HashSet<String>()
     for ((day, groups) in groupedDays) {
         if (day.isHoliday) continue
         groups.forEachIndexed { idx, group ->
             val h = group.firstOrNull() ?: return@forEachIndexed
-            val cIdx = allColIndexMap[colKeyFor(h, idx)] ?: return@forEachIndexed
+            val cIdx = allColIndexMap[colKeyFor(h, idx, startTimeToCap)] ?: return@forEachIndexed
             if (group.any { !it.isEmpty }) {
                 hasLessonInCol[cIdx] = true
+                val bt = allColumns[cIdx].beginTime
+                if (bt.isNotEmpty()) usedBeginTimes.add(bt)
             }
         }
     }
@@ -2502,7 +2555,10 @@ internal fun buildTimetableGrid(days: List<TimetableDay>): TimetableGridData {
     }
     val lastUsed = hasLessonInCol.indexOfLast { it }
     val columns = allColumns.filterIndexed { idx, col ->
-        idx in firstUsed..lastUsed && (hasLessonInCol[idx] || col.beginTime.isNotEmpty())
+        idx in firstUsed..lastUsed && (
+                hasLessonInCol[idx] ||
+                        (col.beginTime.isNotEmpty() && !usedBeginTimes.contains(col.beginTime))
+                )
     }
     val colIndexMap = columns.mapIndexed { idx, col -> col.key to idx }.toMap()
 
@@ -2513,8 +2569,13 @@ internal fun buildTimetableGrid(days: List<TimetableDay>): TimetableGridData {
             val rowCells = MutableList<List<TimetableHour>?>(columns.size) { null }
             groups.forEachIndexed { idx, group ->
                 val h = group.firstOrNull() ?: return@forEachIndexed
-                val cIdx = colIndexMap[colKeyFor(h, idx)]
-                if (cIdx != null) rowCells[cIdx] = group
+                val cIdx = colIndexMap[colKeyFor(h, idx, startTimeToCap)]
+                if (cIdx != null) {
+                    val prev = rowCells[cIdx]
+                    val merged = if (prev == null) group else prev + group
+                    val nonEmpty = merged.filter { !it.isEmpty || it.change != null }
+                    rowCells[cIdx] = if (nonEmpty.isNotEmpty()) nonEmpty else merged.take(1)
+                }
             }
             if (rowCells.all { cell -> cell == null || cell.all { it.isEmpty } }) {
                 day to emptyList()
@@ -2526,27 +2587,37 @@ internal fun buildTimetableGrid(days: List<TimetableDay>): TimetableGridData {
     return TimetableGridData(columns, rows)
 }
 
-private fun groupDayHours(hours: List<TimetableHour>): List<List<TimetableHour>> {
+private fun groupDayHours(
+    hours: List<TimetableHour>,
+    startTimeToCap: Map<String, String>
+): List<List<TimetableHour>> {
     if (hours.isEmpty()) return emptyList()
     val buckets = LinkedHashMap<String, MutableList<TimetableHour>>()
     hours.forEachIndexed { idx, h ->
-        val bt = shortClock(h.beginTime)
-        val key = when {
-            bt.isNotEmpty() -> "t:$bt"
-            h.caption.isNotBlank() -> "c:${h.caption.trim()}"
-            else -> "h:${h.hour}_$idx"
-        }
+        val key = colKeyFor(h, idx, startTimeToCap)
         buckets.getOrPut(key) { mutableListOf() }.add(h)
     }
-    return buckets.values.toList()
+    return buckets.values.map { list ->
+        val nonEmpty = list.filter { !it.isEmpty || it.change != null }
+        if (nonEmpty.isNotEmpty()) nonEmpty else list.take(1)
+    }
 }
 
-private fun colKeyFor(h: TimetableHour, idx: Int): String {
+private fun colKeyFor(
+    h: TimetableHour,
+    idx: Int,
+    startTimeToCap: Map<String, String>
+): String {
+    val cap = h.caption.trim().removeSuffix(".")
+    if (cap.isNotEmpty() && cap != "•") return "c:$cap"
     val bt = shortClock(h.beginTime)
-    if (bt.isNotEmpty()) return "t:$bt"
-    if (h.caption.isNotBlank()) return "c:${h.caption.trim()}"
+    if (bt.isNotEmpty()) {
+        val mappedCap = startTimeToCap[bt]
+        return if (mappedCap != null) "c:$mappedCap" else "t:$bt"
+    }
     return "i:$idx"
 }
+
 
 private fun formatPeriodLabel(raw: String): String {
     val s = raw.trim()
@@ -2611,8 +2682,8 @@ private fun isHourCanceled(hour: TimetableHour): Boolean {
         return false
     }
     return type.equals("Canceled", true) || type.equals("Removed", true) ||
-        desc.contains("zrušeno") || desc.contains("odpadá") || desc.contains("absence") ||
-        desc.contains("ředitelské volno") || typeName.contains("ředitelské volno")
+            desc.contains("zrušeno") || desc.contains("odpadá") || desc.contains("absence") ||
+            desc.contains("ředitelské volno") || typeName.contains("ředitelské volno")
 }
 
 private fun getTileSubject(hour: TimetableHour, canceled: Boolean): String {

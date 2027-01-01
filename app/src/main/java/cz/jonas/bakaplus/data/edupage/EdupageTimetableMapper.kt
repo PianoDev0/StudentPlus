@@ -9,10 +9,6 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
-/**
- * Pure stateless sanitizer/mapper converting raw EduPage sync tables into clean domain models.
- * No raw EduPage structures ever leave this package.
- */
 object EdupageTimetableMapper {
 
     private val DAY_NAMES_CS = mapOf(
@@ -97,6 +93,14 @@ object EdupageTimetableMapper {
             val id = p.opt("id")?.toString()?.trim().orEmpty()
             if (id.isNotEmpty()) hourIdToPeriod[id] = p
         }
+        val canonicalPeriodByHour = HashMap<Int, JSONObject>()
+        sortedPeriods.forEach { p ->
+            val h = extractLeadingInt(periodCaption(p))
+                ?: p.optInt("id", Int.MIN_VALUE).takeIf { it != Int.MIN_VALUE }
+            if (h != null && !canonicalPeriodByHour.containsKey(h)) {
+                canonicalPeriodByHour[h] = p
+            }
+        }
 
         data class FallbackMeta(val caption: String, val beginTime: String, val endTime: String)
         data class ParsedDay(
@@ -110,7 +114,7 @@ object EdupageTimetableMapper {
         val usedHours = HashSet<Int>()
         val fallbackMeta = HashMap<Int, FallbackMeta>()
         val syntheticHoursByStart = HashMap<String, Int>()
-        var nextSyntheticHour = ((sortedPeriods.mapNotNull { it.optInt("id", Int.MIN_VALUE).takeIf { id -> id != Int.MIN_VALUE } }.maxOrNull()) ?: 0).coerceAtLeast(1) + 1
+        var nextSyntheticHour = (canonicalPeriodByHour.keys.maxOrNull() ?: 0).coerceAtLeast(1) + 1
         var minHour = 24
         var maxHour = 0
         var hasLessons = false
@@ -125,9 +129,9 @@ object EdupageTimetableMapper {
             val itemStartMin = parseTimeMinutes(rawStart)
             val itemEndMin = parseTimeMinutes(rawEnd)
 
-            fun isSuspiciousZero(p: JSONObject?, parsedId: Int?): Boolean {
-                val id = p?.optInt("id", parsedId ?: Int.MIN_VALUE) ?: (parsedId ?: Int.MIN_VALUE)
-                if (id != 0 || itemStartMin == null || itemStartMin < 12 * 60) return false
+            fun isSuspiciousZero(p: JSONObject?, hourCandidate: Int?): Boolean {
+                val h = hourCandidate ?: p?.optInt("id", Int.MIN_VALUE) ?: Int.MIN_VALUE
+                if (h != 0 || itemStartMin == null || itemStartMin < 12 * 60) return false
                 val pStartMin = parseTimeMinutes(cleanString(p?.optString("starttime")))
                 return pStartMin == null || pStartMin < 12 * 60
             }
@@ -190,7 +194,6 @@ object EdupageTimetableMapper {
                 }
             }
 
-            // Preserve explicit lesson start/end range (e.g. 14:30-16:30) instead of truncating to one bell slot.
             val beginTime = if (rawStart.isNotBlank() && rawEnd.isNotBlank()) {
                 rawStart
             } else {
@@ -202,15 +205,26 @@ object EdupageTimetableMapper {
                 cleanString(periodObj?.optString("endtime").orEmpty().ifBlank { rawEnd })
             }
 
+            val captionInt = periodObj?.let { p ->
+                extractLeadingInt(periodCaption(p))?.takeIf { !isSuspiciousZero(p, it) }
+            }
+            val periodInt = extractLeadingInt(rawPeriod)?.takeIf { !isSuspiciousZero(null, it) }
+            val uniInt = extractLeadingInt(rawUniPeriod)?.takeIf { !isSuspiciousZero(null, it) }
+            val canonicalHour = captionInt ?: periodInt ?: uniInt ?: matchedInt
+
             val fallbackPositiveInt = candidates.mapNotNull { extractLeadingInt(it) }.firstOrNull { it > 0 }
             val hasLegitZero = candidates.any { extractLeadingInt(it) == 0 } && (itemStartMin == null || itemStartMin < 12 * 60)
 
             val hourNum: Int
             val caption: String
             when {
-                periodObj != null && matchedInt != null -> {
-                    hourNum = matchedInt
+                periodObj != null && canonicalHour != null -> {
+                    hourNum = canonicalHour
                     caption = rangeCaption ?: periodCaption(periodObj).ifBlank { hourNum.toString() }
+                }
+                canonicalHour != null && canonicalHour > 0 -> {
+                    hourNum = canonicalHour
+                    caption = canonicalHour.toString()
                 }
                 fallbackPositiveInt != null -> {
                     hourNum = fallbackPositiveInt
@@ -263,7 +277,7 @@ object EdupageTimetableMapper {
                 val headerItem = header0?.optJSONObject("item") ?: JSONObject()
                 val isReplacingEvent = type == "event" && ev?.optBoolean("ttcancel", false) == true
                 val hasHeaderSubject = headerItem.optString("subjectid").isNotBlank() &&
-                    headerItem.optString("subjectid") != "null"
+                        headerItem.optString("subjectid") != "null"
                 val hasContent = type == "lesson" || isReplacingEvent || hasHeaderSubject
                 if (!hasContent) continue
 
@@ -442,11 +456,11 @@ object EdupageTimetableMapper {
 
         val activeHours = ArrayList<Int>()
         for (h in minHour..maxHour) {
-            val pDef = hourIdToPeriod[h.toString()]
+            val pDef = canonicalPeriodByHour[h]
             val hasTimes = pDef != null && (
-                cleanString(pDef.optString("starttime")).isNotBlank() ||
-                    cleanString(pDef.optString("endtime")).isNotBlank()
-                )
+                    cleanString(pDef.optString("starttime")).isNotBlank() ||
+                            cleanString(pDef.optString("endtime")).isNotBlank()
+                    )
             if (usedHours.contains(h) || hasTimes) activeHours.add(h)
         }
 
@@ -466,7 +480,7 @@ object EdupageTimetableMapper {
                     if (slot.isNotEmpty()) {
                         hours.addAll(slot)
                     } else {
-                        val pDef = hourIdToPeriod[h.toString()]
+                        val pDef = canonicalPeriodByHour[h]
                         val fb = fallbackMeta[h]
                         hours.add(
                             TimetableHour(
