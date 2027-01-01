@@ -66,7 +66,7 @@ class StudentRepositoryImpl(
                 runCatching { json.decodeFromString(ListSerializer(SchoolInfo.serializer()), raw) }.getOrNull()
             }
             // Never trust an empty/corrupt cache (server may have returned [] while its index was still building)
-            if (!cached.isNullOrEmpty()) return@runCatching cached
+            if (!cached.isNullOrEmpty() && cached.any { it.name.isNotBlank() }) return@runCatching cached
         }
         val remoteRaw = api.getString("/api/schools")
         val remote = withContext(Dispatchers.Default) {

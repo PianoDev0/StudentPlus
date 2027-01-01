@@ -2,14 +2,17 @@ package cz.jonas.bakaplus.data.model
 
 import androidx.compose.runtime.Immutable
 import kotlinx.serialization.SerialName
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNames
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class SchoolInfo(
     val id: String = "",
-    val name: String = "",
-    val url: String = "",
-    val city: String = ""
+    @JsonNames("Name") val name: String = "",
+    @JsonNames("Url") val url: String = "",
+    @JsonNames("City") val city: String = ""
 )
 
 @Serializable
