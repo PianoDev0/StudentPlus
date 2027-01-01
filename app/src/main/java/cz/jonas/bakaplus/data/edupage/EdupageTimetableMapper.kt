@@ -109,9 +109,125 @@ object EdupageTimetableMapper {
         val parsedDays = ArrayList<ParsedDay>()
         val usedHours = HashSet<Int>()
         val fallbackMeta = HashMap<Int, FallbackMeta>()
+        val syntheticHoursByStart = HashMap<String, Int>()
+        var nextSyntheticHour = ((sortedPeriods.mapNotNull { it.optInt("id", Int.MIN_VALUE).takeIf { id -> id != Int.MIN_VALUE } }.maxOrNull()) ?: 0).coerceAtLeast(1) + 1
         var minHour = 24
         var maxHour = 0
         var hasLessons = false
+
+        data class ResolvedPeriod(val hourNum: Int, val caption: String, val beginTime: String, val endTime: String)
+
+        fun resolvePeriod(item: JSONObject): ResolvedPeriod {
+            val rawPeriod = cleanString(item.opt("period")?.toString())
+            val rawUniPeriod = cleanString(item.opt("uniperiod")?.toString())
+            val rawStart = cleanString(item.optString("starttime"))
+            val rawEnd = cleanString(item.optString("endtime"))
+            val itemStartMin = parseTimeMinutes(rawStart)
+            val itemEndMin = parseTimeMinutes(rawEnd)
+
+            fun isSuspiciousZero(p: JSONObject?, parsedId: Int?): Boolean {
+                val id = p?.optInt("id", parsedId ?: Int.MIN_VALUE) ?: (parsedId ?: Int.MIN_VALUE)
+                if (id != 0 || itemStartMin == null || itemStartMin < 12 * 60) return false
+                val pStartMin = parseTimeMinutes(cleanString(p?.optString("starttime")))
+                return pStartMin == null || pStartMin < 12 * 60
+            }
+
+            val candidates = buildList {
+                if (rawPeriod.isNotBlank()) add(rawPeriod)
+                if (rawUniPeriod.isNotBlank() && rawUniPeriod != rawPeriod) add(rawUniPeriod)
+                extractLeadingInt(rawPeriod)?.toString()?.let { if (!contains(it)) add(it) }
+                extractLeadingInt(rawUniPeriod)?.toString()?.let { if (!contains(it)) add(it) }
+            }
+
+            var periodObj: JSONObject? = null
+            var matchedInt: Int? = null
+            for (cand in candidates) {
+                val obj = hourIdToPeriod[cand]
+                val candInt = extractLeadingInt(cand)
+                if (obj != null && !isSuspiciousZero(obj, candInt)) {
+                    periodObj = obj
+                    matchedInt = obj.optInt("id", candInt ?: 0)
+                    break
+                }
+            }
+
+            var rangeCaption: String? = null
+            if (periodObj == null && itemStartMin != null) {
+                val exact = sortedPeriods.firstOrNull {
+                    parseTimeMinutes(cleanString(it.optString("starttime"))) == itemStartMin
+                }
+                if (exact != null && !isSuspiciousZero(exact, null)) {
+                    periodObj = exact
+                    matchedInt = exact.optInt("id", Int.MIN_VALUE).takeIf { it != Int.MIN_VALUE }
+                } else {
+                    val effectiveEnd = itemEndMin ?: (itemStartMin + 45)
+                    val overlapping = sortedPeriods.filter { p ->
+                        val pStart = parseTimeMinutes(cleanString(p.optString("starttime"))) ?: return@filter false
+                        val pEnd = parseTimeMinutes(cleanString(p.optString("endtime"))) ?: (pStart + 45)
+                        pStart < effectiveEnd && pEnd > itemStartMin && !isSuspiciousZero(p, null)
+                    }
+                    if (overlapping.isNotEmpty()) {
+                        periodObj = overlapping.first()
+                        matchedInt = periodObj.optInt("id", Int.MIN_VALUE).takeIf { it != Int.MIN_VALUE }
+                        if (overlapping.size > 1) {
+                            val firstCap = periodCaption(overlapping.first())
+                            val lastCap = periodCaption(overlapping.last())
+                            if (firstCap.isNotBlank() && lastCap.isNotBlank() && firstCap != lastCap) {
+                                rangeCaption = "$firstCap–$lastCap"
+                            }
+                        }
+                    } else {
+                        val nearby = sortedPeriods.minByOrNull { p ->
+                            val pStart = parseTimeMinutes(cleanString(p.optString("starttime"))) ?: Int.MAX_VALUE
+                            if (pStart == Int.MAX_VALUE) Int.MAX_VALUE else kotlin.math.abs(pStart - itemStartMin)
+                        }
+                        val nearbyStart = nearby?.let { parseTimeMinutes(cleanString(it.optString("starttime"))) }
+                        if (nearby != null && nearbyStart != null && kotlin.math.abs(nearbyStart - itemStartMin) <= 15 && !isSuspiciousZero(nearby, null)) {
+                            periodObj = nearby
+                            matchedInt = nearby.optInt("id", Int.MIN_VALUE).takeIf { it != Int.MIN_VALUE }
+                        }
+                    }
+                }
+            }
+
+            // Preserve explicit lesson start/end range (e.g. 14:30-16:30) instead of truncating to one bell slot.
+            val beginTime = if (rawStart.isNotBlank() && rawEnd.isNotBlank()) {
+                rawStart
+            } else {
+                cleanString(periodObj?.optString("starttime").orEmpty().ifBlank { rawStart })
+            }
+            val endTime = if (rawStart.isNotBlank() && rawEnd.isNotBlank()) {
+                rawEnd
+            } else {
+                cleanString(periodObj?.optString("endtime").orEmpty().ifBlank { rawEnd })
+            }
+
+            val fallbackPositiveInt = candidates.mapNotNull { extractLeadingInt(it) }.firstOrNull { it > 0 }
+            val hasLegitZero = candidates.any { extractLeadingInt(it) == 0 } && (itemStartMin == null || itemStartMin < 12 * 60)
+
+            val hourNum: Int
+            val caption: String
+            when {
+                periodObj != null && matchedInt != null -> {
+                    hourNum = matchedInt
+                    caption = rangeCaption ?: periodCaption(periodObj).ifBlank { hourNum.toString() }
+                }
+                fallbackPositiveInt != null -> {
+                    hourNum = fallbackPositiveInt
+                    caption = fallbackPositiveInt.toString()
+                }
+                hasLegitZero -> {
+                    hourNum = 0
+                    caption = "0"
+                }
+                else -> {
+                    val synKey = beginTime.ifBlank { endTime.ifBlank { rawPeriod.ifBlank { "extra" } } }
+                    hourNum = syntheticHoursByStart.getOrPut(synKey) { nextSyntheticHour++ }
+                    caption = "•"
+                }
+            }
+            return ResolvedPeriod(hourNum, caption, beginTime, endTime)
+        }
 
         for (dateStr in weekDates) {
             val dayData = dailyPlanMap[dateStr]
@@ -151,23 +267,11 @@ object EdupageTimetableMapper {
                 val hasContent = type == "lesson" || isReplacingEvent || hasHeaderSubject
                 if (!hasContent) continue
 
-                val periodKey = cleanString(
-                    item.opt("period")?.toString().orEmpty().ifBlank { item.opt("uniperiod")?.toString().orEmpty() }
-                )
-                val periodObj = hourIdToPeriod[periodKey]
-                val hourNum = periodObj?.optInt("id", periodKey.toIntOrNull() ?: 0)
-                    ?: (periodKey.toIntOrNull() ?: 0)
-                val caption = cleanString(
-                    periodObj?.optString("short").orEmpty()
-                        .ifBlank { periodObj?.optString("name").orEmpty() }
-                        .ifBlank { hourNum.toString() }
-                )
-                val beginTime = cleanString(
-                    periodObj?.optString("starttime").orEmpty().ifBlank { item.optString("starttime") }
-                )
-                val endTime = cleanString(
-                    periodObj?.optString("endtime").orEmpty().ifBlank { item.optString("endtime") }
-                )
+                val resolved = resolvePeriod(item)
+                val hourNum = resolved.hourNum
+                val caption = resolved.caption
+                val beginTime = resolved.beginTime
+                val endTime = resolved.endTime
 
                 usedHours.add(hourNum)
                 val existingFb = fallbackMeta[hourNum]
@@ -686,6 +790,23 @@ object EdupageTimetableMapper {
         }
         return out
     }
+
+    private val LEADING_INT_RE = Regex("^(?:p_)?(-?\\d+)", RegexOption.IGNORE_CASE)
+    private val TIME_RE = Regex("^(\\d{1,2}):(\\d{2})")
+
+    private fun extractLeadingInt(raw: String): Int? =
+        LEADING_INT_RE.find(raw.trim())?.groupValues?.getOrNull(1)?.toIntOrNull()
+
+    private fun parseTimeMinutes(raw: String): Int? {
+        val m = TIME_RE.find(raw.trim()) ?: return null
+        val h = m.groupValues[1].toIntOrNull() ?: return null
+        val min = m.groupValues[2].toIntOrNull() ?: return null
+        if (h !in 0..23 || min !in 0..59) return null
+        return h * 60 + min
+    }
+
+    private fun periodCaption(p: JSONObject): String =
+        cleanString(p.optString("short").ifBlank { p.optString("name") })
 
     private fun periodOrder(p: JSONObject): Int {
         val id = p.optInt("id", Int.MIN_VALUE)
