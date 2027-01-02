@@ -1285,8 +1285,9 @@ private fun QeroAuthView(
     val surfaceBg = if (isDark) Color(0xFF121215) else Color.White
     val borderColor = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f)
     val subText = if (isDark) Color.White.copy(alpha = 0.54f) else Color(0xFF71717A)
-    val primaryBg = if (isDark) Color.White else Color(0xFF18181B)
-    val primaryFg = if (isDark) Color(0xFF09090B) else Color.White
+    val primaryBg = if (isDark) Color(0xFF27272E) else Color(0xFF18181B)
+    val primaryFg = if (isDark) Color(0xFFF4F4F5) else Color.White
+    val primaryBorder = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Transparent
     val qeroAccent = Color(0xFFEF4444)
     val qeroAccentText = if (isDark) Color(0xFFF87171) else Color(0xFFDC2626)
 
@@ -1899,8 +1900,9 @@ private fun QeroAuthView(
                     .clip(RoundedCornerShape(13.dp))
                     .background(
                         if (qero.authLoading) primaryBg.copy(alpha = 0.65f) else primaryBg,
-                        RoundedCornerShape(14.dp)
+                        RoundedCornerShape(13.dp)
                     )
+                    .border(1.dp, primaryBorder, RoundedCornerShape(13.dp))
                     .clickable(enabled = !qero.authLoading) {
                         focusManager.clearFocus()
                         keyboard?.hide()

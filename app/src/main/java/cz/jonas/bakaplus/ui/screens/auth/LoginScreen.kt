@@ -174,8 +174,9 @@ fun LoginScreen(
     val surfaceBg = if (isDark) Color(0xFF121215) else Color.White
     val borderColor = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f)
     val subText = if (isDark) Color.White.copy(alpha = 0.52f) else Color(0xFF71717A)
-    val primaryBg = if (isDark) Color.White else Color(0xFF18181B)
-    val primaryFg = if (isDark) Color(0xFF09090B) else Color.White
+    val primaryBg = if (isDark) Color(0xFF27272E) else Color(0xFF18181B)
+    val primaryFg = if (isDark) Color(0xFFF4F4F5) else Color.White
+    val primaryBorder = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Transparent
     val accentLink = if (isDark) Color.White.copy(alpha = 0.88f) else Color(0xFF18181B)
 
     LaunchedEffect(uiState.authLoading) {
@@ -393,6 +394,7 @@ fun LoginScreen(
                                 .height(50.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(primaryBg, RoundedCornerShape(14.dp))
+                                .border(1.dp, primaryBorder, RoundedCornerShape(14.dp))
                                 .clickable {
                                     showManualAuth = true
                                     localError = null
@@ -951,6 +953,7 @@ fun LoginScreen(
                                     if (uiState.authLoading) primaryBg.copy(alpha = 0.65f) else primaryBg,
                                     RoundedCornerShape(14.dp)
                                 )
+                                .border(1.dp, primaryBorder, RoundedCornerShape(14.dp))
                                 .clickable(enabled = !uiState.authLoading) {
                                     localError = null
                                     when (mode) {

@@ -705,8 +705,9 @@ private fun SchoolAccountsManagerContent(
             val haptic = LocalHaptic.current
             var showPassword by remember { mutableStateOf(false) }
             val isReplacing = uiState.linkedAccounts.isNotEmpty()
-            val primaryBg = if (sem.isDark) Color.White else Color(0xFF18181B)
-            val primaryFg = if (sem.isDark) Color(0xFF09090B) else Color.White
+            val primaryBg = if (sem.isDark) Color(0xFF27272E) else Color(0xFF18181B)
+            val primaryFg = if (sem.isDark) Color(0xFFF4F4F5) else Color.White
+            val primaryBorder = if (sem.isDark) Color.White.copy(alpha = 0.14f) else Color.Transparent
             val subText = MiuixTheme.colorScheme.onSurfaceVariantSummary
             val trackBg = if (sem.isDark) Color(0xFF0A0A0D) else Color(0xFFECEEF1)
             val pillBg = if (sem.isDark) Color(0xFF2D2D36) else Color.White
@@ -1062,6 +1063,7 @@ private fun SchoolAccountsManagerContent(
                         .height(46.dp)
                         .clip(RoundedCornerShape(13.dp))
                         .background(if (canSubmit) primaryBg else primaryBg.copy(alpha = 0.4f), RoundedCornerShape(13.dp))
+                        .border(1.dp, if (canSubmit) primaryBorder else primaryBorder.copy(alpha = 0.5f), RoundedCornerShape(13.dp))
                         .clickable(enabled = canSubmit) {
                             val rawUrl = (selectedSchool?.url ?: baseUrl).trim().trimEnd('/')
                             val normalizedUrl = when {
