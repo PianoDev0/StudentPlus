@@ -1237,7 +1237,7 @@ class AppViewModel(
                 val cachedDash = withContext(Dispatchers.IO) { repo.getCachedDashboard(hintedAccId) }
                 if (cachedDash != null) {
                     applySessionPayload(cachedSessionHint, hintedAccId, persistToken = false, applySettings = false)
-                    publishComputedData(cachedDash, emptyList())
+                    publishComputedData(cachedDash)
                 }
             }
 
@@ -1297,7 +1297,7 @@ class AppViewModel(
                                     earlyDashDef.await()
                                         .onSuccess { dash ->
                                             if (_uiState.value.activeAccountId != accId) return@onSuccess
-                                            publishComputedData(dash, _uiState.value.timetableDays)
+                                            publishComputedData(dash)
                                             qeroManager.retryIfPending()
                                         }
                                         .onFailure { err ->
@@ -1576,8 +1576,10 @@ class AppViewModel(
             } else {
                 selectMainTabById(effectiveDefaultTabId())
             }
-            if (cachedDash != null || cachedTt != null) {
+            if (!isOnline && (cachedDash != null || cachedTt != null)) {
                 publishComputedData(cachedDash, cachedTt ?: emptyList())
+            } else if (isOnline && cachedDash != null) {
+                publishComputedData(cachedDash)
             }
 
             if (!isOnline) {
@@ -1607,7 +1609,14 @@ class AppViewModel(
                 }
                 .onFailure { err ->
                     if (settings.activeUserId != target.userId) return@onFailure
-                    _uiState.update { it.copy(isLoading = false, isRefreshing = false, isTimetableLoading = false) }
+                    _uiState.update { st ->
+                        st.copy(
+                            timetableDays = if (st.timetableDays.isEmpty() && cachedTt != null) cachedTt else st.timetableDays,
+                            isLoading = false,
+                            isRefreshing = false,
+                            isTimetableLoading = false
+                        )
+                    }
                     if (cachedSession != null || cachedDash != null || cachedTt != null) {
                         notifyToast("Přepnuto na $targetName (uložená data)")
                     } else {
@@ -2017,7 +2026,7 @@ class AppViewModel(
             _uiState.update {
                 it.copy(
                     isLoading = !silent && rawDashboard == null,
-                    isTimetableLoading = !silent && it.timetableDays.isEmpty(),
+                    isTimetableLoading = it.timetableDays.isEmpty(),
                     isRefreshing = true
                 )
             }
@@ -2069,7 +2078,7 @@ class AppViewModel(
                         .onSuccess { freshDash ->
                             dashSucceeded = true
                             dash = freshDash
-                            publishComputedData(freshDash, _uiState.value.timetableDays.ifEmpty { tt })
+                            publishComputedData(freshDash)
                             qeroManager.retryIfPending()
                         }
                         .onFailure { err ->
@@ -2083,7 +2092,7 @@ class AppViewModel(
                                 val offlineDash = if (dash == null) withContext(Dispatchers.IO) { repo.getCachedDashboard(accountId) } else null
                                 if (offlineDash != null) {
                                     dash = offlineDash
-                                    publishComputedData(offlineDash, _uiState.value.timetableDays.ifEmpty { tt })
+                                    publishComputedData(offlineDash)
                                     if (!silent) {
                                         notifyToast(fallbackCacheToastMessage(err))
                                     }
@@ -2208,7 +2217,7 @@ class AppViewModel(
                 }
                 if (updatedRaw != null) {
                     rawDashboard = updatedRaw
-                    publishComputedDataLocked(updatedRaw, _uiState.value.timetableDays)
+                    publishComputedDataLocked(updatedRaw)
                 }
             }
             rawDashboard?.let { repo.saveCachedDashboard(accountId, it) }
@@ -2241,7 +2250,7 @@ class AppViewModel(
                 }
                 if (updatedRaw != null) {
                     rawDashboard = updatedRaw
-                    publishComputedDataLocked(updatedRaw, _uiState.value.timetableDays)
+                    publishComputedDataLocked(updatedRaw)
                 }
             }
             rawDashboard?.let { repo.saveCachedDashboard(accountId, it) }
@@ -2285,7 +2294,7 @@ class AppViewModel(
                 }
                 if (updated != null) {
                     rawDashboard = updated
-                    publishComputedDataLocked(updated, _uiState.value.timetableDays)
+                    publishComputedDataLocked(updated)
                 }
             }
             rawDashboard?.let { repo.saveCachedDashboard(accountId, it) }
@@ -2326,7 +2335,7 @@ class AppViewModel(
                 }
                 if (updated != null) {
                     rawDashboard = updated
-                    publishComputedDataLocked(updated, _uiState.value.timetableDays)
+                    publishComputedDataLocked(updated)
                 }
             }
             rawDashboard?.let { repo.saveCachedDashboard(accountId, it) }
@@ -2350,7 +2359,7 @@ class AppViewModel(
         viewModelScope.launch {
             val current = excludedMarkKeys[subjectName].orEmpty()
             excludedMarkKeys[subjectName] = if (markIndex in current) current - markIndex else current + markIndex
-            publishComputedData(rawDashboard, _uiState.value.timetableDays)
+            publishComputedData(rawDashboard)
         }
     }
 
@@ -2359,7 +2368,7 @@ class AppViewModel(
             val w = if (weight > 0.0) weight else 1.0
             val list = simulatedMarks[subjectName].orEmpty() + (grade to w)
             simulatedMarks[subjectName] = list
-            publishComputedData(rawDashboard, _uiState.value.timetableDays)
+            publishComputedData(rawDashboard)
         }
     }
 
@@ -2368,7 +2377,7 @@ class AppViewModel(
             val cur = simulatedMarks[subjectName].orEmpty()
             if (simIndex in cur.indices) {
                 simulatedMarks[subjectName] = cur.filterIndexed { i, _ -> i != simIndex }
-                publishComputedData(rawDashboard, _uiState.value.timetableDays)
+                publishComputedData(rawDashboard)
             }
         }
     }
@@ -2377,7 +2386,7 @@ class AppViewModel(
         viewModelScope.launch {
             excludedMarkKeys.remove(subjectName)
             simulatedMarks.remove(subjectName)
-            publishComputedData(rawDashboard, _uiState.value.timetableDays)
+            publishComputedData(rawDashboard)
         }
     }
 
@@ -2399,7 +2408,7 @@ class AppViewModel(
         _uiState.update { it.copy(customWeights = snapshot) }
         scheduleCloudSettingsSync()
         viewModelScope.launch {
-            publishComputedData(rawDashboard, _uiState.value.timetableDays)
+            publishComputedData(rawDashboard)
         }
     }
 
@@ -2421,7 +2430,7 @@ class AppViewModel(
                 if (updated != null) {
                     rawDashboard = updated
                     updatedSnapshot = updated
-                    publishComputedDataLocked(updated, _uiState.value.timetableDays)
+                    publishComputedDataLocked(updated)
                 }
             }
             updatedSnapshot?.let { repo.saveCachedDashboard(accountId, it) }
@@ -2450,7 +2459,7 @@ class AppViewModel(
                 if (updated != null) {
                     rawDashboard = updated
                     updatedSnapshot = updated
-                    publishComputedDataLocked(updated, _uiState.value.timetableDays)
+                    publishComputedDataLocked(updated)
                 }
             }
             updatedSnapshot?.let { repo.saveCachedDashboard(accountId, it) }
@@ -4361,7 +4370,7 @@ class AppViewModel(
         notifyToast(if (enabled) "Bodové známky zahrnuty v průměru" else "Bodové známky vyřazeny z průměru")
         scheduleCloudSettingsSync()
         viewModelScope.launch {
-            publishComputedData(rawDashboard, _uiState.value.timetableDays)
+            publishComputedData(rawDashboard)
         }
     }
 
@@ -4652,7 +4661,7 @@ class AppViewModel(
             syncSettingsIntoState()
             LessonAlarmScheduler.scheduleFromPrefs(studentApp)
             scheduleCloudSettingsSync()
-            viewModelScope.launch { publishComputedData(rawDashboard, _uiState.value.timetableDays) }
+            viewModelScope.launch { publishComputedData(rawDashboard) }
             notifyToast("Záloha obnovena")
         }.onFailure {
             notifyToast("Chybný soubor zálohy", true)
@@ -4879,13 +4888,13 @@ class AppViewModel(
         return accounts.firstOrNull()?.id ?: savedId
     }
 
-    private suspend fun publishComputedData(dash: DashboardDataResponse?, tt: List<TimetableDay>) {
+    private suspend fun publishComputedData(dash: DashboardDataResponse?, tt: List<TimetableDay>? = null) {
         dataMutex.withLock {
             publishComputedDataLocked(dash, tt)
         }
     }
 
-    private suspend fun publishComputedDataLocked(dash: DashboardDataResponse?, tt: List<TimetableDay>) {
+    private suspend fun publishComputedDataLocked(dash: DashboardDataResponse?, tt: List<TimetableDay>? = null) {
         rawDashboard = dash
         val snapshotExcluded = excludedMarkKeys.toMap()
         val snapshotSim = simulatedMarks.toMap()
@@ -4963,7 +4972,7 @@ class AppViewModel(
                 }
             }
             state.copy(
-                timetableDays = tt,
+                timetableDays = tt ?: state.timetableDays,
                 subjects = computed.subjects,
                 overallAverage = computed.overallAverage,
                 activeHomeworks = computed.activeHomeworks,

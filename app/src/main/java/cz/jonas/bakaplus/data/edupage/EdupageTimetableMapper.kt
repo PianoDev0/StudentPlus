@@ -249,7 +249,10 @@ object EdupageTimetableMapper {
             val isWeekend = dt.dayOfWeek == DayOfWeek.SATURDAY || dt.dayOfWeek == DayOfWeek.SUNDAY
             val plan = dayData?.optJSONArray("plan") ?: JSONArray()
             val atoms = ArrayList<TimetableHour>()
-            var holidayDesc = ""
+            var holidayDesc = cleanString(
+                dayData?.optString("holiday").orEmpty()
+                    .ifBlank { dayData?.optString("holidayName").orEmpty() }
+            ).replace(EVENT_PREFIX_RE, "").trim()
 
             for (idx in 0 until plan.length()) {
                 val item = plan.optJSONObject(idx) ?: continue
@@ -279,7 +282,19 @@ object EdupageTimetableMapper {
                 val hasHeaderSubject = headerItem.optString("subjectid").isNotBlank() &&
                         headerItem.optString("subjectid") != "null"
                 val hasContent = type == "lesson" || isReplacingEvent || hasHeaderSubject
-                if (!hasContent) continue
+                if (!hasContent) {
+                    if (holidayDesc.isBlank()) {
+                        val rawFallback = cleanString(
+                            ev?.optString("name").orEmpty()
+                                .ifBlank { header0?.optString("text").orEmpty() }
+                                .ifBlank { item.optString("name").orEmpty() }
+                                .ifBlank { item.optString("text").orEmpty() }
+                        )
+                        val cleaned = rawFallback.replace(EVENT_PREFIX_RE, "").trim()
+                        if (cleaned.isNotBlank()) holidayDesc = cleaned
+                    }
+                    continue
+                }
 
                 val resolved = resolvePeriod(item)
                 val hourNum = resolved.hourNum
