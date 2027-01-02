@@ -1,13 +1,21 @@
 package cz.jonas.bakaplus.ui.screens.main
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -20,6 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -27,13 +36,18 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,17 +57,27 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import cz.jonas.bakaplus.data.model.SavedCentralAccount
 import cz.jonas.bakaplus.data.model.SchoolInfo
+import cz.jonas.bakaplus.system.LocalHaptic
 import cz.jonas.bakaplus.ui.components.matchesSearch
 import cz.jonas.bakaplus.ui.theme.LocalStudentColors
 import cz.jonas.bakaplus.ui.viewmodel.AppUiState
@@ -678,82 +702,221 @@ private fun SchoolAccountsManagerContent(
         }
 
         if (showAddForm) {
+            val haptic = LocalHaptic.current
+            var showPassword by remember { mutableStateOf(false) }
+            val isReplacing = uiState.linkedAccounts.isNotEmpty()
+            val primaryBg = if (sem.isDark) Color.White else Color(0xFF18181B)
+            val primaryFg = if (sem.isDark) Color(0xFF09090B) else Color.White
+            val subText = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            val trackBg = if (sem.isDark) Color(0xFF0A0A0D) else Color(0xFFECEEF1)
+            val pillBg = if (sem.isDark) Color(0xFF2D2D36) else Color.White
+            val pillBorder = if (sem.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.06f)
+            val providerAccent = if (provider == "edupage") Color(0xFF16A34A) else Color(0xFF3B82F6)
+            val providerAccentText = if (provider == "edupage") {
+                if (sem.isDark) Color(0xFF4ADE80) else Color(0xFF15803D)
+            } else {
+                if (sem.isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(cardBg, RoundedCornerShape(14.dp))
-                    .border(1.dp, borderColor, RoundedCornerShape(14.dp))
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .background(cardBg, RoundedCornerShape(18.dp))
+                    .border(1.dp, borderColor, RoundedCornerShape(18.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                val isReplacing = uiState.linkedAccounts.isNotEmpty()
-                Text(if (isReplacing) "Nahradit školní účet" else "Připojit školní účet", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                if (isReplacing) {
-                    Text(
-                        text = "Jeden Student+ účet = jeden školní účet. Připojením nového se stávající nahradí.",
-                        fontSize = 11.5.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    )
-                }
-                val primaryBg = if (sem.isDark) Color.White else Color(0xFF18181B)
-                val primaryFg = if (sem.isDark) Color(0xFF09090B) else Color.White
-                val trackBg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color(0xFFECEEF1)
-                val pillBg = if (sem.isDark) MiuixTheme.colorScheme.surfaceContainerHighest else Color.White
-
+                // Modern header with provider-tinted icon badge
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(11.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .background(providerAccent.copy(alpha = if (sem.isDark) 0.16f else 0.10f), RoundedCornerShape(11.dp))
+                            .border(1.dp, providerAccent.copy(alpha = 0.25f), RoundedCornerShape(11.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.School,
+                            contentDescription = null,
+                            tint = providerAccentText,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = if (isReplacing) "Nahradit školní účet" else "Připojit školní účet",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.5.sp,
+                            color = MiuixTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (isReplacing) {
+                                "Stávající školní účet se nahradí novým."
+                            } else {
+                                "Vyber Bakaláře nebo EduPage a přihlas se."
+                            },
+                            fontSize = 11.5.sp,
+                            color = subText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // Sliding spring pill switcher (Bakaláři | EduPage)
+                BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(trackBg, RoundedCornerShape(50))
-                        .border(1.dp, borderColor, RoundedCornerShape(50))
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        .clip(CircleShape)
+                        .background(trackBg, CircleShape)
+                        .border(1.dp, borderColor, CircleShape)
+                        .padding(3.dp)
                 ) {
-                    listOf("bakalari" to "Bakaláři", "edupage" to "EduPage").forEach { (p, label) ->
-                        val sel = provider == p
+                    val halfW = maxWidth / 2
+                    val halfWPx = with(LocalDensity.current) { halfW.toPx() }
+                    val slideState = animateFloatAsState(
+                        targetValue = if (provider == "edupage") 1f else 0f,
+                        animationSpec = spring(
+                            stiffness = Spring.StiffnessMediumLow,
+                            dampingRatio = 0.86f
+                        ),
+                        label = "schoolProviderSlide"
+                    )
+                    val bakLabelColor by animateColorAsState(
+                        targetValue = if (provider == "bakalari") MiuixTheme.colorScheme.onSurface else subText,
+                        animationSpec = tween(160),
+                        label = "bakLabelColor"
+                    )
+                    val eduLabelColor by animateColorAsState(
+                        targetValue = if (provider == "edupage") MiuixTheme.colorScheme.onSurface else subText,
+                        animationSpec = tween(160),
+                        label = "eduLabelColor"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .graphicsLayer { translationX = slideState.value * halfWPx }
+                            .width(halfW)
+                            .height(34.dp)
+                            .shadow(
+                                elevation = if (sem.isDark) 3.dp else 2.dp,
+                                shape = CircleShape,
+                                ambientColor = Color.Black.copy(alpha = if (sem.isDark) 0.40f else 0.10f),
+                                spotColor = Color.Black.copy(alpha = if (sem.isDark) 0.40f else 0.10f)
+                            )
+                            .background(pillBg, CircleShape)
+                            .border(1.dp, pillBorder, CircleShape)
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(34.dp)
+                    ) {
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .background(if (sel) pillBg else Color.Transparent, RoundedCornerShape(50))
-                                .clickable {
-                                    provider = p
-                                    localError = null
-                                }
-                                .padding(vertical = 8.dp),
+                                .fillMaxHeight()
+                                .clip(CircleShape)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) {
+                                    if (provider != "bakalari") {
+                                        haptic("tick")
+                                        provider = "bakalari"
+                                        localError = null
+                                    }
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = label,
+                                text = "Bakaláři",
                                 fontSize = 12.5.sp,
-                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (sel) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                fontWeight = if (provider == "bakalari") FontWeight.SemiBold else FontWeight.Medium,
+                                color = bakLabelColor
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(CircleShape)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) {
+                                    if (provider != "edupage") {
+                                        haptic("tick")
+                                        provider = "edupage"
+                                        localError = null
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "EduPage",
+                                fontSize = 12.5.sp,
+                                fontWeight = if (provider == "edupage") FontWeight.SemiBold else FontWeight.Medium,
+                                color = eduLabelColor
                             )
                         }
                     }
                 }
+
                 if (provider == "bakalari") {
                     val picked = selectedSchool
                     if (picked != null) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(if (sem.isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f), RoundedCornerShape(10.dp))
-                                .border(1.dp, borderColor, RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(providerAccent.copy(alpha = if (sem.isDark) 0.12f else 0.08f), RoundedCornerShape(12.dp))
+                                .border(1.dp, providerAccent.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
                                 .clickable {
                                     selectedSchool = null
                                     schoolSearch = ""
                                     baseUrl = ""
                                 }
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(picked.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = providerAccentText,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(
+                                    picked.name,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                                 if (picked.city.isNotBlank()) {
-                                    Text(picked.city, fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1)
+                                    Text(
+                                        picked.city,
+                                        fontSize = 11.sp,
+                                        color = subText,
+                                        maxLines = 1
+                                    )
                                 }
                             }
-                            Text("Změnit", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                            Box(
+                                modifier = Modifier
+                                    .background(
+                                        if (sem.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f),
+                                        RoundedCornerShape(8.dp)
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text("Změnit", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MiuixTheme.colorScheme.onSurface)
+                            }
                         }
                     } else {
                         SheetInputField(
@@ -763,16 +926,20 @@ private fun SchoolAccountsManagerContent(
                                 baseUrl = it
                                 localError = null
                             },
-                            placeholder = if (uiState.schools.isEmpty()) "Název školy nebo doména Bakalářů" else "Hledat školu nebo zadat doménu"
+                            placeholder = if (uiState.schools.isEmpty()) "Název školy nebo https://…" else "Hledat školu nebo zadat doménu",
+                            icon = Icons.Rounded.Search,
+                            imeAction = ImeAction.Next
                         )
                         if (filteredSchools.isNotEmpty()) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(if (sem.isDark) MiuixTheme.colorScheme.surfaceContainer else Color.White, RoundedCornerShape(10.dp))
-                                    .border(1.dp, borderColor, RoundedCornerShape(10.dp))
+                                    .heightIn(max = 176.dp)
+                                    .verticalScroll(rememberScrollState())
+                                    .background(if (sem.isDark) Color(0xFF0A0A0D) else Color.White, RoundedCornerShape(12.dp))
+                                    .border(1.dp, borderColor, RoundedCornerShape(12.dp))
                             ) {
-                                filteredSchools.take(5).forEachIndexed { idx, s ->
+                                filteredSchools.take(8).forEachIndexed { idx, s ->
                                     if (idx > 0) {
                                         Box(
                                             modifier = Modifier
@@ -781,7 +948,7 @@ private fun SchoolAccountsManagerContent(
                                                 .background(borderColor)
                                         )
                                     }
-                                    Column(
+                                    Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clickable {
@@ -790,11 +957,21 @@ private fun SchoolAccountsManagerContent(
                                                 baseUrl = s.url
                                                 localError = null
                                             }
-                                            .padding(horizontal = 12.dp, vertical = 9.dp)
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
                                     ) {
-                                        Text(s.name, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        if (s.city.isNotBlank()) {
-                                            Text(s.city, fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1)
+                                        Icon(
+                                            imageVector = Icons.Rounded.School,
+                                            contentDescription = null,
+                                            tint = subText.copy(alpha = 0.7f),
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(s.name, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            if (s.city.isNotBlank()) {
+                                                Text(s.city, fontSize = 11.sp, color = subText, maxLines = 1)
+                                            }
                                         }
                                     }
                                 }
@@ -805,28 +982,62 @@ private fun SchoolAccountsManagerContent(
                 SheetInputField(
                     value = username,
                     onValueChange = { username = it; localError = null },
-                    placeholder = if (provider == "edupage") "Přihlašovací jméno / e-mail" else "Uživatelské jméno"
+                    placeholder = if (provider == "edupage") "Přihlašovací jméno / e-mail" else "Uživatelské jméno",
+                    icon = Icons.Rounded.Person,
+                    keyboardType = if (provider == "edupage") KeyboardType.Email else KeyboardType.Text,
+                    imeAction = ImeAction.Next
                 )
                 SheetInputField(
                     value = password,
                     onValueChange = { password = it; localError = null },
-                    placeholder = "Heslo",
-                    isPassword = true
+                    placeholder = "Heslo ke školnímu účtu",
+                    icon = Icons.Rounded.Lock,
+                    isPassword = !showPassword,
+                    keyboardType = KeyboardType.Password,
+                    imeAction = ImeAction.Done,
+                    trailing = {
+                        if (password.isNotEmpty()) {
+                            Icon(
+                                imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = "Zobrazit heslo",
+                                tint = subText,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clickable { showPassword = !showPassword }
+                            )
+                        }
+                    }
                 )
 
                 val displayError = localError ?: uiState.authError
                 if (!displayError.isNullOrBlank()) {
-                    Text(displayError, fontSize = 11.5.sp, color = sem.danger)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFFEF4444).copy(alpha = 0.10f), RoundedCornerShape(11.dp))
+                            .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.25f), RoundedCornerShape(11.dp))
+                            .padding(horizontal = 11.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = displayError,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (sem.isDark) Color(0xFFF87171) else Color(0xFFB91C1C),
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
 
                 if (uiState.pendingLinkChoices.isNotEmpty()) {
                     Text("Vyber profil:", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     uiState.pendingLinkChoices.forEach { ch ->
-                        Box(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f), RoundedCornerShape(10.dp))
-                                .border(1.dp, borderColor, RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(if (sem.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f), RoundedCornerShape(11.dp))
+                                .border(1.dp, borderColor, RoundedCornerShape(11.dp))
                                 .clickable {
                                     val choiceUrl = if (provider == "edupage") "https://login1.edupage.org" else baseUrl
                                     viewModel.linkSchoolAccount(choiceUrl, username, password, provider, ch.selectedSubdomain, ch.selectedUserId) {
@@ -834,9 +1045,12 @@ private fun SchoolAccountsManagerContent(
                                         onBack()
                                     }
                                 }
-                                .padding(10.dp)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(ch.label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            Icon(Icons.Rounded.Person, contentDescription = null, tint = subText, modifier = Modifier.size(16.dp))
+                            Text(ch.label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         }
                     }
                 }
@@ -845,7 +1059,9 @@ private fun SchoolAccountsManagerContent(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(if (canSubmit) primaryBg else primaryBg.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                        .height(46.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(if (canSubmit) primaryBg else primaryBg.copy(alpha = 0.4f), RoundedCornerShape(13.dp))
                         .clickable(enabled = canSubmit) {
                             val rawUrl = (selectedSchool?.url ?: baseUrl).trim().trimEnd('/')
                             val normalizedUrl = when {
@@ -866,18 +1082,30 @@ private fun SchoolAccountsManagerContent(
                                 selectedSchool = null
                                 username = ""
                                 password = ""
+                                showPassword = false
                                 onBack()
                             }
-                        }
-                        .padding(vertical = 12.dp),
+                        },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        if (uiState.authLoading) "Připojuji…" else "Připojit",
-                        color = primaryFg,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.5.sp
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (uiState.authLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(15.dp),
+                                strokeWidth = 2.dp,
+                                color = primaryFg
+                            )
+                        }
+                        Text(
+                            text = if (uiState.authLoading) "Připojuji…" else "Připojit účet",
+                            color = primaryFg,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp
+                        )
+                    }
                 }
             }
         } else {
@@ -914,30 +1142,75 @@ private fun SheetInputField(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
-    isPassword: Boolean = false
+    icon: ImageVector? = null,
+    isPassword: Boolean = false,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    imeAction: ImeAction = ImeAction.Next,
+    trailing: (@Composable () -> Unit)? = null
 ) {
     val sem = LocalStudentColors.current
+    var focused by remember { mutableStateOf(false) }
     val bg = if (sem.isDark) Color(0xFF0A0A0D) else Color.White
-    val border = if (sem.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.1f)
-    Box(
+    val borderTarget = when {
+        focused -> if (sem.isDark) Color.White.copy(alpha = 0.34f) else Color(0xFF18181B).copy(alpha = 0.36f)
+        else -> if (sem.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.10f)
+    }
+    val border by animateColorAsState(
+        targetValue = borderTarget,
+        animationSpec = tween(150),
+        label = "sheetInputBorder"
+    )
+    val hint = if (sem.isDark) Color.White.copy(alpha = 0.36f) else Color(0xFFA1A1AA)
+    val iconTint = if (focused) MiuixTheme.colorScheme.onSurface else hint
+
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(bg, RoundedCornerShape(10.dp))
-            .border(1.dp, border, RoundedCornerShape(10.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .background(bg, RoundedCornerShape(12.dp))
+            .border(1.dp, border, RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(9.dp)
     ) {
-        if (value.isEmpty()) {
-            Text(placeholder, fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f))
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(17.dp)
+            )
         }
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = true,
-            visualTransformation = if (isPassword) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
-            textStyle = TextStyle(color = MiuixTheme.colorScheme.onSurface, fontSize = 13.sp),
-            cursorBrush = SolidColor(sem.accentBlue),
-            modifier = Modifier.fillMaxWidth()
-        )
+        Box(modifier = Modifier.weight(1f)) {
+            if (value.isEmpty()) {
+                Text(
+                    placeholder,
+                    fontSize = 13.sp,
+                    color = hint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = keyboardType,
+                    imeAction = imeAction
+                ),
+                visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
+                textStyle = TextStyle(
+                    color = MiuixTheme.colorScheme.onSurface,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
+                ),
+                cursorBrush = SolidColor(if (sem.isDark) Color.White else Color(0xFF18181B)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { focused = it.isFocused }
+            )
+        }
+        trailing?.invoke()
     }
 }
 

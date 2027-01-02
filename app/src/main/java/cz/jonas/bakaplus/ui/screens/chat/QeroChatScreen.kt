@@ -1287,8 +1287,8 @@ private fun QeroAuthView(
     val subText = if (isDark) Color.White.copy(alpha = 0.54f) else Color(0xFF71717A)
     val primaryBg = if (isDark) Color.White else Color(0xFF18181B)
     val primaryFg = if (isDark) Color(0xFF09090B) else Color.White
-    val qeroAccent = Color(0xFF8B5CF6)
-    val qeroAccentText = if (isDark) Color(0xFFC4B5FD) else Color(0xFF6D28D9)
+    val qeroAccent = Color(0xFFEF4444)
+    val qeroAccentText = if (isDark) Color(0xFFF87171) else Color(0xFFDC2626)
 
     val switchMode: (Int) -> Unit = { next ->
         if (mode != next) {
@@ -1309,6 +1309,7 @@ private fun QeroAuthView(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .padding(bottom = bottomPadding.calculateBottomPadding())
             .imePadding()
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -1317,7 +1318,7 @@ private fun QeroAuthView(
                 focusManager.clearFocus()
                 keyboard?.hide()
             },
-        contentAlignment = Alignment.Center
+        contentAlignment = if (mode == 1) Alignment.TopCenter else Alignment.Center
     ) {
         Column(
             modifier = Modifier
@@ -1325,52 +1326,51 @@ private fun QeroAuthView(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(
-                    start = 20.dp,
-                    end = 20.dp,
-                    top = 20.dp,
-                    bottom = bottomPadding.calculateBottomPadding() + 28.dp
+                    start = 18.dp,
+                    end = 18.dp,
+                    top = 12.dp,
+                    bottom = 16.dp
                 ),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(if (mode == 1) 8.dp else 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Hero header mirroring Student+ LoginScreen
+            // Compact hero header matching Qero red branding
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(54.dp)
-                        .background(qeroAccent.copy(alpha = if (isDark) 0.18f else 0.12f), RoundedCornerShape(16.dp))
-                        .border(1.dp, qeroAccent.copy(alpha = 0.28f), RoundedCornerShape(16.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Chat,
-                        contentDescription = null,
-                        tint = qeroAccentText,
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
-
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .background(qeroAccent.copy(alpha = if (isDark) 0.18f else 0.12f), RoundedCornerShape(10.dp))
+                            .border(1.dp, qeroAccent.copy(alpha = 0.28f), RoundedCornerShape(10.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Chat,
+                            contentDescription = null,
+                            tint = qeroAccentText,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                     Text(
                         text = "Qero",
-                        fontSize = 32.sp,
+                        fontSize = 26.sp,
                         fontWeight = FontWeight.Black,
                         color = if (isDark) Color.White else Color(0xFF18181B)
                     )
                     Box(
                         modifier = Modifier
-                            .background(qeroAccent, RoundedCornerShape(8.dp))
-                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                            .background(qeroAccent, RoundedCornerShape(7.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
                         Text(
                             text = "CHAT",
-                            fontSize = 13.sp,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.Black,
                             color = Color.White,
                             letterSpacing = 0.5.sp
@@ -1378,41 +1378,24 @@ private fun QeroAuthView(
                     }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .background(
-                            if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f),
-                            RoundedCornerShape(999.dp)
-                        )
-                        .border(1.dp, borderColor, RoundedCornerShape(999.dp))
-                        .padding(horizontal = 11.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = "Powered by Qero",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = subText
-                    )
-                }
-
                 Text(
                     text = when (mode) {
                         1 -> if (!centralUsername.isNullOrBlank()) {
-                            "Vytvoř si účet v Qero – propojí se automaticky s @$centralUsername."
+                            "Propojí se automaticky s @$centralUsername."
                         } else {
-                            "Vytvoř si účet v Qero a začni psát se spolužáky."
+                            "Vytvoř si účet v Qero."
                         }
                         2 -> if (forgotStep == 0) {
-                            "Zadej e-mail svého účtu Qero a pošleme ti kód pro obnovu hesla."
+                            "Zadej e-mail a pošleme ti kód pro obnovu hesla."
                         } else {
-                            "Zadej kód z e-mailu a zvol si nové heslo."
+                            "Zadej kód z e-mailu a zvol nové heslo."
                         }
-                        else -> "Přihlas se ke svému účtu Qero a pokračuj v konverzacích."
+                        else -> "Přihlas se ke svému účtu Qero."
                     },
-                    fontSize = 12.sp,
+                    fontSize = 11.5.sp,
                     color = subText,
                     textAlign = TextAlign.Center,
-                    lineHeight = 16.sp,
+                    lineHeight = 15.sp,
                     modifier = Modifier.widthIn(max = 310.dp)
                 )
             }
@@ -1458,7 +1441,7 @@ private fun QeroAuthView(
                         modifier = Modifier
                             .graphicsLayer { translationX = slideState.value * halfWPx }
                             .width(halfW)
-                            .height(40.dp)
+                            .height(36.dp)
                             .shadow(
                                 elevation = if (isDark) 4.dp else 3.dp,
                                 shape = CircleShape,
@@ -1471,7 +1454,7 @@ private fun QeroAuthView(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(40.dp)
+                            .height(36.dp)
                     ) {
                         Box(
                             modifier = Modifier
@@ -1572,7 +1555,7 @@ private fun QeroAuthView(
             ) { (curMode, curForgotStep) ->
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (!centralUsername.isNullOrBlank() && curMode == 0) {
                         Row(
@@ -1580,28 +1563,28 @@ private fun QeroAuthView(
                                 .fillMaxWidth()
                                 .background(qeroAccent.copy(alpha = if (isDark) 0.11f else 0.08f), RoundedCornerShape(12.dp))
                                 .border(1.dp, qeroAccent.copy(alpha = 0.24f), RoundedCornerShape(12.dp))
-                                .padding(12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                .padding(horizontal = 11.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.Top
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Info,
                                 contentDescription = null,
                                 tint = qeroAccentText,
-                                modifier = Modifier.size(16.dp).padding(top = 1.dp)
+                                modifier = Modifier.size(15.dp).padding(top = 1.dp)
                             )
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                 Text(
-                                    text = "Automatické propojení se Student+",
+                                    text = "Propojení se Student+",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isDark) Color(0xFFEDE9FE) else Color(0xFF4C1D95)
+                                    color = if (isDark) Color(0xFFFEE2E2) else Color(0xFF7F1D1D)
                                 )
                                 Text(
-                                    text = "Propojí se s účtem @$centralUsername – na dalších zařízeních se už nemusíš přihlašovat znovu.",
+                                    text = "Automaticky se uloží k @$centralUsername pro další zařízení.",
                                     fontSize = 11.sp,
-                                    lineHeight = 15.sp,
-                                    color = if (isDark) Color(0xFFDDD6FE).copy(alpha = 0.78f) else Color(0xFF5B21B6).copy(alpha = 0.85f)
+                                    lineHeight = 14.sp,
+                                    color = if (isDark) Color(0xFFFECACA).copy(alpha = 0.80f) else Color(0xFF991B1B).copy(alpha = 0.85f)
                                 )
                             }
                         }
@@ -1769,9 +1752,9 @@ private fun QeroAuthView(
                                 }
                             ) {
                                 Text(
-                                    text = "Potvrzuji, že splňuji věkovou hranici dle podmínek",
-                                    fontSize = 12.sp,
-                                    lineHeight = 16.sp,
+                                    text = "Splňuji věkovou hranici dle podmínek",
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 15.sp,
                                     color = if (isDark) Color.White.copy(alpha = 0.68f) else Color(0xFF52525B)
                                 )
                             }
@@ -1835,7 +1818,7 @@ private fun QeroAuthView(
                             .fillMaxWidth()
                             .background(surfaceBg, RoundedCornerShape(12.dp))
                             .border(1.dp, borderColor, RoundedCornerShape(12.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                            .padding(horizontal = 4.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         QeroTurnstileWidget(
@@ -1912,8 +1895,8 @@ private fun QeroAuthView(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .height(46.dp)
+                    .clip(RoundedCornerShape(13.dp))
                     .background(
                         if (qero.authLoading) primaryBg.copy(alpha = 0.65f) else primaryBg,
                         RoundedCornerShape(14.dp)
@@ -2014,7 +1997,7 @@ private fun QeroAuthInput(
             .fillMaxWidth()
             .background(bg, RoundedCornerShape(12.dp))
             .border(1.dp, border, RoundedCornerShape(12.dp))
-            .padding(horizontal = 13.dp, vertical = 13.dp),
+            .padding(horizontal = 12.dp, vertical = 10.5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -2130,9 +2113,9 @@ private fun QeroAuthBanner(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(accent.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
-            .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .background(accent.copy(alpha = 0.10f), RoundedCornerShape(11.dp))
+            .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(11.dp))
+            .padding(horizontal = 11.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
