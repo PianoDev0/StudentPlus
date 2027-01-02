@@ -20,8 +20,8 @@ android {
         applicationId = "cz.jonas.bakaplus"
         minSdk = 31
         targetSdk = 37
-        versionCode = 344
-        versionName = "3.4.4"
+        versionCode = 345
+        versionName = "3.4.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

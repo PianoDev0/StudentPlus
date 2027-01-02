@@ -1,4 +1,11 @@
-**Student+ v3.4.4:**
+**Student+ v3.4.5:**
 
-**Změněno:**
-Aplikace přesměrována na nové api
+**Vylepšeno:**
+- Zmodernizované přihlašování do Student+, Qero chatu i připojování školního účtu
+- Rychlejší načítání dat z EduPage i Bakalářů
+- Rozvrh se načítá nezávisle na zbytku dat a nečeká na ně
+
+**Opraveno:**
+- Výběr školy při přihlášení už se otevírá správně a bez duplicit
+- Spolehlivější načítání seznamu škol
+- Místo názvu prázdnin se v rozvrhu už nezobrazuje jen „Volno“
