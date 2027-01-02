@@ -373,7 +373,8 @@ class AppViewModel(
     private val bffApi = BffApiClient(studentApp.httpClient, networkMonitor = studentApp.networkMonitor)
     private val edupageDirectClient = EdupageDirectClient(
         baseHttpClient = studentApp.httpClient,
-        sessionStore = EdupageSessionStore(studentApp)
+        sessionStore = EdupageSessionStore(studentApp),
+        cache = studentApp.registryCache
     )
     private val repo: StudentRepository = StudentRepositoryImpl(
         context = studentApp,
@@ -1203,7 +1204,7 @@ class AppViewModel(
                 return@launch
             }
 
-            _uiState.update { it.copy(isBootstrapped = true, isLoading = true) }
+            _uiState.update { it.copy(isBootstrapped = true, isLoading = true, isTimetableLoading = true) }
 
             val targetUserId = settings.activeUserId
 
@@ -1246,6 +1247,38 @@ class AppViewModel(
                 val sessionDef = async { repo.getSessionMe(token) }
                 val earlyDashDef = if (parallelDataAllowed) async { repo.fetchDashboard(token, hintedAccId) } else null
                 val earlyTtDef = if (parallelDataAllowed) async { repo.fetchTimetable(token, hintedAccId, "actual", weekIso) } else null
+                var sessionExpiredEarly = false
+                var sessionAccountMismatch = false
+                var earlyTtArrivedDays: List<TimetableDay>? = null
+
+                // Publish network-first timetable as soon as it arrives instead of waiting for /api/auth/me or dashboard.
+                val earlyTtPublishJob = if (parallelDataAllowed && earlyTtDef != null) {
+                    launch {
+                        earlyTtDef.await()
+                            .onSuccess { days ->
+                                if (sessionExpiredEarly || sessionAccountMismatch) return@onSuccess
+                                val curAcc = _uiState.value.activeAccountId
+                                if (curAcc.isNotBlank() && curAcc != hintedAccId) return@onSuccess
+                                earlyTtArrivedDays = days
+                                recordTimetableDaysForTransit(days, permanent = false)
+                                _uiState.update { st ->
+                                    st.copy(timetableDays = days, isTimetableLoading = false)
+                                }
+                            }
+                            .onFailure {
+                                if (sessionExpiredEarly || sessionAccountMismatch) return@onFailure
+                                val curAcc = _uiState.value.activeAccountId
+                                if (curAcc.isNotBlank() && curAcc != hintedAccId) return@onFailure
+                                val offlineTt = withContext(Dispatchers.IO) { repo.getCachedTimetable(hintedAccId, weekIso) }
+                                _uiState.update { st ->
+                                    st.copy(
+                                        timetableDays = offlineTt ?: st.timetableDays,
+                                        isTimetableLoading = false
+                                    )
+                                }
+                            }
+                    }
+                } else null
 
                 val sessionRes = sessionDef.await()
                 sessionRes
@@ -1259,33 +1292,12 @@ class AppViewModel(
                         checkForUpdates(silent = true)
                         if (accId.isNotBlank()) {
                             registerPushIfPossible(token, accId)
-                            if (parallelDataAllowed && accId == hintedAccId && earlyDashDef != null && earlyTtDef != null) {
-                                // Progressive publish from parallel startup — render timetable as soon as it arrives from network
-                                var liveDash = rawDashboard
-                                var liveTt = _uiState.value.timetableDays
-                                val ttJob = launch {
-                                    earlyTtDef.await()
-                                        .onSuccess { days ->
-                                            if (_uiState.value.activeAccountId != accId) return@onSuccess
-                                            liveTt = days
-                                            publishComputedData(liveDash, days)
-                                            syncWidgetWithWeeks(accId, days, allowNetworkNextWeek = true)
-                                        }
-                                        .onFailure {
-                                            if (_uiState.value.activeAccountId != accId) return@onFailure
-                                            val offlineTt = withContext(Dispatchers.IO) { repo.getCachedTimetable(accId, weekIso) }
-                                            if (offlineTt != null) {
-                                                liveTt = offlineTt
-                                                publishComputedData(liveDash, offlineTt)
-                                            }
-                                        }
-                                }
+                            if (parallelDataAllowed && accId == hintedAccId && earlyDashDef != null && earlyTtPublishJob != null) {
                                 val dashJob = launch {
                                     earlyDashDef.await()
                                         .onSuccess { dash ->
                                             if (_uiState.value.activeAccountId != accId) return@onSuccess
-                                            liveDash = dash
-                                            publishComputedData(dash, liveTt)
+                                            publishComputedData(dash, _uiState.value.timetableDays)
                                             qeroManager.retryIfPending()
                                         }
                                         .onFailure { err ->
@@ -1299,7 +1311,12 @@ class AppViewModel(
                                             }
                                         }
                                 }
-                                ttJob.join()
+                                earlyTtPublishJob.join()
+                                earlyTtArrivedDays?.let { days ->
+                                    if (_uiState.value.activeAccountId == accId) {
+                                        syncWidgetWithWeeks(accId, days, allowNetworkNextWeek = true)
+                                    }
+                                }
                                 dashJob.join()
                                 if (_uiState.value.activeAccountId == accId) {
                                     _uiState.update { it.copy(isLoading = false, isRefreshing = false, isTimetableLoading = false) }
@@ -1309,17 +1326,23 @@ class AppViewModel(
                                     }
                                 }
                             } else {
+                                sessionAccountMismatch = true
+                                earlyTtPublishJob?.cancel()
                                 earlyDashDef?.cancel()
                                 earlyTtDef?.cancel()
                                 refreshAll(silent = false)
                             }
                         } else {
+                            sessionAccountMismatch = true
+                            earlyTtPublishJob?.cancel()
                             earlyDashDef?.cancel()
                             earlyTtDef?.cancel()
-                            _uiState.update { it.copy(isLoading = false) }
+                            _uiState.update { it.copy(isLoading = false, isTimetableLoading = false) }
                         }
                     }
                     .onFailure { err ->
+                        sessionExpiredEarly = err is ApiException && err.isSessionExpired
+                        earlyTtPublishJob?.cancel()
                         earlyDashDef?.cancel()
                         earlyTtDef?.cancel()
                         if (err is ApiException && err.isSessionExpired) {
@@ -1350,7 +1373,7 @@ class AppViewModel(
                             } else {
                                 notifyToast(err.message ?: "Nepodařilo se spojit se serverem", true)
                             }
-                            _uiState.update { it.copy(isLoading = false, isRefreshing = false) }
+                            _uiState.update { it.copy(isLoading = false, isRefreshing = false, isTimetableLoading = false) }
                         }
                     }
             }
@@ -1994,6 +2017,7 @@ class AppViewModel(
             _uiState.update {
                 it.copy(
                     isLoading = !silent && rawDashboard == null,
+                    isTimetableLoading = !silent && it.timetableDays.isEmpty(),
                     isRefreshing = true
                 )
             }
@@ -4926,6 +4950,18 @@ class AppViewModel(
         }
 
         _uiState.update { state ->
+            // Preserve lazy-loaded absence details for the same account across dashboard refreshes.
+            val mergedAbsence = if (dash == null) null else dash.absence?.let { freshAbs ->
+                val prevAbs = state.absence
+                if (freshAbs.dailyDetails.isEmpty() && prevAbs != null && prevAbs.dailyDetails.isNotEmpty()) {
+                    freshAbs.copy(
+                        dailyDetails = prevAbs.dailyDetails,
+                        unresolvedHours = freshAbs.unresolvedHours.ifEmpty { prevAbs.unresolvedHours }
+                    )
+                } else {
+                    freshAbs
+                }
+            }
             state.copy(
                 timetableDays = tt,
                 subjects = computed.subjects,
@@ -4939,7 +4975,7 @@ class AppViewModel(
                 canExcuse = computed.canExcuse,
                 komensMessageTypes = if (dash == null) emptyList() else computed.messageTypes.ifEmpty { state.komensMessageTypes },
                 certificates = if (dash == null) emptyList() else dash.certificates,
-                absence = if (dash == null) null else dash.absence,
+                absence = mergedAbsence,
                 measures = if (dash == null) emptyList() else dash.measures,
                 studentDisplayName = computed.displayName ?: state.studentDisplayName
             )

@@ -697,7 +697,7 @@ fun TimetablePage(
             val hasGridData = grid.columns.isNotEmpty() && precomputedRows.isNotEmpty()
             val gridPhase = when {
                 hasGridData -> 2
-                uiState.isLoading || uiState.isTimetableLoading -> 0
+                uiState.isTimetableLoading -> 0
                 else -> 1
             }
 
@@ -756,7 +756,7 @@ fun TimetablePage(
                                         isReditelske = isRed
                                     )
                                 }
-                            } else if (lastNonEmptyHolidayRows.value.isNotEmpty() && (uiState.isLoading || uiState.isTimetableLoading)) {
+                            } else if (lastNonEmptyHolidayRows.value.isNotEmpty() && uiState.isTimetableLoading) {
                                 lastNonEmptyHolidayRows.value
                             } else {
                                 fallbackDayShorts.mapIndexed { idx, short ->

@@ -2,6 +2,7 @@ package cz.jonas.bakaplus.data.edupage
 
 import android.os.Build
 import android.util.Base64
+import cz.jonas.bakaplus.data.cache.FileRegistryCache
 import cz.jonas.bakaplus.data.model.AbsenceDetailsResponse
 import cz.jonas.bakaplus.data.model.CertificateTerm
 import cz.jonas.bakaplus.data.model.DashboardDataResponse
@@ -14,7 +15,11 @@ import cz.jonas.bakaplus.data.model.StravaParsedData
 import cz.jonas.bakaplus.data.model.TimetableDay
 import java.io.InputStream
 import java.net.URLDecoder
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
 import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -43,7 +48,8 @@ sealed class EdupageDirectLoginResult {
  */
 class EdupageDirectClient(
     baseHttpClient: OkHttpClient,
-    val sessionStore: EdupageSessionStore
+    val sessionStore: EdupageSessionStore,
+    private val cache: FileRegistryCache? = null
 ) {
     private val httpClient: OkHttpClient = baseHttpClient.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -53,6 +59,7 @@ class EdupageDirectClient(
         .build()
 
     private val refreshLocks = ConcurrentHashMap<String, Mutex>()
+    private val jsonCodec = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private data class CachedDbi(
         val data: EdupageTimetableMapper.DbiCacheData,
         val subjects: Map<String, EdupageTimetableMapper.SubjectEntry>,
@@ -61,7 +68,91 @@ class EdupageDirectClient(
     private val dbiCache = ConcurrentHashMap<String, CachedDbi>()
     private data class CachedCerts(val certificates: List<CertificateTerm>, val fetchedAtMs: Long)
     private val certCache = ConcurrentHashMap<String, CachedCerts>()
+    private data class RecentDailyPlan(
+        val weekDates: List<String>,
+        val dailyPlanTable: JSONObject,
+        val fetchedAtMs: Long
+    )
+    private val recentDailyPlan = ConcurrentHashMap<String, RecentDailyPlan>()
+    private val activeTimetableJobs = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
     private val homeworkMetaCache = ConcurrentHashMap<String, EdupageDashboardMapper.HomeworkActionMeta>()
+
+    private fun dbiDiskKey(edupage: String, year: Int): String =
+        "edupage_dbi_${edupage.trim().lowercase()}_$year"
+
+    private fun certDiskKey(accountId: String, year: Int): String =
+        "edupage_certs_${accountId}_$year"
+
+    private suspend fun loadCachedDbi(yearKey: String, diskKey: String): CachedDbi? {
+        val now = System.currentTimeMillis()
+        dbiCache[yearKey]?.takeIf { now - it.fetchedAtMs < DBI_CACHE_TTL_MS }?.let { return it }
+        val disk = cache ?: return null
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching {
+                val raw = disk.read(diskKey) ?: return@runCatching null
+                val obj = JSONObject(raw)
+                val ts = obj.optLong("ts", 0L)
+                if (now - ts >= DBI_CACHE_TTL_MS) return@runCatching null
+                val dbi = EdupageTimetableMapper.extractDbi(obj)
+                if (dbi.subjects.isEmpty() && dbi.periods.isEmpty() && dbi.teachers.isEmpty()) return@runCatching null
+                CachedDbi(dbi, dbi.subjects, ts)
+            }.getOrNull()
+        }
+        if (loaded != null) {
+            dbiCache[yearKey] = loaded
+        }
+        return loaded
+    }
+
+    private suspend fun saveCachedDbi(diskKey: String, syncTables: JSONObject, fetchedAtMs: Long) {
+        val disk = cache ?: return
+        val dbiObj = syncTables.optJSONObject("Dbi")
+        val ttDbiObj = syncTables.optJSONObject("TtDbi")
+        if (dbiObj == null && ttDbiObj == null) return
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val wrapper = JSONObject().put("ts", fetchedAtMs)
+                if (dbiObj != null) wrapper.put("Dbi", dbiObj)
+                if (ttDbiObj != null) wrapper.put("TtDbi", ttDbiObj)
+                disk.write(diskKey, wrapper.toString())
+            }
+        }
+    }
+
+    private suspend fun loadCachedCerts(memKey: String, diskKey: String): List<CertificateTerm>? {
+        val now = System.currentTimeMillis()
+        certCache[memKey]?.takeIf { now - it.fetchedAtMs < CERT_CACHE_TTL_MS }?.let { return it.certificates }
+        val disk = cache ?: return null
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching {
+                val raw = disk.read(diskKey) ?: return@runCatching null
+                val obj = JSONObject(raw)
+                val ts = obj.optLong("ts", 0L)
+                if (now - ts >= CERT_CACHE_TTL_MS) return@runCatching null
+                val itemsStr = obj.optString("items").takeIf { it.isNotBlank() } ?: return@runCatching null
+                val items = jsonCodec.decodeFromString(ListSerializer(CertificateTerm.serializer()), itemsStr)
+                CachedCerts(items, ts)
+            }.getOrNull()
+        }
+        if (loaded != null) {
+            certCache[memKey] = loaded
+            return loaded.certificates
+        }
+        return null
+    }
+
+    private suspend fun saveCachedCerts(memKey: String, diskKey: String, certs: List<CertificateTerm>) {
+        val now = System.currentTimeMillis()
+        certCache[memKey] = CachedCerts(certs, now)
+        val disk = cache ?: return
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val encoded = jsonCodec.encodeToString(ListSerializer(CertificateTerm.serializer()), certs)
+                val wrapper = JSONObject().put("ts", now).put("items", encoded)
+                disk.write(diskKey, wrapper.toString())
+            }
+        }
+    }
 
     fun hasSession(accountId: String): Boolean {
         val sess = sessionStore.get(accountId) ?: return false
@@ -70,6 +161,9 @@ class EdupageDirectClient(
 
     fun clearSession(accountId: String) {
         sessionStore.remove(accountId)
+        recentDailyPlan.remove(accountId)
+        val certPrefix = "$accountId|"
+        certCache.keys.removeAll { it.startsWith(certPrefix) }
     }
 
     suspend fun loginDirect(
@@ -260,36 +354,52 @@ class EdupageDirectClient(
     ): Result<List<TimetableDay>> = runCatching {
         val session = getValidSession(accountId)
             ?: throw IllegalStateException("Přímá EduPage relace není dostupná.")
-        val yearKey = "${session.baseUrl}|${currentSchoolYear()}"
-        val now = System.currentTimeMillis()
-        val cachedDbi = dbiCache[yearKey]?.takeIf { now - it.fetchedAtMs < DBI_CACHE_TTL_MS }?.data
+        val year = currentSchoolYear()
+        val yearKey = "${session.baseUrl}|$year"
+        val diskKey = dbiDiskKey(session.edupage, year)
+        val cachedDbi = loadCachedDbi(yearKey, diskKey)?.data
 
-        if (type == "permanent") {
-            val tablesReq = JSONObject().put("Timetable", JSONObject().put("keys", org.json.JSONArray().put("")))
+        // Signal active timetable fetch so fetchDashboard waits instead of contending on EduPage's PHP ESID session lock.
+        val doneSignal = CompletableDeferred<Unit>()
+        activeTimetableJobs[accountId] = doneSignal
+        try {
+            if (type == "permanent") {
+                val tablesReq = JSONObject().put("Timetable", JSONObject().put("keys", org.json.JSONArray().put("")))
+                if (cachedDbi == null) {
+                    tablesReq.put("TtDbi", JSONObject().put("keys", org.json.JSONArray().put("")))
+                    tablesReq.put("Dbi", JSONObject().put("keys", org.json.JSONArray().put("")))
+                }
+                val syncTables = syncTables(accountId, session, tablesReq)
+                val now = System.currentTimeMillis()
+                val dbi = cachedDbi ?: EdupageTimetableMapper.extractDbi(syncTables).also {
+                    dbiCache[yearKey] = CachedDbi(it, it.subjects, now)
+                    saveCachedDbi(diskKey, syncTables, now)
+                }
+                val perm = EdupageTimetableMapper.mapPermanentTimetable(syncTables, session, dbi)
+                if (perm != null) return@runCatching perm
+            }
+
+            val weekDates = EdupageTimetableMapper.getWeekDates(date?.takeIf { it.isNotBlank() } ?: LocalDate.now().toString())
+            val keysArr = org.json.JSONArray().apply { weekDates.forEach { put(it) } }
+            val tablesReq = JSONObject().put("DailyPlan", JSONObject().put("keys", keysArr))
             if (cachedDbi == null) {
                 tablesReq.put("TtDbi", JSONObject().put("keys", org.json.JSONArray().put("")))
                 tablesReq.put("Dbi", JSONObject().put("keys", org.json.JSONArray().put("")))
             }
             val syncTables = syncTables(accountId, session, tablesReq)
+            val now = System.currentTimeMillis()
             val dbi = cachedDbi ?: EdupageTimetableMapper.extractDbi(syncTables).also {
-                dbiCache[yearKey] = CachedDbi(it, it.subjects, System.currentTimeMillis())
+                dbiCache[yearKey] = CachedDbi(it, it.subjects, now)
+                saveCachedDbi(diskKey, syncTables, now)
             }
-            val perm = EdupageTimetableMapper.mapPermanentTimetable(syncTables, session, dbi)
-            if (perm != null) return@runCatching perm
+            syncTables.optJSONObject("DailyPlan")?.let { dp ->
+                recentDailyPlan[accountId] = RecentDailyPlan(weekDates, dp, now)
+            }
+            EdupageTimetableMapper.mapDailyPlan(syncTables, weekDates, dbi)
+        } finally {
+            doneSignal.complete(Unit)
+            activeTimetableJobs.remove(accountId, doneSignal)
         }
-
-        val weekDates = EdupageTimetableMapper.getWeekDates(date?.takeIf { it.isNotBlank() } ?: LocalDate.now().toString())
-        val keysArr = org.json.JSONArray().apply { weekDates.forEach { put(it) } }
-        val tablesReq = JSONObject().put("DailyPlan", JSONObject().put("keys", keysArr))
-        if (cachedDbi == null) {
-            tablesReq.put("TtDbi", JSONObject().put("keys", org.json.JSONArray().put("")))
-            tablesReq.put("Dbi", JSONObject().put("keys", org.json.JSONArray().put("")))
-        }
-        val syncTables = syncTables(accountId, session, tablesReq)
-        val dbi = cachedDbi ?: EdupageTimetableMapper.extractDbi(syncTables).also {
-            dbiCache[yearKey] = CachedDbi(it, it.subjects, System.currentTimeMillis())
-        }
-        EdupageTimetableMapper.mapDailyPlan(syncTables, weekDates, dbi)
     }
 
     suspend fun fetchDashboard(accountId: String): Result<DashboardDataResponse> = runCatching {
@@ -297,10 +407,19 @@ class EdupageDirectClient(
             ?: throw IllegalStateException("Přímá EduPage relace není dostupná.")
         val year = currentSchoolYear()
         val yearKey = "${session.baseUrl}|$year"
-        val now = System.currentTimeMillis()
-        val cached = dbiCache[yearKey]?.takeIf { now - it.fetchedAtMs < DBI_CACHE_TTL_MS }
+        val diskKey = dbiDiskKey(session.edupage, year)
+
+        // Let an in-flight lightweight timetable request finish first so PHP ESID lock never stalls it.
+        activeTimetableJobs[accountId]?.let { ttSignal ->
+            runCatching { withTimeoutOrNull(4_000L) { ttSignal.await() } }
+        }
+
+        val cached = loadCachedDbi(yearKey, diskKey)
 
         val weekDates = EdupageTimetableMapper.getWeekDates(LocalDate.now().toString())
+        val freshDailyPlan = recentDailyPlan[accountId]?.takeIf {
+            it.weekDates == weekDates && (System.currentTimeMillis() - it.fetchedAtMs) < RECENT_DAILY_PLAN_TTL_MS
+        }
         val workMonths = homeworkMonthKeys(year, historyYears = 4)
         val gradeKeys = currentYearGradeKeys(year)
         val candidateNumId = EdupageDashboardMapper.extractNumericId(
@@ -309,12 +428,14 @@ class EdupageDirectClient(
         val attKey = candidateNumId.takeIf { it.isNotBlank() }?.let { "$it@$year" }
 
         val tablesReq = JSONObject()
-            .put("DailyPlan", JSONObject().put("keys", org.json.JSONArray(weekDates)))
             .put("StudentGrades", JSONObject().put("keys", org.json.JSONArray(gradeKeys)).put("lastsync", "0"))
             .put("Homework", JSONObject().put("keys", org.json.JSONArray().put("%")))
             .put("Works", JSONObject().put("keys", org.json.JSONArray(workMonths)))
             .put("Timeline", JSONObject().put("keys", org.json.JSONArray().put("%")).put("lastsync", "0"))
             .put("TimelineUserProps", JSONObject().put("keys", org.json.JSONArray().put("")))
+        if (freshDailyPlan == null) {
+            tablesReq.put("DailyPlan", JSONObject().put("keys", org.json.JSONArray(weekDates)))
+        }
         if (cached == null) {
             tablesReq.put("TtDbi", JSONObject().put("keys", org.json.JSONArray().put("")))
             tablesReq.put("Dbi", JSONObject().put("keys", org.json.JSONArray().put("")))
@@ -325,8 +446,14 @@ class EdupageDirectClient(
         }
 
         val syncTables = syncTables(accountId, session, tablesReq)
+        if (freshDailyPlan != null) {
+            syncTables.put("DailyPlan", freshDailyPlan.dailyPlanTable)
+        }
         val activeSession = sessionStore.get(accountId) ?: session
-        val dbi = cached?.data ?: EdupageTimetableMapper.extractDbi(syncTables)
+        val now = System.currentTimeMillis()
+        val dbi = cached?.data ?: EdupageTimetableMapper.extractDbi(syncTables).also {
+            saveCachedDbi(diskKey, syncTables, now)
+        }
         val user = EdupageDashboardMapper.resolveUser(dbi, activeSession)
 
         if (attKey == null && user.numericId.isNotBlank()) {
@@ -345,7 +472,7 @@ class EdupageDirectClient(
         }
 
         val subjects = EdupageDashboardMapper.enrichSubjectsDict(syncTables, cached?.subjects ?: dbi.subjects)
-        dbiCache[yearKey] = CachedDbi(dbi, subjects, System.currentTimeMillis())
+        dbiCache[yearKey] = CachedDbi(dbi, subjects, if (cached != null) cached.fetchedAtMs else now)
 
         val readIds = sessionStore.getReadMessageIds(accountId)
         val baseDashboard = EdupageDashboardMapper.mapDashboard(
@@ -360,8 +487,9 @@ class EdupageDirectClient(
         )
 
         val certCacheKey = "$accountId|$year"
-        val cachedCerts = certCache[certCacheKey]?.takeIf { System.currentTimeMillis() - it.fetchedAtMs < CERT_CACHE_TTL_MS }
-        val histCerts = cachedCerts?.certificates ?: runCatching {
+        val certDiskKey = certDiskKey(accountId, year)
+        val cachedCerts = loadCachedCerts(certCacheKey, certDiskKey)
+        val histCerts = cachedCerts ?: runCatching {
             val histKeys = historicalCertGradeKeys(year)
             val histSync = syncTables(
                 accountId,
@@ -380,7 +508,7 @@ class EdupageDirectClient(
                 rawClassName = rawClass,
                 schoolYear = year
             ).also { fetched ->
-                certCache[certCacheKey] = CachedCerts(fetched, System.currentTimeMillis())
+                saveCachedCerts(certCacheKey, certDiskKey, fetched)
             }
         }.getOrDefault(emptyList())
 
@@ -1113,7 +1241,8 @@ class EdupageDirectClient(
             "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.200 Mobile Safari/537.36"
         private const val SESSION_TTL_MS = 7L * 24L * 3600L * 1000L
         private const val SAFETY_WINDOW_MS = 10L * 60L * 1000L
-        private const val DBI_CACHE_TTL_MS = 15L * 60L * 1000L
-        private const val CERT_CACHE_TTL_MS = 12L * 60L * 60L * 1000L
+        private const val DBI_CACHE_TTL_MS = 24L * 60L * 60L * 1000L
+        private const val CERT_CACHE_TTL_MS = 7L * 24L * 60L * 60L * 1000L
+        private const val RECENT_DAILY_PLAN_TTL_MS = 15_000L
     }
 }
