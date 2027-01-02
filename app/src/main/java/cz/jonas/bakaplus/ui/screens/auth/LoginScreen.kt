@@ -47,6 +47,8 @@ import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -63,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -77,6 +80,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -169,7 +173,10 @@ fun LoginScreen(
 
     val surfaceBg = if (isDark) Color(0xFF121215) else Color.White
     val borderColor = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f)
-    val subText = if (isDark) Color.White.copy(alpha = 0.50f) else Color(0xFF71717A)
+    val subText = if (isDark) Color.White.copy(alpha = 0.52f) else Color(0xFF71717A)
+    val primaryBg = if (isDark) Color.White else Color(0xFF18181B)
+    val primaryFg = if (isDark) Color(0xFF09090B) else Color.White
+    val accentLink = if (isDark) Color.White.copy(alpha = 0.88f) else Color(0xFF18181B)
 
     LaunchedEffect(uiState.authLoading) {
         if (!uiState.authLoading) switchingUserId = null
@@ -219,15 +226,18 @@ fun LoginScreen(
 
                     Box(
                         modifier = Modifier
-                            .background(Color(0xFF3B82F6).copy(alpha = if (isDark) 0.16f else 0.10f), RoundedCornerShape(999.dp))
-                            .border(1.dp, Color(0xFF3B82F6).copy(alpha = 0.25f), RoundedCornerShape(999.dp))
+                            .background(
+                                if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f),
+                                RoundedCornerShape(999.dp)
+                            )
+                            .border(1.dp, borderColor, RoundedCornerShape(999.dp))
                             .padding(horizontal = 11.dp, vertical = 4.dp)
                     ) {
                         Text(
                             text = "Centrální účet Student+",
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isDark) Color(0xFF93C5FD) else Color(0xFF2563EB)
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isDark) Color.White.copy(alpha = 0.78f) else Color(0xFF3F3F46)
                         )
                     }
 
@@ -293,15 +303,15 @@ fun LoginScreen(
                                 Box(
                                     modifier = Modifier
                                         .size(40.dp)
-                                        .background(Color(0xFF3B82F6).copy(alpha = 0.16f), RoundedCornerShape(12.dp))
-                                        .border(1.dp, Color(0xFF3B82F6).copy(alpha = 0.25f), RoundedCornerShape(12.dp)),
+                                        .background(if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f), RoundedCornerShape(12.dp))
+                                        .border(1.dp, borderColor, RoundedCornerShape(12.dp)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = title.firstOrNull()?.uppercaseChar()?.toString() ?: "?",
                                         fontSize = 16.sp,
                                         fontWeight = FontWeight.Black,
-                                        color = Color(0xFF60A5FA)
+                                        color = if (isDark) Color.White else Color(0xFF18181B)
                                     )
                                 }
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -380,18 +390,19 @@ fun LoginScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(Color(0xFF2563EB), RoundedCornerShape(12.dp))
+                                .height(50.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(primaryBg, RoundedCornerShape(14.dp))
                                 .clickable {
                                     showManualAuth = true
                                     localError = null
                                     mode = 0
-                                }
-                                .padding(vertical = 14.dp),
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
-                                Text("Přihlásit se jiným účtem", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                Icon(Icons.Rounded.Add, contentDescription = null, tint = primaryFg, modifier = Modifier.size(17.dp))
+                                Text("Přihlásit se jiným účtem", color = primaryFg, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                             }
                         }
 
@@ -541,8 +552,8 @@ fun LoginScreen(
                             Text(
                                 text = "← Zpět na přihlášení",
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF60A5FA),
+                                fontWeight = FontWeight.SemiBold,
+                                color = accentLink,
                                 modifier = Modifier.clickable {
                                     mode = 0
                                     localError = null
@@ -556,27 +567,27 @@ fun LoginScreen(
                     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         when (mode) {
                             0 -> {
-                                // Blue info notice card (matching Svelte)
+                                // Neutral modern info notice card
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(Color(0xFF3B82F6).copy(alpha = if (isDark) 0.10f else 0.08f), RoundedCornerShape(12.dp))
-                                        .border(1.dp, Color(0xFF3B82F6).copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                                        .background(if (isDark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.035f), RoundedCornerShape(12.dp))
+                                        .border(1.dp, borderColor, RoundedCornerShape(12.dp))
                                         .padding(12.dp),
                                     horizontalArrangement = Arrangement.spacedBy(9.dp),
                                     verticalAlignment = Alignment.Top
                                 ) {
-                                    Icon(Icons.Rounded.Info, contentDescription = null, tint = Color(0xFF60A5FA), modifier = Modifier.size(16.dp).padding(top = 1.dp))
+                                    Icon(Icons.Rounded.Info, contentDescription = null, tint = subText, modifier = Modifier.size(16.dp).padding(top = 1.dp))
                                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(
                                             text = "Nejde o přihlášení do Bakalářů / EduPage",
                                             fontSize = 11.5.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (isDark) Color(0xFFDBEAFE) else Color(0xFF1E3A8A)
+                                            color = if (isDark) Color.White.copy(alpha = 0.90f) else Color(0xFF18181B)
                                         )
                                         val note = buildAnnotatedString {
                                             append("Jsi tu poprvé? Nejprve se ")
-                                            withStyle(SpanStyle(fontWeight = FontWeight.Bold, textDecoration = TextDecoration.Underline, color = if (isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8))) {
+                                            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, textDecoration = TextDecoration.Underline, color = accentLink)) {
                                                 append("zaregistruj")
                                             }
                                             append(" a školu pak připojíš jedním klikem uvnitř, nebo zvol Jednorázové přihlášení níže.")
@@ -585,7 +596,7 @@ fun LoginScreen(
                                             text = note,
                                             fontSize = 11.sp,
                                             lineHeight = 15.sp,
-                                            color = if (isDark) Color(0xFFBFDBFE).copy(alpha = 0.78f) else Color(0xFF1E40AF).copy(alpha = 0.8f),
+                                            color = subText,
                                             modifier = Modifier.clickable {
                                                 mode = 1
                                                 localError = null
@@ -625,33 +636,72 @@ fun LoginScreen(
                                     )
                                 }
 
-                                Row(
+                                // Sliding spring pill switcher (Bakaláři | EduPage)
+                                val pTrackBg = if (isDark) MiuixTheme.colorScheme.surfaceContainer else Color(0xFFECEEF1)
+                                val pPillBg = if (isDark) Color(0xFF2D2D36) else Color.White
+                                val pPillBorder = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.06f)
+                                BoxWithConstraints(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(if (isDark) Color.Black.copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.05f), RoundedCornerShape(11.dp))
-                                        .border(1.dp, borderColor, RoundedCornerShape(11.dp))
-                                        .padding(4.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        .clip(CircleShape)
+                                        .background(pTrackBg, CircleShape)
+                                        .border(1.dp, borderColor, CircleShape)
+                                        .padding(3.dp)
                                 ) {
+                                    val halfW = maxWidth / 2
+                                    val halfWPx = with(LocalDensity.current) { halfW.toPx() }
+                                    val pSlide = animateFloatAsState(
+                                        targetValue = if (provider == "edupage") 1f else 0f,
+                                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.86f),
+                                        label = "oneTimeProviderSlide"
+                                    )
                                     Box(
                                         modifier = Modifier
-                                            .weight(1f)
-                                            .background(if (provider == "bakalari") Color(0xFF2563EB) else Color.Transparent, RoundedCornerShape(8.dp))
-                                            .clickable { provider = "bakalari"; localError = null }
-                                            .padding(vertical = 8.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text("Bakaláři", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (provider == "bakalari") Color.White else subText)
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .background(if (provider == "edupage") Color(0xFF16A34A) else Color.Transparent, RoundedCornerShape(8.dp))
-                                            .clickable { provider = "edupage"; localError = null }
-                                            .padding(vertical = 8.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text("EduPage", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (provider == "edupage") Color.White else subText)
+                                            .graphicsLayer { translationX = pSlide.value * halfWPx }
+                                            .width(halfW)
+                                            .height(34.dp)
+                                            .shadow(
+                                                elevation = if (isDark) 3.dp else 2.dp,
+                                                shape = CircleShape,
+                                                ambientColor = Color.Black.copy(alpha = if (isDark) 0.40f else 0.10f),
+                                                spotColor = Color.Black.copy(alpha = if (isDark) 0.40f else 0.10f)
+                                            )
+                                            .background(pPillBg, CircleShape)
+                                            .border(1.dp, pPillBorder, CircleShape)
+                                    )
+                                    Row(modifier = Modifier.fillMaxWidth().height(34.dp)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                                .clip(CircleShape)
+                                                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                                                    if (provider != "bakalari") {
+                                                        haptic("tick")
+                                                        provider = "bakalari"
+                                                        localError = null
+                                                    }
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text("Bakaláři", fontSize = 12.5.sp, fontWeight = if (provider == "bakalari") FontWeight.SemiBold else FontWeight.Medium, color = if (provider == "bakalari") MiuixTheme.colorScheme.onSurface else subText)
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                                .clip(CircleShape)
+                                                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                                                    if (provider != "edupage") {
+                                                        haptic("tick")
+                                                        provider = "edupage"
+                                                        localError = null
+                                                    }
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text("EduPage", fontSize = 12.5.sp, fontWeight = if (provider == "edupage") FontWeight.SemiBold else FontWeight.Medium, color = if (provider == "edupage") MiuixTheme.colorScheme.onSurface else subText)
+                                        }
                                     }
                                 }
 
@@ -661,21 +711,29 @@ fun LoginScreen(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .background(Color(0xFF3B82F6).copy(alpha = 0.12f), RoundedCornerShape(12.dp))
-                                                .border(1.dp, Color(0xFF3B82F6).copy(alpha = 0.30f), RoundedCornerShape(12.dp))
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f), RoundedCornerShape(12.dp))
+                                                .border(1.dp, borderColor, RoundedCornerShape(12.dp))
                                                 .clickable { selectedSchool = null; schoolSearch = "" }
-                                                .padding(horizontal = 14.dp, vertical = 11.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                                Text("Vybraná škola", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF60A5FA))
-                                                Text(picked.name, fontSize = 13.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Icon(Icons.Rounded.Check, contentDescription = null, tint = if (isDark) Color.White else Color(0xFF18181B), modifier = Modifier.size(16.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(picked.name, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                if (picked.city.isNotBlank()) Text(picked.city, fontSize = 11.sp, color = subText, maxLines = 1)
                                             }
-                                            Text("Změnit", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF60A5FA))
+                                            Box(
+                                                modifier = Modifier
+                                                    .background(if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f), RoundedCornerShape(8.dp))
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                            ) {
+                                                Text("Změnit", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MiuixTheme.colorScheme.onSurface)
+                                            }
                                         }
                                     } else {
-                                        LoginInput(schoolSearch, { schoolSearch = it }, "Název/město školy nebo https://…", Icons.Rounded.Person, isDark)
+                                        LoginInput(schoolSearch, { schoolSearch = it }, "Název/město školy nebo https://…", Icons.Rounded.Search, isDark)
                                         if (filteredSchools.isNotEmpty()) {
                                             Column(
                                                 modifier = Modifier
@@ -685,18 +743,26 @@ fun LoginScreen(
                                                     .background(if (isDark) MiuixTheme.colorScheme.surfaceContainer else Color.White, RoundedCornerShape(12.dp))
                                                     .border(1.dp, borderColor, RoundedCornerShape(12.dp))
                                             ) {
-                                                filteredSchools.forEach { s ->
-                                                    Column(
+                                                filteredSchools.forEachIndexed { idx, s ->
+                                                    if (idx > 0) {
+                                                        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(borderColor))
+                                                    }
+                                                    Row(
                                                         modifier = Modifier
                                                             .fillMaxWidth()
                                                             .clickable {
                                                                 selectedSchool = s
                                                                 schoolSearch = s.name
                                                             }
-                                                            .padding(horizontal = 13.dp, vertical = 9.dp)
+                                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
                                                     ) {
-                                                        Text(s.name, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                        if (s.city.isNotBlank()) Text(s.city, fontSize = 11.sp, color = subText, maxLines = 1)
+                                                        Icon(Icons.Rounded.School, contentDescription = null, tint = subText.copy(alpha = 0.7f), modifier = Modifier.size(15.dp))
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(s.name, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                            if (s.city.isNotBlank()) Text(s.city, fontSize = 11.sp, color = subText, maxLines = 1)
+                                                        }
                                                     }
                                                 }
                                             }
@@ -768,8 +834,8 @@ fun LoginScreen(
                                 Text(
                                     text = "Zapomenuté heslo?",
                                     fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isDark) Color(0xFF60A5FA) else Color(0xFF2563EB),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = accentLink,
                                     modifier = Modifier.clickable {
                                         mode = 3
                                         forgotStep = 0
@@ -875,13 +941,15 @@ fun LoginScreen(
                             )
                         }
 
-                        // Primary submit button
+                        // Primary submit button (modern monochrome Miuix style)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .height(50.dp)
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(
-                                    if (uiState.authLoading) Color(0xFF2563EB).copy(alpha = 0.6f) else Color(0xFF2563EB),
-                                    RoundedCornerShape(12.dp)
+                                    if (uiState.authLoading) primaryBg.copy(alpha = 0.65f) else primaryBg,
+                                    RoundedCornerShape(14.dp)
                                 )
                                 .clickable(enabled = !uiState.authLoading) {
                                     localError = null
@@ -958,7 +1026,7 @@ fun LoginScreen(
                         ) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 if (uiState.authLoading) {
-                                    CircularProgressIndicator(strokeWidth = 2.dp, color = Color.White, modifier = Modifier.size(16.dp))
+                                    CircularProgressIndicator(strokeWidth = 2.dp, color = primaryFg, modifier = Modifier.size(16.dp))
                                 }
                                 Text(
                                     text = when {
@@ -972,12 +1040,12 @@ fun LoginScreen(
                                         forgotStep == 0 -> "Odeslat pokyny na e-mail"
                                         else -> "Nastavit nové heslo"
                                     },
-                                    color = Color.White,
+                                    color = primaryFg,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 14.sp
                                 )
                                 if (!uiState.authLoading) {
-                                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, tint = primaryFg, modifier = Modifier.size(17.dp))
                                 }
                             }
                         }
@@ -1366,24 +1434,37 @@ private fun LoginInput(
     prefixText: String? = null,
     isPassword: Boolean = false,
     keyboardType: KeyboardType = KeyboardType.Text,
+    imeAction: ImeAction = ImeAction.Next,
     trailing: (@Composable () -> Unit)? = null
 ) {
+    var focused by remember { mutableStateOf(false) }
     val bg = if (isDark) Color(0xFF121215) else Color.White
-    val border = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.10f)
-    val hint = if (isDark) Color.White.copy(alpha = 0.32f) else Color(0xFFA1A1AA)
+    val borderTarget = when {
+        focused -> if (isDark) Color.White.copy(alpha = 0.34f) else Color(0xFF18181B).copy(alpha = 0.36f)
+        else -> if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.10f)
+    }
+    val border by animateColorAsState(
+        targetValue = borderTarget,
+        animationSpec = tween(150),
+        label = "loginInputBorder"
+    )
+    val hint = if (isDark) Color.White.copy(alpha = 0.34f) else Color(0xFFA1A1AA)
+    val iconTint = if (focused) {
+        if (isDark) Color.White.copy(alpha = 0.80f) else Color(0xFF18181B)
+    } else hint
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(bg, RoundedCornerShape(12.dp))
             .border(1.dp, border, RoundedCornerShape(12.dp))
-            .padding(horizontal = 13.dp, vertical = 13.dp),
+            .padding(horizontal = 13.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (prefixText != null) {
-            Text(prefixText, fontSize = 14.sp, fontWeight = FontWeight.Black, color = hint)
+            Text(prefixText, fontSize = 14.sp, fontWeight = FontWeight.Black, color = iconTint)
         } else {
-            Icon(icon, contentDescription = null, tint = hint, modifier = Modifier.size(18.dp))
+            Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(18.dp))
         }
         Box(modifier = Modifier.weight(1f)) {
             if (value.isEmpty()) {
@@ -1393,11 +1474,13 @@ private fun LoginInput(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+                keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
                 visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
                 textStyle = TextStyle(color = if (isDark) Color.White else Color(0xFF18181B), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold),
-                cursorBrush = SolidColor(Color(0xFF3B82F6)),
-                modifier = Modifier.fillMaxWidth()
+                cursorBrush = SolidColor(if (isDark) Color.White else Color(0xFF18181B)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { focused = it.isFocused }
             )
         }
         trailing?.invoke()
